@@ -8,6 +8,7 @@ use dereth_dat::overlay::OverlayDir;
 use dereth_dat::ModernDat;
 use lyceum_foundry::export::Importer;
 use lyceum_foundry::publish::{publish, Publish};
+use lyceum_foundry::Error;
 
 use crate::common::{Fixture, PICTURE};
 
@@ -164,6 +165,36 @@ fn a_published_worlds_overlay_is_numbered_from_its_repositorys_ledger() {
     std::fs::create_dir_all(&other).unwrap();
     std::fs::write(other.join("mine.txt"), "mine").unwrap();
     assert!(publish(&world, &f.dats(), &other, &author).is_err());
+}
+
+/// Packs that set one thing differently are told of, as a build does, and nothing is published:
+/// what players were sent would be one pack's or the other's by chance.
+#[test]
+fn a_world_whose_packs_disagree_is_not_published_until_it_says_which_holds() {
+    let f = Fixture::new("publish-conflict");
+    let world = repo(&f, PICTURE);
+    let texture = |category: u32| {
+        format!("[[surface-texture]]\nreplace = 0x05000010\nlevels = [0x06000010]\ncategory = {category}\n")
+    };
+    f.write("repo/base/library/records/sky.toml", &texture(1));
+    f.write("repo/base/emergence/records/sky.toml", &texture(2));
+    let tool = Tool::default();
+    let author = Publish {
+        layer: None,
+        land: None,
+        number: true,
+        importer: &tool,
+    };
+    let out = f.path().join("served");
+    let e = publish(&world, &f.dats(), &out, &author).unwrap_err();
+    assert!(matches!(&e, Error::Conflicts(c) if c.len() == 1), "{e}");
+    assert!(tool.asked.borrow().is_empty(), "nothing built");
+    let ledger = world.parent().unwrap().join("land/generations.tsv");
+    assert!(!ledger.exists(), "nothing numbered");
+
+    // They agree: it is published.
+    f.write("repo/base/emergence/records/sky.toml", &texture(1));
+    publish(&world, &f.dats(), &out, &author).unwrap();
 }
 
 /// A repository's land lies over the AC1 files it was built over, so publishing over others is

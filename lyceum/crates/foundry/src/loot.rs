@@ -38,7 +38,7 @@ use crate::sql_ids::{self, LootUse, Treasure, WieldedItem};
 use crate::symbol::Kind;
 
 /// The first id a pack's own table is numbered from.
-pub const NEW_ID: u32 = 100_000;
+pub const NEW_ID: u32 = crate::symbol::FIRST_TREASURE;
 
 /// Which of the two kinds of table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -247,70 +247,6 @@ impl LootTable {
 // what the server draws a death treasure's items from
 // -----------------------------------------------------------------------------------------------
 
-/// What a death treasure's items can be.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ItemKind {
-    Weapon,
-    Armor,
-    Scroll,
-    Clothing,
-    Jewelry,
-    Gem,
-    Art,
-    Pet,
-    Cloak,
-    Spirit,
-    SocietyBreastplate,
-    SocietyGauntlets,
-    SocietyGirth,
-    SocietyGreaves,
-    SocietyHelm,
-    SocietyPauldrons,
-    SocietyTassets,
-    SocietyVambraces,
-    SocietySollerets,
-    Consumable,
-    HealingKit,
-    Lockpick,
-    Component,
-    ManaStone,
-    Pyreals,
-}
-
-impl ItemKind {
-    /// Its name's key in the editor's text, after `loot.kind_`.
-    #[must_use]
-    pub const fn key(self) -> &'static str {
-        match self {
-            Self::Weapon => "weapon",
-            Self::Armor => "armor",
-            Self::Scroll => "scroll",
-            Self::Clothing => "clothing",
-            Self::Jewelry => "jewelry",
-            Self::Gem => "gem",
-            Self::Art => "art",
-            Self::Pet => "pet",
-            Self::Cloak => "cloak",
-            Self::Spirit => "spirit",
-            Self::SocietyBreastplate => "society_breastplate",
-            Self::SocietyGauntlets => "society_gauntlets",
-            Self::SocietyGirth => "society_girth",
-            Self::SocietyGreaves => "society_greaves",
-            Self::SocietyHelm => "society_helm",
-            Self::SocietyPauldrons => "society_pauldrons",
-            Self::SocietyTassets => "society_tassets",
-            Self::SocietyVambraces => "society_vambraces",
-            Self::SocietySollerets => "society_sollerets",
-            Self::Consumable => "consumable",
-            Self::HealingKit => "healing_kit",
-            Self::Lockpick => "lockpick",
-            Self::Component => "component",
-            Self::ManaStone => "mana_stone",
-            Self::Pyreals => "pyreals",
-        }
-    }
-}
-
 /// The three groups of a death treasure's items.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Group {
@@ -368,235 +304,21 @@ impl Group {
         (c, lo, hi, mix)
     }
 
-    /// The mixes its items are drawn from, by their number from 1: each what it can be and how
-    /// likely, as the server draws them.
+    /// The enum whose words say what each of its mixes is drawn from, as the server's schema calls
+    /// it ([`crate::content::Schema::words`]).
     #[must_use]
-    pub const fn mixes(self) -> &'static [&'static [(ItemKind, f32)]] {
+    pub const fn mixes(self) -> &'static str {
         match self {
-            Self::Items => ITEM_MIXES,
-            Self::Magic => MAGIC_MIXES,
-            Self::Mundane => MUNDANE_MIXES,
+            Self::Items => "LootItems",
+            Self::Magic => "LootMagicItems",
+            Self::Mundane => "LootMundaneItems",
         }
     }
 }
 
-use ItemKind as K;
-
-/// What an item is drawn from, by the mix a death treasure names.
-const ITEM_MIXES: &[&[(ItemKind, f32)]] = &[
-    &[(K::Weapon, 1.0)],
-    &[(K::Armor, 1.0)],
-    &[(K::Scroll, 1.0)],
-    &[(K::Clothing, 1.0)],
-    &[(K::Jewelry, 1.0)],
-    &[(K::Gem, 1.0)],
-    &[(K::Art, 1.0)],
-    &[
-        (K::Weapon, 0.125),
-        (K::Armor, 0.125),
-        (K::Scroll, 0.125),
-        (K::Clothing, 0.125),
-        (K::Jewelry, 0.125),
-        (K::Gem, 0.125),
-        (K::Art, 0.125),
-        (K::Pet, 0.125),
-    ],
-    &[
-        (K::Weapon, 0.2),
-        (K::Armor, 0.2),
-        (K::Scroll, 0.2),
-        (K::Clothing, 0.05),
-        (K::Jewelry, 0.05),
-        (K::Gem, 0.05),
-        (K::Art, 0.05),
-        (K::Pet, 0.2),
-    ],
-    &[
-        (K::Weapon, 0.3),
-        (K::Armor, 0.3),
-        (K::Scroll, 0.2),
-        (K::Pet, 0.2),
-    ],
-    &[
-        (K::Clothing, 0.25),
-        (K::Jewelry, 0.25),
-        (K::Gem, 0.25),
-        (K::Art, 0.25),
-    ],
-];
-
-/// What a magic item is drawn from, by the mix a death treasure names.
-const MAGIC_MIXES: &[&[(ItemKind, f32)]] = &[
-    &[(K::Weapon, 1.0)],
-    &[(K::Armor, 1.0)],
-    &[(K::Scroll, 1.0)],
-    &[(K::Clothing, 1.0)],
-    &[(K::Jewelry, 1.0)],
-    &[(K::Gem, 1.0)],
-    &[(K::Art, 1.0)],
-    &[
-        (K::Weapon, 0.15),
-        (K::Armor, 0.15),
-        (K::Scroll, 0.14),
-        (K::Clothing, 0.14),
-        (K::Jewelry, 0.14),
-        (K::Gem, 0.14),
-        (K::Art, 0.125),
-        (K::Cloak, 0.01),
-        (K::Spirit, 0.005),
-    ],
-    &[
-        (K::Weapon, 0.3),
-        (K::Armor, 0.3),
-        (K::Scroll, 0.1),
-        (K::Clothing, 0.1),
-        (K::Jewelry, 0.1),
-        (K::Gem, 0.05),
-        (K::Art, 0.035),
-        (K::Cloak, 0.01),
-        (K::Spirit, 0.005),
-    ],
-    &[
-        (K::Weapon, 0.3),
-        (K::Armor, 0.3),
-        (K::Scroll, 0.185),
-        (K::Clothing, 0.1),
-        (K::Jewelry, 0.1),
-        (K::Cloak, 0.01),
-        (K::Spirit, 0.005),
-    ],
-    &[
-        (K::Jewelry, 0.33),
-        (K::Gem, 0.34),
-        (K::Art, 0.315),
-        (K::Cloak, 0.01),
-        (K::Spirit, 0.005),
-    ],
-    &[
-        (K::Scroll, 0.4),
-        (K::Jewelry, 0.2),
-        (K::Gem, 0.2),
-        (K::Art, 0.185),
-        (K::Cloak, 0.01),
-        (K::Spirit, 0.005),
-    ],
-    &[(K::SocietyBreastplate, 1.0)],
-    &[(K::SocietyGauntlets, 1.0)],
-    &[(K::SocietyGirth, 1.0)],
-    &[(K::SocietyGreaves, 1.0)],
-    &[(K::SocietyHelm, 1.0)],
-    &[(K::SocietyPauldrons, 1.0)],
-    &[(K::SocietyTassets, 1.0)],
-    &[(K::SocietyVambraces, 1.0)],
-    &[(K::SocietySollerets, 1.0)],
-    &[
-        (K::Weapon, 0.35),
-        (K::Armor, 0.35),
-        (K::Clothing, 0.1),
-        (K::Jewelry, 0.1),
-        (K::Cloak, 0.05),
-        (K::Pet, 0.05),
-    ],
-    &[
-        (K::Clothing, 0.3),
-        (K::Jewelry, 0.2),
-        (K::Cloak, 0.2),
-        (K::Pet, 0.3),
-    ],
-    &[
-        (K::Weapon, 0.2),
-        (K::Armor, 0.2),
-        (K::Clothing, 0.3),
-        (K::Jewelry, 0.3),
-    ],
-];
-
-/// What a mundane item is drawn from, by the mix a death treasure names.
-const MUNDANE_MIXES: &[&[(ItemKind, f32)]] = &[
-    &[(K::Consumable, 1.0)],
-    &[(K::HealingKit, 1.0)],
-    &[(K::Lockpick, 1.0)],
-    &[(K::Component, 1.0)],
-    &[(K::ManaStone, 1.0)],
-    &[(K::Pyreals, 1.0)],
-    &[
-        (K::Pyreals, 0.17),
-        (K::Consumable, 0.17),
-        (K::HealingKit, 0.16),
-        (K::Lockpick, 0.16),
-        (K::Component, 0.17),
-        (K::ManaStone, 0.17),
-    ],
-    &[
-        (K::Pyreals, 0.34),
-        (K::Component, 0.33),
-        (K::ManaStone, 0.33),
-    ],
-];
-
-/// Whom a death treasure's clothing, armor and weapons are made for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Heritage {
-    Aluvian,
-    Gharundim,
-    Sho,
-    Viamontian,
-    CelestialHand,
-    EldrytchWeb,
-    RadiantBlood,
-}
-
-impl Heritage {
-    /// Its name's key in the editor's text, after `loot.heritage_`.
-    #[must_use]
-    pub const fn key(self) -> &'static str {
-        match self {
-            Self::Aluvian => "aluvian",
-            Self::Gharundim => "gharundim",
-            Self::Sho => "sho",
-            Self::Viamontian => "viamontian",
-            Self::CelestialHand => "celestial_hand",
-            Self::EldrytchWeb => "eldrytch_web",
-            Self::RadiantBlood => "radiant_blood",
-        }
-    }
-}
-
-use Heritage as H;
-
-/// The heritages a death treasure's things are made for, by the mix it names (`unknown_Chances`),
-/// counted from 1. Any other number is drawn as Aluvian, Gharu'ndim or Sho alike.
-pub const HERITAGE_MIXES: &[&[(Heritage, f32)]] = &[
-    &[(H::Aluvian, 1.0)],
-    &[(H::Gharundim, 1.0)],
-    &[(H::Sho, 1.0)],
-    &[(H::Aluvian, 0.75), (H::Gharundim, 0.25)],
-    &[(H::Aluvian, 0.75), (H::Sho, 0.25)],
-    &[(H::Aluvian, 0.25), (H::Gharundim, 0.75)],
-    &[(H::Gharundim, 0.75), (H::Sho, 0.25)],
-    &[(H::Aluvian, 0.25), (H::Sho, 0.75)],
-    &[(H::Gharundim, 0.25), (H::Sho, 0.75)],
-    &[(H::Aluvian, 0.5), (H::Gharundim, 0.5)],
-    &[(H::Aluvian, 0.5), (H::Sho, 0.5)],
-    &[(H::Gharundim, 0.5), (H::Sho, 0.5)],
-    &[(H::Aluvian, 0.8), (H::Gharundim, 0.1), (H::Sho, 0.1)],
-    &[(H::Aluvian, 0.1), (H::Gharundim, 0.8), (H::Sho, 0.1)],
-    &[(H::Aluvian, 0.1), (H::Gharundim, 0.1), (H::Sho, 0.8)],
-    &[(H::Aluvian, 0.5), (H::Gharundim, 0.25), (H::Sho, 0.25)],
-    &[(H::Aluvian, 0.25), (H::Gharundim, 0.5), (H::Sho, 0.25)],
-    &[(H::Aluvian, 0.25), (H::Gharundim, 0.25), (H::Sho, 0.5)],
-    &[(H::Aluvian, 0.34), (H::Gharundim, 0.33), (H::Sho, 0.33)],
-    &[(H::Viamontian, 1.0)],
-    &[
-        (H::Aluvian, 0.25),
-        (H::Gharundim, 0.25),
-        (H::Sho, 0.25),
-        (H::Viamontian, 0.25),
-    ],
-    &[(H::CelestialHand, 1.0)],
-    &[(H::EldrytchWeb, 1.0)],
-    &[(H::RadiantBlood, 1.0)],
-];
+/// The enum whose words say whom a death treasure's things are made for, by the number it names
+/// (`unknown_Chances`), as the server's schema calls it. A number of none is as 0 is.
+pub const HERITAGES: &str = "LootHeritages";
 
 /// The tiers a death treasure may be.
 pub const TIERS: std::ops::RangeInclusive<i32> = 1..=8;
@@ -1482,17 +1204,7 @@ mod tests {
     }
 
     #[test]
-    fn every_mix_adds_up_to_one_and_a_death_column_takes_only_its_values() {
-        for g in Group::ALL {
-            for (i, mix) in g.mixes().iter().enumerate() {
-                let sum: f32 = mix.iter().map(|(_, p)| p).sum();
-                assert!((sum - 1.0).abs() < 1e-3, "{g:?} {}: {sum}", i + 1);
-            }
-        }
-        for mix in HERITAGE_MIXES {
-            let sum: f32 = mix.iter().map(|(_, p)| p).sum();
-            assert!((sum - 1.0).abs() < 1e-3);
-        }
+    fn a_death_column_takes_only_its_values() {
         assert_eq!(death_typed("tier", "9"), None);
         assert_eq!(death_typed("tier", " 4 "), Some("4".into()));
         assert_eq!(death_typed("item_Chance", "101"), None);

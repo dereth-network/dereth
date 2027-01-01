@@ -231,6 +231,53 @@ fn a_downloaded_set_joins_the_library_as_one_the_launcher_made() {
     assert_eq!(set.pair(), Some(datset::ClassicPair::Of1999));
 }
 
+/// A set another program downloaded into the launcher's library is one of the Library's: by its own
+/// name, and not downloaded again. One that isn't whole yet, or isn't what its folder says, isn't.
+#[test]
+fn a_set_another_program_downloaded_into_the_library_is_known() {
+    let dir = tempfile::tempdir().unwrap();
+    let (net, catalogue) = launch_pair(dir.path());
+    let (source, kind) = super::source(&catalogue, "launch").unwrap();
+    let shared = backend(dir.path());
+    let library = crate::backend::lock(&shared).library_folder();
+    let place = Place::in_library(&library, "launch");
+    let end = run(source, kind, &place, &net, &AtomicBool::new(false), &|_| {});
+    assert_eq!(end, End::Done(None));
+    let gets = net.gets.lock().unwrap().len();
+    let known = |shared: &Shared| {
+        let mut b = crate::backend::lock(shared);
+        b.add_others_downloads(&catalogue);
+        b.snapshot().state.dat_sets
+    };
+
+    std::fs::write(place.set.join(INCOMPLETE), "").unwrap();
+    assert!(known(&shared).is_empty(), "it is still being downloaded");
+    std::fs::remove_file(place.set.join(INCOMPLETE)).unwrap();
+    let sets = known(&shared);
+    assert_eq!(sets.len(), 1);
+    assert_eq!(sets[0].path, place.set);
+    assert_eq!(sets[0].pair(), Some(datset::ClassicPair::Of1999));
+    // Asked again it is the same one, and the Library doesn't download it a second time.
+    assert_eq!(known(&shared), sets);
+    let net = Arc::new(net);
+    let again = Backend::start_get_dats(&shared, net.clone(), &catalogue, "launch");
+    assert!(again.unwrap_err().contains("in your Library already"));
+    assert_eq!(net.gets.lock().unwrap().len(), gets);
+    let held = |shared: &Shared| crate::backend::lock(shared).offers(&catalogue)[0].held;
+    assert!(held(&shared));
+
+    // Removed there, its files go as those of a set the launcher downloaded do.
+    crate::backend::lock(&shared)
+        .delete_set(&sets[0].id)
+        .unwrap();
+    assert!(!place.set.exists() && known(&shared).is_empty());
+    assert!(!held(&shared), "it can be downloaded again");
+    // A folder of that name with something else in it is left alone.
+    std::fs::create_dir_all(&place.set).unwrap();
+    std::fs::write(place.set.join("notes.txt"), "mine").unwrap();
+    assert!(known(&shared).is_empty());
+}
+
 use crate::backend::{Backend, Shared};
 use std::sync::Arc;
 
@@ -573,6 +620,22 @@ fn a_capture_is_downloaded_into_the_captures_folder_and_checked_by_its_iteration
     assert!(file.is_file() && capture_held(&library, source));
     let size = source.download_bytes();
     assert!(told.lock().unwrap().contains(&size));
+
+    // What a person keeps in the folder stays when the download is stopped or fails.
+    let mixed = tempfile::tempdir().unwrap();
+    let library = mixed.path().join("library");
+    let place = Place::for_capture(&library, &source.id);
+    std::fs::create_dir_all(place.set.join("mine")).unwrap();
+    std::fs::write(place.set.join("mine/notes.txt"), "mine").unwrap();
+    let (wrong, listed) = one_capture(1334, 1335);
+    let other = listed.capture("cell-2002-06-07").unwrap();
+    for (source, net, stop) in [(source, &net, true), (other, &wrong, false)] {
+        let end = run_capture(source, &place, net, &AtomicBool::new(stop), &|_| {});
+        assert!(!matches!(end, End::Done(_)));
+        let left: Vec<_> = std::fs::read_dir(&place.set).unwrap().collect();
+        assert_eq!(left.len(), 1, "only the person's");
+        assert!(place.set.join("mine/notes.txt").is_file());
+    }
 
     let other = tempfile::tempdir().unwrap();
     let library = other.path().join("library");

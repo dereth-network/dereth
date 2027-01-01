@@ -457,6 +457,7 @@ pub struct Gpu {
     last_present_sync_interval: Option<u32>,
     /// The device's gamma brightness value.
     gamma: f32,
+    ground: [f32; 3],
     /// The 1x1 opaque-white texture the pre-transformed portal stamp samples, created on first use.
     stamp_texture: Option<TextureSlot>,
     /// What both texture stages hold when a frame begins: a 1x1 opaque-white texture and the set
@@ -1127,6 +1128,7 @@ impl Gpu {
             present_sync_interval: 0,
             last_present_sync_interval: None,
             gamma: 0.0,
+            ground: [0.0; 3],
             stamp_texture: None,
             unbound_texture: None,
             portal_stamps: 0,
@@ -2540,6 +2542,11 @@ impl Gpu {
         self.gamma = brightness.clamp(-0.2, 1.0);
     }
 
+    /// The color a frame has where nothing is drawn, `[r, g, b]`: black until it is set.
+    pub fn set_ground(&mut self, ground: [u8; 3]) {
+        self.ground = ground.map(|c| f32::from(c) / 255.0);
+    }
+
     #[must_use]
     pub fn gamma(&self) -> f32 {
         self.gamma
@@ -2772,13 +2779,14 @@ impl Gpu {
         })?;
         self.frame_open = true;
 
-        // The frame clear is black with the hard-coded alpha 0x66,
+        // The frame clear is black until another is set, with the hard-coded alpha 0x66,
         // which is invisible because COLORWRITEENABLE masks the alpha channel; the float clear
         // here writes the same visible result. See crate::pack_clear_colour.
+        let [r, g, b] = self.ground;
         let clears = [
             vk::ClearValue {
                 color: vk::ClearColorValue {
-                    float32: [0.0, 0.0, 0.0, 0.4],
+                    float32: [r, g, b, 0.4],
                 },
             },
             vk::ClearValue {

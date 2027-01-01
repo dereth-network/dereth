@@ -76,7 +76,8 @@ pub use geometry::{Animation, Environment, GfxObj, Setup, SetupOrder};
 pub use hook::{AnimHook, HookData};
 pub use material::{Palette, PaletteSet, RenderSurface, RenderTexture, Surface, SurfaceTexture};
 pub use motion::{
-    ClothingTable, GfxObjDegradeInfo, MotionTable, PhysicsScript, PhysicsScriptTable,
+    ClothingTable, GfxObjDegradeInfo, MotionTable, MotionTableOrder, PhysicsScript,
+    PhysicsScriptTable,
 };
 pub use region::Region;
 pub use skinned::{skinned_body_id, SkinnedBody, SkinnedGroup, SkinnedVertex};

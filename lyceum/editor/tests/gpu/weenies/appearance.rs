@@ -13,19 +13,17 @@
 use std::sync::Arc;
 
 use dereth_primitives::DataId;
-use dereth_rules::appearance::{Look, LookFiles};
-use dereth_scene::preview::build_obj_desc;
+use dereth_rules::appearance::LookFiles;
 use lyceum_editor::app::{EditorApp, FormEdit, LookPicker, Page, Section, Tab, TableRow};
 use lyceum_editor::look::DatFiles;
 use lyceum_foundry::content::{PropertyKind, SqlDoc};
-use lyceum_foundry::dresser::{Answer, Dresser, Piece, Question, Records};
+use lyceum_foundry::dresser::Dresser;
 use lyceum_foundry::edit::Weenie;
-use lyceum_foundry::looks::plain;
 
 use crate::{capture, change_in_world, click, drawn, editor_with, gpu_lock, sample, shots};
 
 /// A weenie's rows: its class, name, weenie type, ints, floats and data ids.
-fn weenie(
+pub(super) fn weenie(
     class: u32,
     name: &str,
     ty: u32,
@@ -73,8 +71,8 @@ VALUES ({class}, 1, '{name}');
     s
 }
 
-const SHIRT: u32 = 130;
-const SHIRT_TABLE: u32 = 0x1000_0001;
+pub(super) const SHIRT: u32 = 130;
+pub(super) const SHIRT_TABLE: u32 = 0x1000_0001;
 const BANDERLING: u32 = 184;
 const GROCER: u32 = 714;
 const GUARD: u32 = 90_716;
@@ -181,7 +179,7 @@ VALUES ({GUARD}, 2, 130, 0, 8, 0.67, False), ({GUARD}, 2, 127, 0, 7, 0.33, False
 const SCHEMA: &str = r#"{"properties":{"int":{"1":"ItemType","3":"PaletteTemplate","4":"ClothingPriority","9":"ValidLocations","28":"ArmorLevel"},"bool":{"19":"Attackable"},"float":{"12":"Shade","39":"DefaultScale"},"string":{"1":"Name","3":"Sex","4":"HeritageGroup"},"did":{"1":"Setup","6":"PaletteBase","7":"ClothingBase"}},"enums":{"PaletteTemplate":{"1":"AquaBlue","2":"Blue","3":"BluePurple","4":"Brown","5":"DarkBlue","6":"DeepBrown","7":"DeepGreen","8":"Green","9":"Grey","10":"LightBlue","11":"Maroon","12":"Navy","13":"Purple","14":"Red","15":"RedPurple","16":"Rose","17":"Yellow","18":"YellowBrown","19":"Copper","20":"Silver","21":"Gold"}}}"#;
 
 /// The editor over the sample world with the server database above, in a 1600 by 1000 window.
-fn editor_on_server(tag: &str) -> (dereth_dat::testing::ScratchDir, EditorApp) {
+pub(super) fn editor_on_server(tag: &str) -> (dereth_dat::testing::ScratchDir, EditorApp) {
     let (dir, world) = sample(tag);
     let sql = dir.path().join("server.sql");
     std::fs::write(&sql, server_sql()).unwrap();
@@ -198,64 +196,17 @@ fn editor_on_server(tag: &str) -> (dereth_dat::testing::ScratchDir, EditorApp) {
             "1600x1000",
         ],
     );
-    ed.dress_with(Arc::new(Dresser::standing_in(wears_all)));
+    ed.dress_with(Arc::new(Dresser::wearing_all()));
     (dir, ed)
 }
 
-/// `q` in its clothing look, and over it every piece it wields, in the list's order, in its row's
-/// color and shade.
-pub(crate) fn wears_all(q: &Question, records: &Records) -> Answer {
-    let files = DatFiles::of(records.clone());
-    let object = Look {
-        weenie_type: 1,
-        ..q.look.clone()
-    };
-    let mut description = plain(&object, &files);
-    // The body's own palette, which the pieces' colors are laid over.
-    if description.palette_id.0 == 0 {
-        description.palette_id = DataId(0x0400_007E);
-    }
-    let worn: Vec<Piece> = q
-        .wields
-        .iter()
-        .enumerate()
-        .filter_map(|(wield, w)| {
-            let row = w.row?;
-            let named = u32::try_from(row.palette).ok().filter(|p| *p > 0);
-            let scheme = named.or(w.palette_template.and_then(|p| u32::try_from(p).ok()));
-            let own = w.shade.unwrap_or(0.0);
-            let shade = if row.treasure { own } else { row.shade.into() };
-            build_obj_desc(
-                &*files.clothing(w.clothing_base?)?,
-                DataId(q.look.setup?),
-                scheme.unwrap_or(0),
-                shade,
-                &mut |set| files.palette_set(set.0).into_iter().map(DataId).collect(),
-                &mut description,
-            );
-            Some(Piece {
-                wield,
-                location: w.locations.unwrap_or(0),
-                scheme,
-                shade,
-            })
-        })
-        .collect();
-    Answer {
-        worn,
-        clothed_as: q.look.setup.unwrap_or(0),
-        scheme: q.look.palette_template.and_then(|p| u32::try_from(p).ok()),
-        description,
-    }
-}
-
 /// Weenie `w` open in the editor on its Appearance page, its preview still and framed.
-fn open_still(ed: &mut EditorApp, w: &Weenie) {
+pub(super) fn open_still(ed: &mut EditorApp, w: &Weenie) {
     ed.open_editor(w.clone());
     ed.editor.page = Page::Section(Section::Appearance);
-    ed.appearance.turning = false;
-    ed.appearance.heading = 0.0;
-    ed.appearance.zoom = 1.0;
+    ed.appearance.preview.turning = false;
+    ed.appearance.preview.heading = 0.0;
+    ed.appearance.preview.zoom = 1.0;
     for _ in 0..4 {
         ed.frame();
     }
@@ -263,7 +214,16 @@ fn open_still(ed: &mut EditorApp, w: &Weenie) {
 
 /// The preview's pixels, as the frame drawn last shows them: `(side, rgb)`.
 fn preview_pixels(ed: &mut EditorApp, dir: &std::path::Path) -> (usize, Vec<[u8; 3]>) {
-    let r = ed.appearance.rect.expect("the preview is drawn");
+    let r = ed.appearance.preview.rect.expect("the preview is drawn");
+    pixels_in(ed, dir, r)
+}
+
+/// The pixels of the square `r` as the frame drawn last shows them: `(side, rgb)`.
+pub(super) fn pixels_in(
+    ed: &mut EditorApp,
+    dir: &std::path::Path,
+    r: egui::Rect,
+) -> (usize, Vec<[u8; 3]>) {
     let (w, _, px) = capture(ed, dir);
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let (x0, y0, side) = (
@@ -282,7 +242,7 @@ fn preview_pixels(ed: &mut EditorApp, dir: &std::path::Path) -> (usize, Vec<[u8;
 }
 
 /// How many of the pixels of `a` and `b` differ by more than a little.
-fn differing(a: &[[u8; 3]], b: &[[u8; 3]]) -> usize {
+pub(super) fn differing(a: &[[u8; 3]], b: &[[u8; 3]]) -> usize {
     a.iter()
         .zip(b)
         .filter(|(p, q)| p.iter().zip(q.iter()).any(|(x, y)| x.abs_diff(*y) > 8))
@@ -290,12 +250,17 @@ fn differing(a: &[[u8; 3]], b: &[[u8; 3]]) -> usize {
 }
 
 /// Its own pixels drawn, not black.
-fn lit(a: &[[u8; 3]]) -> usize {
+pub(super) fn lit(a: &[[u8; 3]]) -> usize {
     a.iter().filter(|p| p.iter().any(|c| *c > 16)).count()
 }
 
 /// Property `id` of `kind` of weenie `w`'s file, as written.
-fn written(ed: &mut EditorApp, w: &Weenie, kind: PropertyKind, id: u32) -> Option<String> {
+pub(super) fn written(
+    ed: &mut EditorApp,
+    w: &Weenie,
+    kind: PropertyKind,
+    id: u32,
+) -> Option<String> {
     let (file, _) = ed.session.weenie_file(w).expect("its file");
     SqlDoc::parse(&ed.session.sql_text(&file).unwrap()).property(kind, id)
 }
@@ -308,7 +273,7 @@ fn the_preview_draws_the_weenies_look_and_redraws_it_for_a_new_color_scheme_shad
     change_in_world(&mut ed, SHIRT);
     let shirt = Weenie::Class(SHIRT);
     open_still(&mut ed, &shirt);
-    let drawn = ed.appearance.drawn().cloned().expect("drawn");
+    let drawn = ed.appearance.preview.drawn().cloned().expect("drawn");
     assert_eq!(drawn.setup, DataId(0x0200_00D4));
     assert!(!drawn.objdesc.subpalettes.is_empty(), "in its colors");
     let (side, before) = preview_pixels(&mut ed, dir.path());
@@ -328,7 +293,7 @@ fn the_preview_draws_the_weenies_look_and_redraws_it_for_a_new_color_scheme_shad
         .keys()
         .find(|k| lyceum_editor::look::scheme_colors(&files, SHIRT_TABLE, **k, 0.66) != own)
         .expect("a scheme of other colors");
-    let builds = ed.appearance.builds;
+    let builds = ed.appearance.preview.builds;
     ed.form_edit(
         &shirt,
         &FormEdit::Property {
@@ -341,7 +306,7 @@ fn the_preview_draws_the_weenies_look_and_redraws_it_for_a_new_color_scheme_shad
     for _ in 0..2 {
         ed.frame();
     }
-    assert!(ed.appearance.builds > builds, "built again");
+    assert!(ed.appearance.preview.builds > builds, "built again");
     let (_, recolored) = preview_pixels(&mut ed, dir.path());
     assert!(
         differing(&before, &recolored) > side * side / 50,
@@ -386,7 +351,7 @@ fn the_preview_draws_the_weenies_look_and_redraws_it_for_a_new_color_scheme_shad
     for _ in 0..2 {
         ed.frame();
     }
-    let bare = ed.appearance.drawn().cloned().expect("drawn");
+    let bare = ed.appearance.preview.drawn().cloned().expect("drawn");
     assert!(bare.objdesc.subpalettes.is_empty() && bare.objdesc.part_changes.is_empty());
     let (_, plain) = preview_pixels(&mut ed, dir.path());
     assert!(
@@ -631,6 +596,7 @@ fn an_equipped_rows_color_and_shade_are_each_chosen_as_one_step_and_the_preview_
     assert!(lit(&before) > side * side / 20, "the guard is drawn");
     let colors = |ed: &EditorApp| {
         ed.appearance
+            .preview
             .drawn()
             .expect("drawn")
             .objdesc
@@ -659,7 +625,7 @@ fn an_equipped_rows_color_and_shade_are_each_chosen_as_one_step_and_the_preview_
         &format!("list:wields:0:palette:{other}"),
     );
     let steps = ed.session.history().0;
-    let builds = ed.appearance.builds;
+    let builds = ed.appearance.preview.builds;
     click(&mut ed, (entry.center().x, entry.center().y));
     ed.frame();
     let rows = create_list(&mut ed, &guard);
@@ -669,7 +635,7 @@ fn an_equipped_rows_color_and_shade_are_each_chosen_as_one_step_and_the_preview_
     for _ in 0..2 {
         ed.frame();
     }
-    assert!(ed.appearance.builds > builds, "built again");
+    assert!(ed.appearance.preview.builds > builds, "built again");
     let recolor = colors(&ed);
     assert_ne!(recolor, dressed, "dressed in the new colors");
     let (_, recolored) = preview_pixels(&mut ed, dir.path());
@@ -754,7 +720,7 @@ fn a_vendor_is_drawn_in_what_its_create_list_wields() {
     }
     let grocer = Weenie::Class(GROCER);
     open_still(&mut ed, &grocer);
-    let drawn = ed.appearance.drawn().cloned().expect("drawn");
+    let drawn = ed.appearance.preview.drawn().cloned().expect("drawn");
     assert_eq!(drawn.setup, DataId(0x0200_0001));
     // The shirt's colors from the grocer's row (scheme 8, shade 0.67), among the pieces'.
     let files = DatFiles::new(Arc::new(dereth_dat::testing::open_store_or_fail()));
@@ -827,7 +793,7 @@ fn a_known_weenies_preview_is_the_clients_drawing_of_what_the_retail_server_sent
     ed.server_class_now(BANDERLING).unwrap().expect("its rows");
     let captain = Weenie::Class(BANDERLING);
     open_still(&mut ed, &captain);
-    let drawn = ed.appearance.drawn().cloned().expect("drawn");
+    let drawn = ed.appearance.preview.drawn().cloned().expect("drawn");
     let sent = retail_description(BANDERLING);
     let mut theirs = dereth_client_runtime::movement::to_anim_objdesc(&sent);
     // The whole palette's length is sent as 0.

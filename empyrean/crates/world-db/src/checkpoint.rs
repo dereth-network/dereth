@@ -38,7 +38,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use empyrean_common::era::EraId;
-use empyrean_common::world_release::WorldLine;
+use empyrean_common::world_release::{self, WorldLine};
 use empyrean_content::models::world::LandblockInstance;
 
 use empyrean_content::WorldContent;
@@ -71,6 +71,12 @@ pub fn pin_of(p: &dereth_pack::lineage::Pin) -> R<Pin> {
     let world = WorldLine::by_id(id)
         .ok_or_else(|| format!("checkpoint.toml: no world line is called {id:?}"))?;
     let tag = p.revision.clone();
+    // It names a file and is part of an address.
+    if world_release::parse_tag(&tag).as_deref() != Some(tag.as_str()) {
+        return Err(format!(
+            "checkpoint.toml: {tag:?} is no release, as v0.9.296 is"
+        ));
+    }
     let url = world.download_url(&tag);
     if p.url.as_deref() != Some(url.as_str()) {
         return Err(format!("checkpoint.toml: url is {url} for {id} {tag}"));
@@ -459,4 +465,31 @@ pub fn count_by_kind(s: &dereth_pack::fold::Snapshot<toml::Value>) -> BTreeMap<S
         *out.entry(kind_word(&e.item.name).to_owned()).or_default() += 1;
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    //! Behaviour: none (tooling: the release a world says it is made from)
+    use super::*;
+
+    #[test]
+    fn a_release_that_is_a_path_is_refused() {
+        let pin = |tag: &str| {
+            let mut rest = toml::Table::new();
+            rest.insert("world".into(), "patches".into());
+            pin_of(&dereth_pack::lineage::Pin {
+                source: "ace".to_owned(),
+                revision: tag.to_owned(),
+                url: None,
+                sha256: None,
+                converter: None,
+                rest,
+            })
+            .unwrap_err()
+        };
+        for tag in ["../../v0.9.296", "v0.9.296/..", "0.9.296", ""] {
+            assert!(pin(tag).contains("is no release"), "{tag}");
+        }
+        assert!(pin("v0.9.296").contains("url is"));
+    }
 }

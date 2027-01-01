@@ -34,6 +34,12 @@ const CALLED_BY: [&str; 8] = [
     "max_Health",
 ];
 
+/// The actions that only write a quest down or start or stop an event. Sets may answer to the
+/// same name, but it is a question about it that calls them.
+const WRITES: [u32; 17] = [
+    22, 23, 24, 31, 32, 33, 61, 70, 81, 83, 84, 85, 86, 106, 107, 108, 109,
+];
+
 /// One set as the server draws it: the event's draw it is in (by its first set's place), and its
 /// own chance, 0 to 1.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -104,6 +110,23 @@ pub fn chances(doc: &SqlDoc) -> Vec<SetChance> {
         }
     }
     out
+}
+
+/// The sets action `a` of `doc` leads to, by their places: those named by one of its texts, the
+/// first of each draw. A question leads to each of its answers so.
+pub fn answers(doc: &SqlDoc, sets: &[SetChance], a: RowRef) -> Vec<usize> {
+    let of = doc.cell(a, "type");
+    let of = of.and_then(|v| lyceum_foundry::sql_ids::number(&v));
+    if of.is_some_and(|t| WRITES.contains(&t)) {
+        return Vec::new();
+    }
+    let texts = ["message", "test_String"].map(|c| plain(doc.cell(a, c)));
+    let rows = doc.emote_sets();
+    let named = |i: &usize| {
+        let name = plain(doc.cell(rows[*i].emote, "quest"));
+        sets[*i].draw == *i && !name.is_empty() && texts.contains(&name)
+    };
+    (0..rows.len().min(sets.len())).filter(named).collect()
 }
 
 /// `members` of one draw put least likely first: by probability, a tie in the order written.
@@ -495,7 +518,7 @@ fn column_words(
 
 impl EditorApp {
     /// The server's name of value `v` of its enum `e`, in plain words.
-    fn enum_words(&self, e: &str, v: u32) -> Option<String> {
+    pub(super) fn enum_words(&self, e: &str, v: u32) -> Option<String> {
         self.schema
             .as_ref()
             .and_then(|s| s.value(e, v))
@@ -751,6 +774,7 @@ impl EditorApp {
                     let actions = doc.actions(s);
                     for (n, a) in actions.iter().enumerate() {
                         self.action_row(ui, w, doc, i, n, *a, actions.len(), out);
+                        self.answers_note(ui, w, doc, &chances, *a, out);
                     }
                     self.add_action(ui, w, i, out);
                 });
@@ -956,6 +980,7 @@ impl EditorApp {
     ) {
         let line = self.action_line(doc, a);
         let key = format!("action:{i}:{n}");
+        let does = super::motions::of_action(doc, doc.emote_sets()[i].emote, a);
         let id = ui.make_persistent_id(("action", w.clone(), i, n));
         let mut state =
             egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
@@ -992,6 +1017,7 @@ impl EditorApp {
                     ));
                 }
             }
+            self.play_action(ui, &key, does);
             let x = ui.small_button("×");
             self.editor
                 .row_buttons
@@ -1011,6 +1037,37 @@ impl EditorApp {
         if activates(doc, a) {
             self.activate_note(ui, w, out);
         }
+    }
+
+    /// Under an action one of whose texts is the name of sets: a link to each of them.
+    fn answers_note(
+        &mut self,
+        ui: &mut egui::Ui,
+        w: &Weenie,
+        doc: &SqlDoc,
+        chances: &[SetChance],
+        a: RowRef,
+        out: &mut Vec<UiAction>,
+    ) {
+        let to = answers(doc, chances, a);
+        if to.is_empty() {
+            return;
+        }
+        let t = self.text.table();
+        let rows = doc.emote_sets();
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(ui.spacing().indent);
+            ui.weak(t.get("emotes.answered_by"));
+            for j in to {
+                let link = ui.link(self.set_words(doc, rows[j].emote));
+                self.editor
+                    .row_buttons
+                    .push((format!("answer:{j}"), link.rect));
+                if link.clicked() {
+                    out.push(UiAction::EditWeenie(w.clone(), Some(format!("emote:{j}"))));
+                }
+            }
+        });
     }
 
     /// The fields of action `n` of set `i`: a common one's own, its wait and its type; any other
@@ -1465,6 +1522,32 @@ mod tests {
         write_emotes(&mut doc, &[]);
         assert!(doc.emote_sets().is_empty());
         assert!(!doc.render().contains("weenie_properties_emote"));
+    }
+
+    #[test]
+    fn an_action_leads_to_the_sets_its_text_is_the_name_of() {
+        let leads_as = |of: &str, words: &str| {
+            let doc = weenie(&[
+                (7, 1.0, None),
+                (12, 0.5, Some("Gate")),
+                (12, 1.0, Some("Gate")),
+                (13, 1.0, Some("gate")),
+                (13, 1.0, Some("Other")),
+            ]);
+            let mut doc = doc;
+            let a = doc.actions(&doc.emote_sets()[0])[0];
+            doc.set_cell(a, "message", &content::quote(words));
+            doc.set_cell(a, "type", of);
+            let a = doc.actions(&doc.emote_sets()[0])[0];
+            answers(&doc, &chances(&doc), a)
+        };
+        let leads = |words: &str| leads_as("21", words);
+        // Two sets are of one draw, which the first stands for; letters of any size are the same.
+        assert_eq!(leads("GATE"), [1, 3]);
+        assert_eq!(leads("Other"), [4]);
+        assert_eq!(leads("Nothing"), [0usize; 0]);
+        assert_eq!(leads(""), [0usize; 0], "a set with no name is nobody's");
+        assert_eq!(leads_as("22", "Gate"), [0usize; 0], "a stamp asks nothing");
     }
 
     #[test]

@@ -9,7 +9,7 @@ use empyrean_entity::{
 use empyrean_store::{adapter::BiotaConverter, MemShard, ShardDatabase};
 
 /// A fresh scratch folder of this process's own.
-fn scratch(tag: &str) -> std::path::PathBuf {
+pub(super) fn scratch(tag: &str) -> std::path::PathBuf {
     let mut serial = 0;
     loop {
         let p = std::env::temp_dir().join(format!("{tag}-{}-{serial}", std::process::id()));
@@ -508,6 +508,8 @@ fn the_console_moves_and_buffs_only_a_character_in_the_world_whatever_its_access
         console_says(&mut ts, &teleloc),
         ["Playtest character moved."]
     );
+    // It goes once what belongs there is there.
+    ts.advance(1.0);
     assert!(
         ts.world
             .objects

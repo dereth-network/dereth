@@ -44,7 +44,7 @@ use empyrean_tables::enums::{
 };
 use empyrean_tables::era::infiltration as t;
 use empyrean_tables::logic::era::infiltration as era;
-use empyrean_tables::logic::tables::spell_level_progression;
+use empyrean_tables::logic::tables::{heritage_chance as heritage_logic, spell_level_progression};
 use empyrean_tables::logic::wcids::pet_device_wcids::PET_DEVICES;
 use empyrean_tables::tables::cantrips::{
     armor_cantrips, jewelry_cantrips, melee_cantrips, missile_cantrips, wand_cantrips,
@@ -53,7 +53,7 @@ use empyrean_tables::tables::spell_selection_table::SPELL_SELECTION_GROUP;
 use empyrean_tables::tables::wcids::armor_wcids as armor;
 use empyrean_tables::tables::wcids::weapons;
 use empyrean_tables::tables::{
-    armor_type_chance, gem_class_chance, gem_material_chance, pet_device_chance,
+    armor_type_chance, gem_class_chance, gem_material_chance, heritage_chance, pet_device_chance,
     treasure_profile_item, treasure_profile_magic_item, treasure_profile_mundane, wcids,
     weapon_type_chance,
 };
@@ -840,8 +840,10 @@ fn pools(pool: fn(TreasureItemType, u32) -> Option<LootPool>) -> Vec<LootPool> {
         .collect()
 }
 
-/// Each group's every treasure profile.
-fn ace_mixes() -> Vec<LootMix> {
+/// Every mix of ACE's end-of-retail loot, as a world's own rows: each group's every treasure
+/// profile.
+#[must_use]
+pub fn ace_mixes() -> Vec<LootMix> {
     [
         (
             TreasureItemCategory::Item,
@@ -859,6 +861,28 @@ fn ace_mixes() -> Vec<LootMix> {
     .into_iter()
     .flat_map(|(g, n)| (1..=u32::try_from(n).unwrap_or(0)).filter_map(move |s| ace_mix(g, s)))
     .collect()
+}
+
+/// Whom the things of a treasure type are made for, by the number it names (`unknown_chances`),
+/// from 1: each heritage or society by ACE's name for it, and its chance.
+#[must_use]
+pub fn ace_heritages() -> Vec<Vec<(String, f64)>> {
+    let named = |(h, p)| {
+        let all = TreasureHeritageGroup::ALL;
+        (name(all, TreasureHeritageGroup::NAMES, h), p)
+    };
+    heritage_chance::HERITAGE_PROFILES
+        .iter()
+        .map(|t| chances(t).into_iter().map(named).collect())
+        .collect()
+}
+
+/// The number whose heritages armor and clothing are made for, and the things of a world's own
+/// pools, where a treasure type names `number`.
+#[must_use]
+pub fn ace_heritages_worn(number: u32) -> u32 {
+    let of = i32::try_from(number).map_or(0, |n| heritage_logic::profile(n, true));
+    u32::try_from(of).unwrap_or(0)
 }
 
 /// The families `table` rolls, each weighted by its chance (the likeliest [`MAX_WEIGHT`]), with its

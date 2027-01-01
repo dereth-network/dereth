@@ -16,7 +16,7 @@ wire** and the client resolves them here, which makes this table the join betwee
 
 **Provenance:** from the DAT format, which public readers document.
 
-**Readers:** `dereth_assets::motion` (`MotionTable`). Pinned by
+**Readers:** `dereth_assets::motion` (`MotionTable`). **Writers:** `dereth_assets::encode`. Pinned by
 `motion_data_header_is_three_bytes_plus_one_pad` in `core/assets/src/motion.rs`.
 
 ## 1. Layout
@@ -35,6 +35,18 @@ wire** and the client resolves them here, which makes this table the join betwee
 | link groups | var — `{ u32 outer_key ; u32 count ; motion record × count }` |
 
 There is no trailing alignment; the motion records align themselves.
+
+**The order of the stance defaults and of the link groups follows no rule.** The files list them as
+their author did: in the human table, stance by stance for each motion. Both are keyed, so a reader
+doesn't depend on the order; a writer that has to give back the same bytes keeps it
+(`MotionTable::order`, `MotionTable::encode_in_order`).
+
+**The layout is the same in every file from October 1999 on, but the numbers aren't.** The commands
+in the keys are numbered as the client of the files' day numbered them, and the commands from
+`0x10F` up are three higher in the final numbering. A table taken from one day's files for
+another's has to be renumbered first (`command_numbering::motion_table_between` in
+`dereth-world-data`). In the files before 2014 four commands that end-of-retail tables use don't
+exist: `SkillHealOther`, `CombatEat`, `CombatDrink` and `AI_TelegraphCast`.
 
 The reader bounds-checks as it goes and rewinds on underflow rather than reading past the end.
 

@@ -90,7 +90,22 @@ impl SourceStore for DiskStore {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(path, bytes)
+        // What is there stays until the new file is whole on the disk. A link stays one.
+        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+        let mode = std::fs::metadata(&path).map(|m| m.permissions()).ok();
+        if mode.as_ref().is_some_and(|m| m.readonly()) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let part = path.with_file_name(format!(".{name}.{}.new", std::process::id()));
+        let written = std::fs::File::create(&part)
+            .and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all()))
+            .and_then(|()| mode.map_or(Ok(()), |m| std::fs::set_permissions(&part, m)))
+            .and_then(|()| std::fs::rename(&part, &path));
+        if written.is_err() {
+            let _ = std::fs::remove_file(&part);
+        }
+        written
     }
 
     fn remove(&self, path: &Path) -> io::Result<()> {
@@ -159,5 +174,30 @@ impl SourceStore for MemoryStore {
             .remove(path)
             .map(|_| ())
             .ok_or_else(|| not_found(path))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Behaviour: none (tooling: how a pack's files are written)
+    use super::*;
+
+    /// What is written takes the file's place whole: a program that has the file open still reads
+    /// all of what was there, and nothing is left beside it.
+    #[test]
+    fn a_file_is_replaced_by_a_whole_one() {
+        let dir = std::env::temp_dir().join(format!("dereth-store-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("pack/ids.lock");
+        DiskStore.write(&path, b"first").unwrap();
+        let mut open = std::fs::File::open(&path).unwrap();
+        DiskStore.write(&path, b"second").unwrap();
+        let mut was = String::new();
+        io::Read::read_to_string(&mut open, &mut was).unwrap();
+        assert_eq!(was, "first");
+        assert_eq!(DiskStore.read(&path).unwrap(), b"second");
+        assert_eq!(std::fs::read_dir(dir.join("pack")).unwrap().count(), 1);
+        drop(open);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

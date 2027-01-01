@@ -557,6 +557,22 @@ impl BakeCache {
         }
     }
 
+    /// Forget what every surface in one of the colors `palettes` resolved to, so each resolves
+    /// again on its next use. The links already taken stay counted, as in a full forgetting.
+    pub(super) fn forget_palettes(&mut self, palettes: &BTreeSet<DataId>) {
+        let named = |k: &GroupKey| {
+            k.appearance.palette.as_ref().is_some_and(|p| {
+                let mut ranges = p.ranges.iter();
+                palettes.contains(&p.base) || ranges.any(|(id, _, _)| palettes.contains(id))
+            })
+        };
+        self.surfaces.retain(|k, _| !named(k));
+        self.provisional.retain(|k, _| !named(k));
+        for keys in self.by_slot.values_mut() {
+            keys.retain(|k| !named(k));
+        }
+    }
+
     /// How many consumers hold a slot, for the tests.
     #[cfg(test)]
     pub(crate) fn link_count(&self, slot: TextureSlot) -> Option<u32> {

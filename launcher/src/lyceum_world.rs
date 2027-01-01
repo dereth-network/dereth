@@ -3,6 +3,7 @@
 //! files last changed tells whether the world was saved since; a digest of their contents tells
 //! whether a publication was made from the sources as they are.
 
+use dereth_pack::begun::{from_of, plain};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -16,6 +17,8 @@ pub type Stamp = Vec<(PathBuf, Option<SystemTime>, u64)>;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Header {
     pub key: Option<String>,
+    /// What it is called.
+    pub title: Option<String>,
     /// `eor` or `infiltration`; a world that names none is built on the end of retail's files.
     pub era: String,
     /// The folders its packs and imports are in.
@@ -42,11 +45,10 @@ pub fn header(world: &Path) -> Header {
     };
     let mut folders = list("packs");
     folders.extend(list("imports"));
+    let text = |key: &str| table.get(key).and_then(toml::Value::as_str);
     Header {
-        key: table
-            .get("key")
-            .and_then(toml::Value::as_str)
-            .map(str::to_owned),
+        key: text("key").map(str::to_owned),
+        title: text("title").map(str::to_owned),
         era: table
             .get("era")
             .and_then(toml::Value::as_str)
@@ -71,20 +73,73 @@ pub fn is_repository(world: &Path) -> bool {
     table_of(world).contains_key("lineage")
 }
 
-/// Whether `world` is a world repository built on a converted land: its `[land]` names the land's
-/// format, or in an older world pins the land's files by their hashes. Lyceum and its publish are
-/// given that land's folder.
+/// Whether `world` is a world of months on the game's own land, as Dereth is: Lyceum opens it at
+/// them, and it is hosted a month at a time.
+#[must_use]
+pub fn has_months(world: &Path) -> bool {
+    is_repository(world) && !dereth_pack::land::is_own(world)
+}
+
+/// The month of another world that `world` begins at, when it begins at one: that world's files are
+/// read up to it.
+#[must_use]
+pub fn begun(world: &Path) -> Option<Begun> {
+    let from = from_of(&std::fs::read_to_string(world).ok()?)?;
+    let dir = world.parent().unwrap_or(Path::new("."));
+    Some(Begun {
+        title: from.title.unwrap_or(from.key),
+        world: plain(&dir.join(from.world)),
+        month: from.month,
+    })
+}
+
+/// What a world of one's own begins at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Begun {
+    /// What the other world is called.
+    pub title: String,
+    /// Its world file.
+    pub world: PathBuf,
+    /// The month's id: `2003-06-heart-of-woe`, or `base` for the first.
+    pub month: String,
+}
+
+/// Whether the content of `world` is edited: it is a world repository, whose months and updates
+/// hold it.
+#[must_use]
+pub fn has_content(world: &Path) -> bool {
+    is_repository(world)
+}
+
+/// Whether the land and dungeons of `world` may be changed: not those of a world of months, which is
+/// on the game's own land.
+#[must_use]
+pub fn has_land(world: &Path) -> bool {
+    !has_months(world)
+}
+
+/// The month that the world of months `world` was last open at, by its id. Lyceum keeps it in its
+/// settings folder `settings`, in the folder of the changes to the world by that world's key; one
+/// without a key says none.
+#[must_use]
+pub fn month_open(settings: &Path, world: &Path) -> Option<String> {
+    let key = header(world).key?;
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    if key.is_empty() || !key.chars().all(plain) {
+        return None;
+    }
+    let kept = settings.join("changes").join(key.to_ascii_lowercase());
+    let left = std::fs::read(kept.join("desk.json")).ok()?;
+    let left: serde_json::Value = serde_json::from_slice(&left).ok()?;
+    let month = left.get("month")?.as_str()?;
+    (!month.is_empty()).then(|| month.to_owned())
+}
+
+/// Whether `world` is a world repository built on a converted land, which its `[land]` names:
+/// Lyceum and its publish are given that land's folder.
 #[must_use]
 pub fn needs_land(world: &Path) -> bool {
-    let table = table_of(world);
-    table.contains_key("lineage")
-        && table
-            .get("land")
-            .and_then(toml::Value::as_table)
-            .is_some_and(|l| {
-                l.keys()
-                    .any(|k| k == "land_format" || k.ends_with("_overlay_sha256"))
-            })
+    is_repository(world) && dereth_pack::land::is_own(world)
 }
 
 /// Every file under `dir`, links passed over.
@@ -115,10 +170,15 @@ pub fn source_files(world: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// When each of the world's sources last changed, and its size.
+/// When each of the world's sources last changed, and its size: of a world of months, whose files
+/// are far too many to look at often, its world file alone.
 #[must_use]
 pub fn stamp(world: &Path) -> Stamp {
-    source_files(world)
+    let files = match has_months(world) {
+        true => vec![world.to_path_buf()],
+        false => source_files(world),
+    };
+    files
         .into_iter()
         .map(|f| {
             let meta = std::fs::metadata(&f).ok();
@@ -294,6 +354,30 @@ mod tests {
         )
         .unwrap();
         (temp, world)
+    }
+
+    /// The month a world was last open at is read from what Lyceum keeps by the world's key.
+    #[test]
+    fn the_month_a_world_was_open_at_is_the_one_lyceum_kept() {
+        let (temp, world) = world();
+        let settings = temp.path().join("settings");
+        assert_eq!(month_open(&settings, &world), None, "it was never opened");
+        let kept = settings.join("changes").join("hills");
+        std::fs::create_dir_all(&kept).unwrap();
+        let says = |text: &str| {
+            std::fs::write(kept.join("desk.json"), text).unwrap();
+            month_open(&settings, &world)
+        };
+        let left = r#"{ "piece": "one", "month": "2003-06-a-month" }"#;
+        assert_eq!(says(left).as_deref(), Some("2003-06-a-month"));
+        assert_eq!(says(r#"{ "month": "" }"#), None);
+        assert_eq!(says("not json"), None);
+        // Its folder is named for the key as a folder can be, whatever its letters.
+        std::fs::write(&world, "key = 'Hills'\n").unwrap();
+        assert!(says(left).is_some());
+        // A key that would name a folder elsewhere is none.
+        std::fs::write(&world, "key = '../changes/hills'\n").unwrap();
+        assert_eq!(says(left), None);
     }
 
     /// A world's sources are its world file and its packs' and imports' files: its lockfile, the

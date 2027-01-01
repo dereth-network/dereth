@@ -48,6 +48,11 @@ pub trait Dialect:
     /// some is refused.
     const NAMES_LINEAGE: bool = false;
 
+    /// Whether a layer's `restore.toml` is read with the rest of it ([`crate::lineage::Restore`]).
+    /// A program that makes no month's data files by these definitions says no: a recipe with a
+    /// step of a later version than its own then keeps no world shut.
+    const READS_RESTORES: bool = true;
+
     /// What the game's symbols name.
     type Kind: SymbolKind;
 

@@ -23,6 +23,8 @@ pub struct Part {
     pub range: Range<usize>,
     /// The likeliest first.
     pub meant: Vec<Meant>,
+    /// What is typed there says nothing by itself: whoever goes on means the likeliest.
+    pub begun: bool,
 }
 
 /// Something a person may mean.
@@ -34,6 +36,8 @@ pub struct Meant {
     pub plain: String,
     /// A few words on it.
     pub note: String,
+    /// The thing it names, when it names one.
+    pub item: Option<ItemId>,
 }
 
 impl Meant {
@@ -46,6 +50,7 @@ impl Meant {
             text: text.into(),
             plain: plain.into(),
             note: note.into(),
+            item: None,
         }
     }
 
@@ -56,7 +61,10 @@ impl Meant {
             (None, Some(n @ 1..)) => number(n as usize),
             (None, _) => String::new(),
         };
-        Self::new(&o.text, plain, note)
+        Self {
+            item: o.item,
+            ..Self::new(&o.text, plain, note)
+        }
     }
 }
 
@@ -104,10 +112,10 @@ impl<R: Read> Asking<'_, R> {
                 return self.words(start, term);
             };
             match typing {
-                Typing::Here(range, meant) => {
+                Typing::Here(part) => {
                     let by = start + values;
-                    let range = by + range.start..by + range.end;
-                    return Part { range, meant };
+                    let range = by + part.range.start..by + part.range.end;
+                    return Part { range, ..part };
                 }
                 Typing::Past(end) => from = start + values + end,
             }
@@ -176,7 +184,11 @@ impl<R: Read> Asking<'_, R> {
             }
         }
         out.truncate(self.most);
-        Typing::Here(range, out)
+        Typing::Here(Part {
+            range,
+            meant: out,
+            begun: !known.is_empty() && !is(whole),
+        })
     }
 
     /// The value typed after `key:`, or where those there end.
@@ -191,12 +203,11 @@ impl<R: Read> Asking<'_, R> {
         let like = |word: &str| fold(word).starts_with(&fold(typed));
         let mut out: Vec<Meant> = match key {
             "kind" => (self.schema().kinds.iter())
-                .map(|k| k.name.replace('_', " "))
-                .filter(|k| like(k))
-                .map(|k| Meant::new(&k, k.replace(' ', "_"), ""))
+                .filter(|k| like(&k.word) || like(&k.name))
+                .map(|k| Meant::new(&k.word, &k.name, ""))
                 .collect(),
             "is" => (When::ALL.into_iter())
-                .filter(|w| like(w.word()))
+                .filter(|w| like(w.word()) || like(w.key()))
                 .map(|w| Meant::new(w.word(), w.word(), about(w)))
                 .collect(),
             "has" | "no" if !typed.is_empty() => self
@@ -208,20 +219,24 @@ impl<R: Read> Asking<'_, R> {
             "in" => {
                 let all = self.places.into_iter();
                 let all = all.flat_map(|a| a.like(typed, self.most));
-                all.map(|s| Meant::new(&s.name, quoted(&s.name, &|_| false), about_place(s)))
+                all.map(|s| Meant::new(s.title(), s.said(), about_place(s)))
                     .collect()
             }
             _ => Vec::new(),
         };
         out.truncate(self.most);
-        Typing::Here(range, out)
+        Typing::Here(Part {
+            range,
+            meant: out,
+            begun: !is(typed),
+        })
     }
 
     /// What the words `term`, which start at `start`, may begin to say.
     fn words(&self, start: usize, term: &str) -> Part {
         let nothing = Part {
             range: start + term.len()..start + term.len(),
-            meant: Vec::new(),
+            ..Part::default()
         };
         if term.is_empty() {
             let meant = if start == 0 { keys("") } else { Vec::new() };
@@ -249,7 +264,11 @@ impl<R: Read> Asking<'_, R> {
             if !meant.is_empty() {
                 meant.truncate(self.most);
                 let range = start + at..start + term.len();
-                return Part { range, meant };
+                return Part {
+                    range,
+                    meant,
+                    begun: false,
+                };
             }
             let end = at + word_end(&term[at..]).max(1);
             at = term.len() - term.get(end..).unwrap_or("").trim_start().len();
@@ -263,16 +282,19 @@ impl<R: Read> Asking<'_, R> {
         fields(self.schema(), &kinds, typed, any, self.counts)
     }
 
-    /// The things with a name of their own whose title has `typed` in it.
+    /// The things with a name of their own whose title has `typed` in it, those of the month first.
     fn things(&self, typed: &str) -> Vec<Meant> {
         let kinds = 0..u8::try_from(self.schema().kinds.len()).unwrap_or(u8::MAX);
         let named = kinds.filter(|k| self.schema().names_by(*k).is_some());
-        let found = named.flat_map(|k| (self.words).find(self.read, k, typed, self.at, self.most));
-        let all: Vec<ItemId> = found.collect();
+        let named: Vec<u8> = named.collect();
+        let all = (self.words).find(self.read, &named, typed, self.at, self.most);
         let one = |i: &ItemId| {
             let name = self.read.item_name(*i);
             let title = self.words.title(self.read, *i, self.at);
-            Meant::new(title, format!("\"{name}\""), name)
+            Meant {
+                item: Some(*i),
+                ..Meant::new(title, format!("\"{name}\""), name)
+            }
         };
         all.iter().map(one).collect()
     }
@@ -294,7 +316,7 @@ pub(crate) fn fields(
         let mut names = schema.fields_of(*k);
         names.retain(|n| !schema.is_noted(n) && !n.ends_with(".Undef"));
         for name in names {
-            let word = schema.word(&name);
+            let word = schema.word_in(*k, &name);
             let first = fold(&word).starts_with(&typed);
             let later = || word.split(' ').any(|w| fold(w).starts_with(&typed));
             if !first && !later() {
@@ -319,11 +341,11 @@ pub(crate) fn fields(
     let mut out: Vec<(Key, String, String)> = all
         .into_iter()
         .map(|((later, word), (kinds, many))| {
-            let kind = |k: u8| schema.kinds[usize::from(k)].name.replace('_', " ");
+            let kind = |k: u8| schema.kinds[usize::from(k)].word.clone();
             let note = match (&kinds[..], many) {
                 ([k], Some(n @ 1..)) => count(n as usize, &kind(*k)),
                 ([k], _) => kind(*k),
-                (_, Some(n @ 1..)) => count(n as usize, "thing"),
+                (_, Some(n @ 1..)) => count(n as usize, "entry"),
                 (all, _) => format!("{} kinds", all.len()),
             };
             // What the things others are one of have is asked for the most.
@@ -340,7 +362,7 @@ pub(crate) fn fields(
 /// Whether a value is typed at the end of a text, or something else is by now.
 enum Typing {
     /// The value there, by its bytes, and what may be meant by it.
-    Here(Range<usize>, Vec<Meant>),
+    Here(Part),
     /// The values are over here.
     Past(usize),
 }
@@ -386,14 +408,14 @@ fn keys(typed: &str) -> Vec<Meant> {
     let typed = typed.trim().to_lowercase();
     let is = |key: &&(&str, &str)| key.0.starts_with(&typed);
     const ALL: [(&str, &str); 8] = [
-        ("kind:", "what it is"),
-        ("is:", "how it stands to the month"),
-        ("uses:", "what names a thing, or says a value"),
-        ("says:", "text anywhere in it"),
-        ("why:", "the reason the month gives for it"),
-        ("has:", "it has the field"),
-        ("no:", "it hasn't the field"),
-        ("in:", "the place or the landblock it stands in"),
+        ("kind:", "kind of content"),
+        ("is:", "status this month"),
+        ("uses:", "uses or mentions this"),
+        ("says:", "text contains this"),
+        ("why:", "reason contains this"),
+        ("has:", "has this field"),
+        ("no:", "doesn't have this field"),
+        ("in:", "placed in this location or landblock"),
     ];
     let all = ALL.iter().filter(is);
     all.map(|(key, note)| Meant::new(*key, *key, *note))
@@ -402,20 +424,20 @@ fn keys(typed: &str) -> Vec<Meant> {
 
 /// Where a place is, in a few words.
 fn about_place(site: &Site) -> String {
-    let sort = if site.is_inside() { "rooms of " } else { "" };
+    let sort = if site.is_inside() { "inside " } else { "" };
     format!("{sort}{:04X}", site.block())
 }
 
 /// What `when` asks for, in a few words.
 const fn about(when: When) -> &'static str {
     match when {
-        When::New => "first comes this month",
-        When::Changed => "this month changes it",
-        When::Out => "this month takes it out",
-        When::Earlier => "there already, and left alone",
-        When::Later => "comes later",
-        When::Gone => "was taken out before",
-        When::Mine => "you changed it",
+        When::New => "added this month",
+        When::Changed => "changed this month",
+        When::Out => "removed this month",
+        When::Earlier => "unchanged this month",
+        When::Later => "added in a later month",
+        When::Gone => "removed in an earlier month",
+        When::Mine => "changed by you",
     }
 }
 

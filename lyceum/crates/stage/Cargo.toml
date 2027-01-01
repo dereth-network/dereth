@@ -1,0 +1,63 @@
+[package]
+name = "lyceum-stage"
+description = "The world as an editor shows it: the whole land, what the data files stand on it and every thing its host names, kept on the graphics card, drawn from any side in flat colors, and drawn again only when something changed."
+version = "0.3.10" # Lyceum's own version, shared by its crates (not the workspace's)
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+autotests = false
+
+[features]
+# Tier switch only: no code is gated on it. It selects the `dat` test binary, whose tests read the
+# retail data files, and the `gpu` one, whose tests also draw on a hardware device.
+retail-dats = []
+
+[dependencies]
+dereth-primitives.workspace = true
+dereth-dat.workspace = true
+dereth-assets.workspace = true
+# How the land's squares are cut, its heights, its roads and the scenery that grows on it.
+dereth-terrain.workspace = true
+# The pictures' pixels, for the one color a surface is drawn in.
+dereth-render-cpu.workspace = true
+# The graphics device, the host's own.
+wgpu = "31"
+bytemuck = { version = "1", features = ["derive", "min_const_generics"] }
+glam.workspace = true
+# The threads models and landblocks are read on.
+rayon.workspace = true
+
+[dev-dependencies]
+# The example that measures the view on a real world: its placements, and the pictures it keeps.
+lyceum-annals.workspace = true
+dereth-pack.workspace = true
+pollster.workspace = true
+png.workspace = true
+# A device that checks what it is asked and does none of it, for the tests that need no card.
+wgpu = { version = "31", features = ["noop"] }
+# `dereth_dat::testing`: where the tests find the retail data files.
+dereth-dat = { workspace = true, features = ["test-support"] }
+# What the view is held to: where the game's own code stands everything, what it draws, and the
+# models the editor picks with.
+dereth-animation.workspace = true
+dereth-client-runtime.workspace = true
+dereth-world-data.workspace = true
+lyceum-foundry.workspace = true
+
+[lints]
+workspace = true
+
+[[test]]
+name = "cpu"
+path = "tests/cpu/main.rs"
+
+[[test]]
+name = "dat"
+path = "tests/dat/main.rs"
+required-features = ["retail-dats"]
+
+[[test]]
+name = "gpu"
+path = "tests/gpu/main.rs"
+required-features = ["retail-dats"]

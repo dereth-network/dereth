@@ -171,6 +171,11 @@ impl Fixture {
     /// `dats/`: `portal.dat` (its image texture holding its picture's pixels, its picture three
     /// bytes a pixel, its surface carrying its id) and `cell.dat`, at iterations 2 and 3.
     pub fn classic(tag: &str) -> Self {
+        Self::classic_with(tag, &[])
+    }
+
+    /// [`Self::classic`], with the records `extra` in the portal file too.
+    pub fn classic_with(tag: &str, extra: &[(u32, Vec<u8>)]) -> Self {
         let dir = ScratchDir::new(tag).unwrap();
         let dats = dir.path().join("dats");
         std::fs::create_dir_all(&dats).unwrap();
@@ -210,17 +215,16 @@ impl Fixture {
         }
         .encode_for(era, DataId(SURFACE))
         .unwrap();
-        let portal = dereth_dat::testing::classic_container(
-            0x400,
-            2,
-            &[
-                (GFXOBJ, vec![1; 16]),
-                (SETUP, vec![2; 16]),
-                (TEXTURE, texture),
-                (PICTURE, picture),
-                (SURFACE, surface),
-            ],
-        );
+        let mut portal = vec![
+            (GFXOBJ, vec![1; 16]),
+            (SETUP, vec![2; 16]),
+            (TEXTURE, texture),
+            (PICTURE, picture),
+            (SURFACE, surface),
+        ];
+        portal.extend(extra.iter().cloned());
+        portal.sort_by_key(|(id, _)| *id);
+        let portal = dereth_dat::testing::classic_container(0x400, 2, &portal);
         std::fs::write(ClassicDat::Portal.in_dir(&dats), portal).unwrap();
         let mut cell = vec![((u32::from(HOME) << 16) | 0xFFFE, home_statics().encode())];
         for lb in [0x0101u16, 0x0102, 0x0201, 0x0202] {

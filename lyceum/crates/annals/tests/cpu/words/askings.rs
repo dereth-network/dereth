@@ -29,6 +29,27 @@ fn taken(text: &str, part: &Part, plain: &str) -> String {
 }
 
 #[test]
+fn what_is_only_begun_is_told_from_what_can_be_asked() {
+    let s = Scratch::new("begun");
+    let a = blades(&s);
+    for (text, begun) in [
+        ("craft = fi", true),
+        ("craft = smithing, ta", true),
+        ("craft = smithing", false),
+        ("is:n", true),
+        ("is:rem", true),
+        ("has:pi", true),
+        ("has:picture", false),
+        ("uses:long", true),
+        // Any text can be a name's, and any letters may be asked for.
+        ("title = lo", false),
+        ("cr", false),
+    ] {
+        assert_eq!(asking(&a).part(text, text.len()).begun, begun, "{text}");
+    }
+}
+
+#[test]
 fn the_part_that_is_typed_is_offered_what_begins_so() {
     let s = Scratch::new("asking");
     let a = blades(&s);
@@ -85,7 +106,7 @@ fn whatever_is_offered_makes_a_question() {
     let mut taken_ones = 0;
     for whole in [
         "long kind:blade craft = Fine Smithing, Tailoring weight > 2 -metal = iron",
-        "is:new,changed uses:\"blade 2\" flaming = yes no:craft skill.Smithing.level = 3",
+        "is:added,changed uses:\"blade 2\" flaming = yes no:craft skill.Smithing.level = 3",
         "\"door blade\" like = \"Long Blade\" picture = 0x10 says:\"old friend\" in:A9B4",
         "kind:tale name ~ \"The*\" after = TheEnd größe",
     ] {
@@ -131,8 +152,10 @@ fn the_part_of_a_line_that_is_typed_is_offered_what_begins_so() {
         })
     };
     for (text, want) in [
-        ("", &["take out", "bring", "no "][..]),
-        ("ta", &["take out", "Tailoring "]),
+        ("", &["remove", "move to this month", "remove "][..]),
+        ("ta", &["Tailoring "]),
+        ("rem", &["remove", "remove "]),
+        ("mo", &["move to this month"]),
         ("cra", &["Craft = ", "Crafts: "]),
         // What can be said of a field is told by typing its name.
         (
@@ -140,49 +163,62 @@ fn the_part_of_a_line_that_is_typed_is_offered_what_begins_so() {
             &[
                 "Craft = ",
                 "Craft: ",
-                "Craft by ",
-                "Craft as in ",
+                "Craft based on ",
+                "Craft = same as in ",
                 "Crafts: ",
             ],
         ),
-        ("craft a", &["Craft as in "]),
+        ("craft b", &["Craft based on "]),
         (
             "weight ",
             &[
                 "Weight = ",
                 "Weight × ",
                 "Weight: ",
-                "Weight by ",
-                "Weight as in ",
+                "Weight based on ",
+                "Weight = same as in ",
             ],
         ),
         (
             "crafts ",
-            &["Crafts: add ", "Crafts: take out ", "Crafts as in "],
+            &["Crafts: add ", "Crafts: remove ", "Crafts = same as in "],
         ),
-        ("skill ", &["Skill: ", "Skill as in "]),
+        ("skill ", &["Skill: ", "Skill = same as in "]),
+        ("skill = ", &["skill = same as in "]),
         ("smithing l", &["Smithing level = "]),
-        ("no cra", &["no Craft", "no Crafts"]),
+        ("remove cra", &["remove Craft", "remove Crafts"]),
+        ("no cra", &["remove Craft", "remove Crafts"]),
         ("craft = fi", &["craft = Fine Smithing"]),
         ("craft = \"fine", &["craft = Fine Smithing"]),
-        ("craft = no", &["craft = nothing"]),
+        ("craft = no", &["craft = none"]),
+        (
+            "craft = same as we",
+            &["craft = same as Wearer", "craft = same as Weight"],
+        ),
+        ("craft = same as ", &["craft = same as in "]),
         (
             "craft = the we",
-            &["craft = the Wearer", "craft = the Weight"],
+            &["craft = same as Wearer", "craft = same as Weight"],
         ),
         (
             "flaming = ",
             &[
                 "flaming = yes",
                 "flaming = no",
-                "flaming = nothing",
-                "flaming = the ",
+                "flaming = none",
+                "flaming = same as ",
+                "flaming = same as in ",
             ],
         ),
         ("metal = iron, fi", &["metal = \"iron, Fine Silver\""]),
         ("like = long", &["like = Long Blade"]),
-        ("smithing level = the wei", &["smithing level = the Weight"]),
+        (
+            "smithing level = same as wei",
+            &["smithing level = same as Weight"],
+        ),
+        ("weight x", &["Weight × "]),
         ("weight × 2", &[]),
+        ("weight x 2, at m", &["weight x 2, at most "]),
         (
             "weight × 2, ",
             &["weight × 2, at least ", "weight × 2, at most "],
@@ -193,10 +229,18 @@ fn the_part_of_a_line_that_is_typed_is_offered_what_begins_so() {
         ),
         ("weight as in ", &[]),
         ("craft: ta", &["craft: Tailoring"]),
-        ("craft: tailoring ", &["craft: tailoring becomes "]),
+        ("craft: tailoring ", &["craft: tailoring → "]),
+        ("craft: tailoring -", &["craft: tailoring → "]),
         (
             "craft: tailoring, smithing be",
-            &["craft: tailoring, smithing become "],
+            &["craft: tailoring, smithing → "],
+        ),
+        (
+            "craft: tailoring -> smi",
+            &[
+                "craft: tailoring -> Smithing",
+                "craft: tailoring -> Fine Smithing",
+            ],
         ),
         (
             "craft: tailoring becomes smi",
@@ -209,7 +253,9 @@ fn the_part_of_a_line_that_is_typed_is_offered_what_begins_so() {
             "craft: tailoring becomes smithing; fi",
             &["craft: tailoring becomes smithing; Fine Smithing"],
         ),
-        ("craft by li", &["craft by Like: "]),
+        ("craft based on li", &["craft based on Like: "]),
+        ("craft by li", &["craft based on Like: "]),
+        ("craft based on metal: iro", &["craft based on metal: Iron"]),
         ("craft by metal: iro", &["craft by metal: Iron"]),
         (
             "craft by metal: iron becomes ta",
@@ -217,29 +263,30 @@ fn the_part_of_a_line_that_is_typed_is_offered_what_begins_so() {
         ),
         ("skill: tail", &["skill: Tailoring"]),
         (
-            "skill: tailoring becomes smithing; hi",
+            "skill: tailoring → smithing; k",
+            &["skill: tailoring → smithing; keep highest "],
+        ),
+        (
+            "skill: tailoring → smithing; keep highest ",
             &[
-                "skill: tailoring becomes smithing; highest ",
-                "skill: tailoring becomes smithing; Smithing",
-                "skill: tailoring becomes smithing; Fine Smithing",
+                "skill: tailoring → smithing; keep highest level",
+                "skill: tailoring → smithing; keep highest share",
             ],
         ),
         (
             "skill: tailoring becomes smithing; highest ",
             &[
-                "skill: tailoring becomes smithing; highest level stays",
-                "skill: tailoring becomes smithing; highest share stays",
+                "skill: tailoring becomes smithing; keep highest level",
+                "skill: tailoring becomes smithing; keep highest share",
             ],
         ),
-        ("name: wh", &["name: wh becomes ", "name: whole "]),
+        ("name: wh", &["name: wh → ", "name: whole "]),
         ("name: \"Old; ", &[]),
-        ("drops: ", &["drops: add ", "drops: take out ", "drops: { "]),
-        ("crafts: ", &["crafts: add ", "crafts: take out "]),
-        ("drops: { blade = 3 }", &["drops: { blade = 3 } becomes { "]),
-        (
-            "drops: { blade = 3 } bec",
-            &["drops: { blade = 3 } becomes { "],
-        ),
+        ("drops: ", &["drops: add ", "drops: remove ", "drops: { "]),
+        ("crafts: ", &["crafts: add ", "crafts: remove "]),
+        ("drops: { blade = 3 }", &["drops: { blade = 3 } → { "]),
+        ("drops: { blade = 3 } -", &["drops: { blade = 3 } → { "]),
+        ("drops: { blade = 3 } bec", &["drops: { blade = 3 } → { "]),
         (
             "drops: add ",
             &[
@@ -275,11 +322,14 @@ fn the_part_of_a_line_that_is_typed_is_offered_what_begins_so() {
         assert_eq!(all(text), want, "{text:?}");
     }
     // Only the line that is typed in is looked at, up to where that is.
-    let text = "no like\ncraft = fine and so on\nbring";
+    let text = "remove like\ncraft = fine and so on\nremove";
     let to = text.find(" and").unwrap();
     let part = lined(&a, |lines| lines.part(text, to, 12));
     let whole = taken(text, &part, &part.meant[0].plain);
-    assert_eq!(whole, "no like\ncraft = Fine Smithing and so on\nbring");
+    assert_eq!(
+        whole,
+        "remove like\ncraft = Fine Smithing and so on\nremove"
+    );
 }
 
 #[test]
@@ -290,18 +340,25 @@ fn whatever_is_offered_makes_a_line() {
     let all = [
         "craft = fine smithing",
         "metal = \"iron, fine silver\"",
+        "remove picture",
         "no picture",
+        "like = same as craft",
         "like = the craft",
+        "weight = same as in the start",
         "weight × 1.1 + 2, at least 1, at most 90",
         "skill as in the start",
+        "craft: smithing, tailoring → fine smithing; other -> smithing",
         "craft: smithing, tailoring become fine smithing; other becomes smithing",
+        "craft based on metal: iron, copper -> tailoring",
         "craft by metal: iron, copper become tailoring",
+        "skill: smithing, tailoring -> fine smithing; keep highest level",
         "skill: smithing, tailoring become fine smithing; highest level stays",
         "name: whole \"Old Blade\" becomes \"New; Blade\"",
+        "name: blade -> sword",
         "name: blade becomes sword",
         "drops: add { blade = long blade, many = 3 }, { blade = 2 }; take out { blade = 3, shade = 0.5 }",
-        "crafts: add tailoring; take out smithing",
-        "drops: { blade = 3, many = 2 } becomes { blade = long blade }; { many = 1 } becomes { many = 2 }",
+        "crafts: add tailoring; remove smithing",
+        "drops: { blade = 3, many = 2 } → { blade = long blade }; { many = 1 } -> { many = 2 }",
         "smithing level = 5",
         "wearer größe",
     ];
@@ -321,10 +378,13 @@ fn whatever_is_offered_makes_a_line() {
                         text = match next.meant.first() {
                             Some(m) => taken(&text, &next, &m.plain),
                             // Nothing is offered for a name before a letter of it is there.
-                            None if ["no ", "the ", " by "].iter().any(|w| text.ends_with(w)) => {
+                            None if ["remove ", "no ", " as ", "the ", " on ", " by "]
+                                .iter()
+                                .any(|w| text.ends_with(w)) =>
+                            {
                                 text + "craft"
                             }
-                            None if text.ends_with(" as in ") => text + "the start",
+                            None if text.ends_with(" as in ") => text + "Launch",
                             // An open bracket is closed, and any number or text is one.
                             None if text.contains('{') && !text.ends_with([' ', '}']) => {
                                 text + " }"

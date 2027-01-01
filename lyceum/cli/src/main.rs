@@ -3,8 +3,9 @@
 //! files apart into an overlay, and packs pictures into Dereth's client layer.
 //!
 //! **Depends on** the Foundry (`lyceum-foundry`), whose every command this is but those of a
-//! world's months, the annals (`lyceum-annals`) those are of, and `dereth-dat` (the data files a
-//! world is built over). **Used by** creators and the build, from a terminal, as `lyceum`.
+//! world's months, the annals (`lyceum-annals`) those are of, `lyceum-play` (a month played), and
+//! `dereth-dat` (the data files a world is built over). **Used by** creators and the build, from a
+//! terminal, as `lyceum`.
 //!
 //! **Must never** write a player's data files: a build writes an overlay folder and SQL files, a
 //! bake writes copies, and the originals are only read.
@@ -14,6 +15,8 @@
 //!                                               empty, built on that era's files
 //!                                               (a New Dereth world is a fork of the official
 //!                                               one, which the launcher's New World makes)
+//! lyceum new <folder> --from <world.toml> --month <id or yyyy-mm> --title <name>
+//!                                               a new world that starts from a month of another
 //! lyceum build <world.toml> --dats <dir> [--ac2-dats <dir>] [--out <dir>] [--after <overlay>] [--check]
 //! lyceum validate --dats <dir> [--overlay <dir>] [--sql <file or dir>] [--world <sql>]
 //!                 [--schema <json>]
@@ -80,24 +83,45 @@
 //! lyceum month show <world.toml> <month> <thing>
 //!                                               a thing as it stands there: each field, since
 //!                                               when, which file says so, and what comes next
-//! lyceum month faults <world.toml> [<month>] [--of missing|not-in-game|apart|misnamed|twice|ungiven]
+//! lyceum month faults <world.toml> [<month>] [--of missing|not-in-game|apart|misnamed|twice|no-model|unfinished|ungiven]
 //!                                               what is wrong with the world as it stands there,
 //!                                               or in any month, one a line: what names a thing
 //!                                               the world hasn't got, what nothing gives, two on
 //!                                               one spot; since and until when, which worlds on
 //!                                               file have it too, and which file says it
-//! lyceum month rows <world.toml> <month> <new folder> [--with <change>]
+//! lyceum month rows <world.toml> <month> <new folder> [--with <change> | --yours <folder>] [--fetch] [--json]
 //!                                               every row of the world as it is at the month,
 //!                                               with what a change does to it, for the server's
-//!                                               tools to make a world to play of (world host)
+//!                                               tools to make a world to play of (world host);
+//!                                               --yours takes the change you were at last, of
+//!                                               those in the editor's settings folder, and never
+//!                                               one somebody sent you; --fetch downloads the
+//!                                               databases of ACE's that the month is made from
+//! lyceum month play <world.toml> <month> [--with <change>] [--at <where>] [--kind <kind>]
+//!             [--level <n>] [--unseen] [--things <class>,...] [--files <folder>]... [--fetch]
+//!             [--folder <folder>] [--game <client>] [--picture <png>]
+//!                                               the month played in the game on this computer,
+//!                                               with what a change does to it: a character of a
+//!                                               kind and level (whom creatures leave alone, when
+//!                                               it is unseen) with the things along, put where a
+//!                                               thing or what a question finds stands; the data
+//!                                               files and captures looked for in the folders too,
+//!                                               and fetched when they may be; or, with no window,
+//!                                               a picture of it
 //! lyceum change add <world.toml> <work> <text> [--month <month>] [--dry-run]
 //!                                               the changes a plain text says (which things,
 //!                                               what becomes of them and why) added to a piece
 //!                                               of work, which is made when there is none
+//! lyceum change take <world.toml> <work> <file or folder>... --month <month> [--into <thing>] [--add] [--dry-run]
+//!                                               what files people share say (EmoteScript, JSON
+//!                                               weenies, ACE's SQL), done as a change; --into: the
+//!                                               thing a script is for, and --add: after what it
+//!                                               says and does already
 //! lyceum change check <world.toml> <change>     what a change does to the world, as Markdown: a
 //!                                               file somebody sent, or a piece of work
-//! lyceum change write <world.toml> <change> [--keep-mine] [--dry-run]
-//!                                               the change put in the world's files
+//! lyceum change write <world.toml> <change> [--keep-mine] [--though-refused] [--dry-run]
+//!                                               the change put in the world's files, unless no
+//!                                               server could be made of the world with it in
 //! lyceum change make <world.toml> <work> --out <file> [--title <text>] [--credit <name>]
 //!                    [--account <name>]         a piece of work made into a file to send
 //! lyceum change answer <world.toml> <change> <said> [--out <file>] [--work <file>]
@@ -105,7 +129,14 @@
 //!                                               sent, made into a file to send back, and the
 //!                                               change with that done into a piece of work; what
 //!                                               is said is an `answer.toml`, by hand or not, or
-//!                                               the piece of work the editor keeps of the change
+//!                                               the piece of work the editor keeps of the change.
+//!                                               Beside that piece of work lies the change as it
+//!                                               came: without it, what a file says to be left of
+//!                                               itself is its sender's word and isn't heeded
+//! lyceum change of <world.toml> [--release <world.toml>] --out <file> [--title <text>]
+//!                                               what you have written into your own copy of a world,
+//!                                               found by holding it against the release it was made
+//!                                               from, as a change to do again over a newer release
 //!               each of these also: [--empyrean <dir>] [--databases <dir>] [--kept <dir>]
 //! lyceum layer <manifest> [--out <container>]   write a client layer
 //! lyceum layer <manifest> --check               say whether a client layer is current
@@ -121,6 +152,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod months;
+mod play;
 
 use lyceum_foundry::{
     bake, compile, content, content_check, dats, export, facts, import, layer, revise, sample,
@@ -129,6 +161,7 @@ use lyceum_foundry::{
 
 const USAGE: &str = "\
 lyceum new <folder> [--empty] [--era eor|infiltration] [--spacing 24|12|8 | --on <overlay>]
+lyceum new <folder> --from <world.toml> --month <id or yyyy-mm> --title <name>
 lyceum upgrade <world.toml> [--check]
 lyceum build <world.toml> --dats <dir> [--ac2-dats <dir>] [--out <dir>] [--after <overlay>] [--check]
 lyceum validate --dats <dir> [--overlay <dir>] [--sql <file or dir>] [--world <sql>] [--schema <json>]
@@ -149,14 +182,29 @@ lyceum pull-dungeon <from-world.toml> <landblock> --into <world.toml> --dats <di
 lyceum month list <world.toml> [--empyrean <dir>]
 lyceum month find <world.toml> <month> <question> [--show <field>,...] [--most <n>] [--empyrean <dir>]
 lyceum month show <world.toml> <month> <thing> [--empyrean <dir>]
-lyceum month rows <world.toml> <month> <new folder> [--with <change>] [--empyrean <dir>]
+lyceum month faults <world.toml> [<month>] [--of missing|not-in-game|apart|misnamed|twice|no-model|unfinished|ungiven] [--empyrean <dir>]
+lyceum month rows <world.toml> <month> <new folder> [--with <change> | --yours <folder>] [--fetch] [--json] [--empyrean <dir>]
+lyceum month play <world.toml> <month> [--with <change>] [--at <where>] [--kind <kind>] [--level <n>] [--unseen] [--things <class>,...] [--files <folder>]... [--fetch] [--folder <folder>] [--game <client>] [--picture <png>] [--empyrean <dir>]
 lyceum change add <world.toml> <work> <text> [--month <month>] [--dry-run] [--empyrean <dir>]
+lyceum change take <world.toml> <work> <file or folder>... --month <month> [--into <thing>] [--add] [--dry-run] [--empyrean <dir>]
 lyceum change check <world.toml> <change> [--empyrean <dir>]
-lyceum change write <world.toml> <change> [--keep-mine] [--dry-run] [--empyrean <dir>]
+lyceum change write <world.toml> <change> [--keep-mine] [--though-refused] [--dry-run] [--empyrean <dir>]
 lyceum change make <world.toml> <work> --out <file> [--title <text>] [--credit <name>] [--account <name>] [--empyrean <dir>]
 lyceum change answer <world.toml> <change> <said> [--out <file>] [--work <file>] [--text <words>] [--empyrean <dir>]
+lyceum change of <world.toml> [--release <world.toml>] --out <file> [--title <text>] [--empyrean <dir>]
 lyceum layer <manifest> [--out <container>] [--check]
 lyceum fit --dats <dir> --model <id> [--overlay <dir>] [--against <id>] [--grid <n>] [--directions <n>]";
+
+/// The lines of [`USAGE`] that are about `command`; all of it when none is.
+fn help(command: &str) -> String {
+    let own = |l: &&str| l.split(' ').nth(1) == Some(command);
+    let lines: Vec<&str> = USAGE.lines().filter(own).collect();
+    if lines.is_empty() {
+        USAGE.to_owned()
+    } else {
+        lines.join("\n")
+    }
+}
 
 fn usage(why: &str) -> ExitCode {
     eprintln!("lyceum: {why}\n{USAGE}");
@@ -1666,17 +1714,48 @@ fn run_fit(args: &Args) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// `lyceum new --from`: a world of one's own that begins at a month of another.
+fn new_from_month(args: &Args) -> ExitCode {
+    let ([folder], Some(from), Some(month), Some(title)) = (
+        &args.words[..],
+        args.path("from"),
+        args.value("month"),
+        args.value("title"),
+    ) else {
+        return usage("new --from takes a folder, --month and --title");
+    };
+    if args.known(&["from", "month", "title"]).is_err() || !args.switches.is_empty() {
+        return usage("new --from takes only --month and --title");
+    }
+    match lyceum_foundry::begin::begin(Path::new(folder), &from, month, title) {
+        Ok(world) => {
+            println!("{}", world.display());
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("lyceum: {why}");
+            ExitCode::from(2)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let all: Vec<String> = std::env::args().skip(1).collect();
     let Some(first) = all.first() else {
         return usage("nothing to do");
     };
     let rest = &all[1..];
+    // Asked of a command, its own lines are the help.
+    if rest.iter().any(|a| a == "-h" || a == "--help") {
+        println!("{}", help(first));
+        return ExitCode::SUCCESS;
+    }
     let switches = [
         "check",
         "touched-only",
         "verify",
         "dry-run",
+        "json",
         "blank",
         "empty",
         "bare",
@@ -1686,11 +1765,15 @@ fn main() -> ExitCode {
         "alongside",
         "no-library",
         "cells-only",
+        "add",
         "keep-mine",
+        "though-refused",
+        "fetch",
+        "unseen",
     ];
     let parsed = |a: &[String]| parse(a, &switches);
     match first.as_str() {
-        "month" | "change" => match parsed(rest) {
+        "month" | "change" => match parsed(rest).map(months::of_a_world) {
             Ok(a) if first == "month" => months::month(&a),
             Ok(a) => months::change(&a),
             Err(why) => usage(&why),
@@ -1700,6 +1783,9 @@ fn main() -> ExitCode {
                 Ok(a) => a,
                 Err(why) => return usage(&why),
             };
+            if args.value("from").is_some() {
+                return new_from_month(&args);
+            }
             if args.known(&["era", "spacing", "on"]).is_err()
                 || args.words.len() != 1
                 || args.switches.iter().any(|s| s != "empty")

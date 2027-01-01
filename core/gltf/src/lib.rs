@@ -2,8 +2,8 @@
 //! its materials, every resource kept inside the folder it came from.
 //!
 //! **Depends on** `dereth-primitives` (frames and vectors), `gltf`, `glam`, `base64` and `png`.
-//! **Used by** the world builders' model import: Lyceum's (`lyceum-foundry`) makes its models,
-//! surfaces and collision from a scene.
+//! **Used by** the world builders' model import: a world's own records (`dereth-artwork`) make their
+//! models, surfaces and collision from a scene.
 //!
 //! **Must never** make a game's records: it reads a scene and checks what a static model can be
 //! made of, and what the parts and materials become is the builder's. And it reads files only
@@ -125,6 +125,20 @@ impl Part {
     }
 }
 
+/// The bytes of a buffer or a picture that the glTF file `file` names by `uri`: data in the name
+/// itself, or another file, which must be inside `root`.
+///
+/// # Errors
+/// A name of no such file, and what reading it says, as a sentence.
+pub fn resource(
+    files: &dyn Resources,
+    root: &Path,
+    file: &Path,
+    uri: &str,
+) -> Result<Vec<u8>, String> {
+    read_uri(files, root, file, uri)
+}
+
 fn read_uri(files: &dyn Resources, root: &Path, file: &Path, uri: &str) -> Result<Vec<u8>, String> {
     if let Some(data) = uri.strip_prefix("data:") {
         let (kind, data) = data.split_once(',').ok_or("a data URI has no comma")?;
@@ -171,6 +185,44 @@ fn contained(files: &dyn Resources, root: &Path, path: &Path) -> Result<PathBuf,
     Ok(path)
 }
 
+/// A model of more corners than this, each counted wherever it is drawn, isn't read.
+pub const MOST_CORNERS: usize = 4_000_000;
+
+/// Nor one of more bytes than this in its buffers and pictures, each counted wherever it is used.
+pub const MOST_BYTES: usize = 1 << 30;
+
+/// Counts `more` bytes to those `taken` already.
+fn take(taken: &mut usize, more: usize) -> Result<(), String> {
+    *taken = taken.saturating_add(more);
+    if *taken > MOST_BYTES {
+        return Err("the model's buffers and pictures are too large".into());
+    }
+    Ok(())
+}
+
+/// That the lists of `primitive` are of the kinds of number the format has for them: its reader
+/// takes them for those, whatever they say.
+fn kinds_read(primitive: &gltf::Primitive<'_>) -> Result<(), String> {
+    use gltf::accessor::{DataType as T, Dimensions as D};
+    let are = |list: Option<gltf::Accessor<'_>>, dimensions: D, types: &[T]| {
+        list.is_none_or(|a| a.dimensions() == dimensions && types.contains(&a.data_type()))
+    };
+    let of = |what: gltf::Semantic| primitive.get(&what);
+    let whole = [T::U8, T::U16, T::U32];
+    if are(of(gltf::Semantic::Positions), D::Vec3, &[T::F32])
+        && are(of(gltf::Semantic::Normals), D::Vec3, &[T::F32])
+        && are(
+            of(gltf::Semantic::TexCoords(0)),
+            D::Vec2,
+            &[T::F32, T::U8, T::U16],
+        )
+        && are(primitive.indices(), D::Scalar, &whole)
+    {
+        return Ok(());
+    }
+    Err("a mesh has a list of another kind of number than it is for".into())
+}
+
 /// The scene of the glTF file at `path` (a `.gltf` with its buffers and pictures beside it, or a
 /// `.glb`), read from disk; every file it names must be inside `root`.
 ///
@@ -195,7 +247,7 @@ pub fn scene_in(files: &dyn Resources, root: &Path, path: &Path) -> Result<Scene
     if gltf.animations().next().is_some() || gltf.skins().next().is_some() {
         return Err("import a static scene without animations or skins".into());
     }
-    let mut buffers = Vec::new();
+    let (mut buffers, mut taken) = (Vec::new(), 0);
     for buffer in gltf.buffers() {
         let bytes = match buffer.source() {
             gltf::buffer::Source::Bin => gltf.blob.clone().ok_or("the GLB has no binary buffer")?,
@@ -204,6 +256,7 @@ pub fn scene_in(files: &dyn Resources, root: &Path, path: &Path) -> Result<Scene
         if bytes.len() < buffer.length() {
             return Err("a glTF buffer is shorter than its declared length".into());
         }
+        take(&mut taken, buffer.length())?;
         buffers.push(bytes[..buffer.length()].to_vec());
     }
     for view in gltf.views() {
@@ -257,6 +310,7 @@ pub fn scene_in(files: &dyn Resources, root: &Path, path: &Path) -> Result<Scene
                 "alpha-cutoff materials are not supported; use opaque or blended surfaces".into(),
             );
         }
+        take(&mut taken, image.as_ref().map_or(0, Vec::len))?;
         materials.push(Material {
             color: {
                 let mut color = pbr.base_color_factor();
@@ -285,7 +339,7 @@ pub fn scene_in(files: &dyn Resources, root: &Path, path: &Path) -> Result<Scene
         .map(|n| (n, Mat4::IDENTITY, 0usize))
         .collect();
     let mut seen = BTreeSet::new();
-    let mut parts = Vec::new();
+    let (mut parts, mut corners) = (Vec::new(), 0);
     let upright = Mat4::from_cols_array(&[
         1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
     ]);
@@ -315,6 +369,20 @@ pub fn scene_in(files: &dyn Resources, root: &Path, path: &Path) -> Result<Scene
                 || primitive.morph_targets().next().is_some()
             {
                 return Err("import triangle primitives without morph targets".into());
+            }
+            kinds_read(&primitive)?;
+            // Many nodes and meshes may share one list of corners.
+            let counts = [
+                primitive.get(&gltf::Semantic::Positions),
+                primitive.indices(),
+            ];
+            corners += counts
+                .iter()
+                .flatten()
+                .map(gltf::Accessor::count)
+                .sum::<usize>();
+            if corners > MOST_CORNERS {
+                return Err(format!("the model has more than {MOST_CORNERS} corners"));
             }
             let reader = primitive.reader(|b| Some(buffers[b.index()].as_slice()));
             let positions: Vec<GVec> = reader

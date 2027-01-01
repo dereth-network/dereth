@@ -259,7 +259,8 @@ pub(crate) const MARK: &str = "A world repository published for Empyrean by lyce
 ///
 /// # Errors
 /// An output folder holding something else; a layer that can't be built; a land that isn't the
-/// one pinned; a lockfile in conflict; content the ledger lacks, unless numbered; the world's
+/// one pinned; a lockfile in conflict; packs that set one thing differently, where the world
+/// doesn't say which holds; content the ledger lacks, unless numbered; the world's
 /// build errors, and the import tool's.
 pub fn publish(
     world_toml: &Path,
@@ -313,6 +314,10 @@ pub fn publish(
     // format 2 from this host's.
     let s = crate::edit::Session::open_world(world, dats, None, None)?;
     let c = s.compiled();
+    let conflicts = c.conflicts();
+    if !conflicts.is_empty() {
+        return Err(Error::Conflicts(conflicts.into_iter().cloned().collect()));
+    }
     // The world's own starting areas in the creation table it serves.
     let mut records = c.records.clone();
     stage_creation_table(

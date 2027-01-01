@@ -137,12 +137,20 @@ pub fn dereth_version(ws: &Path) -> Result<String, String> {
 pub const LYCEUM_TAG_PREFIX: &str = "lyceum-v";
 
 /// The crates that carry Lyceum's version: the editor and the `lyceum` command, released together,
-/// and the libraries both are built on: the Foundry and the annals.
+/// and the libraries they are built on: the Foundry, the annals, the desk, the looks, the
+/// stage, and the editor's widgets and window.
 pub const LYCEUM_MANIFESTS: &[&str] = &[
     "lyceum/editor/Cargo.toml",
     "lyceum/cli/Cargo.toml",
     "lyceum/crates/foundry/Cargo.toml",
     "lyceum/crates/annals/Cargo.toml",
+    "lyceum/crates/dats/Cargo.toml",
+    "lyceum/crates/desk/Cargo.toml",
+    "lyceum/crates/looks/Cargo.toml",
+    "lyceum/crates/play/Cargo.toml",
+    "lyceum/crates/stage/Cargo.toml",
+    "lyceum/crates/widgets/Cargo.toml",
+    "lyceum/crates/window/Cargo.toml",
 ];
 
 /// The manifests of the crates that carry Lyceum's version.

@@ -243,6 +243,7 @@ pub mod audio;
 pub mod camera;
 pub mod chat;
 pub mod combat;
+pub mod edit_content;
 pub mod frame;
 pub mod inventory;
 pub mod login;
@@ -282,6 +283,10 @@ pub static SUBJECTS: &[Subject] = &[
     Subject {
         name: "combat",
         rows: combat::ROWS,
+    },
+    Subject {
+        name: "edit_content",
+        rows: edit_content::ROWS,
     },
     Subject {
         name: "frame",

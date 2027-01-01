@@ -15,7 +15,7 @@ use crate::managers::property_manager;
 use crate::World;
 
 /// The mutable static state of ACE's `EventManager`, held as a field of `World`.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct EventManagerState {
     /// `Events`: `new Dictionary<string, Event>(StringComparer.OrdinalIgnoreCase)`. The key is the
     /// name folded by [`ordinal_ignore_case_key`]; the value keeps the name as the table spells it.

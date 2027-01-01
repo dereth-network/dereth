@@ -7,25 +7,28 @@
 //!
 //! # Bows and crossbows need Missile Weapons       what the change is called
 //! for kind:weenie Weapon Skill = Bow, Crossbow    the things it is about, as a question
-//! but weenie 273, weenie 274                      the ones it leaves alone
+//! except weenie 273, weenie 274                   the ones it leaves alone
 //! because the notes say so                        why
-//! Weapon Type by Weapon Skill: Bow becomes Bow;   what is done to each, a line for each thing
-//!     Crossbow becomes Crossbow                   (one that starts with spaces goes on)
+//! Weapon Type based on Weapon Skill: Bow -> Bow;  what is done to each, a line for each thing
+//!     Crossbow -> Crossbow                        (one that starts with spaces goes on)
 //! Weapon Skill = Missile Weapons
 //!
 //! # A hammer
-//! new weenie 45113 like weenie 40123              a thing that is made, like another or alone
+//! new weenie 45113 copied from weenie 40123       a thing that is made, like another or alone
 //! Name = Hammer
 //!
 //! # The blade is sold two months earlier
 //! for is:later weenie 6353
-//! bring, with what belongs to it                  and whatever gives it, where that stands, and
+//! move to this month, with related content        and whatever gives it, where that stands, and
 //! ```                                             what any of them needs
 //!
-//! Also `until May 2012`, the month at which a change ends, and `stays past the world on file`,
-//! where a world on file has it otherwise. What is done is read as [`crate::lines`] reads it, in
-//! the world as the changes before it leave it. A change of the game's rules (`for kind:rules`)
-//! holds until the world has news of each ([`crate::laws`]).
+//! Also `until May 2012`, the month at which a change ends, and `keep in reference worlds`, where a
+//! world on file has it otherwise. What is done is read as [`crate::lines`] reads it, in the world
+//! as the changes before it leave it. A change of the game's rules (`for kind:rules`) holds until
+//! the world has news of each ([`crate::laws`]).
+//!
+//! The words used before are read too: `but` for `except`, `like` for `copied from`, `stays past
+//! the world on file`, and `with what belongs to it`.
 
 use std::collections::BTreeSet;
 
@@ -58,11 +61,22 @@ pub struct Did {
 /// A line of the text, those that go on with it in it, and its number.
 type Line = (usize, String);
 
-/// What a change that stays says it stays past.
+/// Where a change that stays says it is kept.
+const KEEP: &str = "in reference worlds";
+/// What it said before that it stays past.
 const STAYS: &str = "past the world on file";
 
-/// How the line ends that brings things with all that belongs to them.
-const ALONG: [&str; 2] = ["with what belongs to it", "with what belongs to them"];
+/// The words that lines about a change begin with, before those that say what it does.
+const HEADS: [&str; 10] = [
+    "for", "new", "in", "until", "keep", "stays", "because", "see", "except", "but",
+];
+
+/// How the line ends that brings things with all that belongs to them: now, and before.
+const ALONG: [&str; 3] = [
+    "with related content",
+    "with what belongs to it",
+    "with what belongs to them",
+];
 
 /// One change as it is written.
 #[derive(Clone, Debug, Default)]
@@ -91,18 +105,25 @@ impl Part {
         let rest = (*n, rest.trim().to_owned());
         let once = |place: &mut Option<Line>| match place.replace(rest.clone()) {
             None => Ok(true),
-            Some(_) => Err(slip(*n, format!("`{word}` is said of this change already"))),
+            Some(first) => Err(slip(
+                *n,
+                format!(
+                    "`{word}` is already on line {}. Start another change with a line `# Name of \
+                     the change`",
+                    first.0
+                ),
+            )),
         };
         match word {
             "for" => once(&mut self.of),
             "new" => once(&mut self.new),
             "in" => once(&mut self.month),
             "until" => once(&mut self.until),
-            "stays" if rest.1 == STAYS => {
+            "keep" | "stays" if [KEEP, STAYS].contains(&&*rest.1) => {
                 self.stays = true;
                 Ok(true)
             }
-            "stays" => Err(slip(*n, format!("say `stays {STAYS}`"))),
+            "keep" | "stays" => Err(slip(*n, format!("write it as `keep {KEEP}`"))),
             "because" => {
                 self.why.push(rest.1);
                 Ok(true)
@@ -111,7 +132,7 @@ impl Part {
                 self.links.push(rest.1);
                 Ok(true)
             }
-            "but" => {
+            "except" | "but" => {
                 let all = rest.1.split(',').map(|i| (*n, i.trim().to_owned()));
                 self.but.extend(all);
                 Ok(true)
@@ -198,7 +219,7 @@ fn parts(text: &str) -> Result<(Part, Vec<Part>), Slip> {
         }
         let Some(part) = out.last_mut() else {
             if !all.head(&line)? || all.of.is_some() || all.new.is_some() {
-                let why = "a change begins with a line `# What it is called`";
+                let why = "a change must start with a line `# Name of the change`";
                 return Err(slip(line.0, why));
             }
             continue;
@@ -229,16 +250,19 @@ pub fn add(
         let at = match p.month.as_ref().or(all.month.as_ref()) {
             Some(l) => month(l)?,
             None => at.ok_or_else(|| {
-                let why = "in which month? Say `in February 2012` before the first change";
+                let why = "no month given. Put `in February 2012` before the first change.";
                 slip(p.first(), why)
             })?,
         };
         let until = p.until.as_ref().or(all.until.as_ref());
-        let until = until.map(&month).transpose()?;
+        let until = until.map(month).transpose()?;
         if until.is_some_and(|u| u <= at) {
             let line = p.until.as_ref().or(all.until.as_ref());
             let line = line.map_or(1, |l| l.0);
-            return Err(slip(line, "a change ends in a month after its own"));
+            return Err(slip(
+                line,
+                "the end month must be after the change's own month",
+            ));
         }
         let until = until.map(|u| annals.layers[u].id.clone());
         let what = what(&work.over(annals), p, at)?;
@@ -288,7 +312,9 @@ fn bring_along(
     let all: Vec<ItemId> = all.into_iter().collect();
     let along = Along::of(&view, &annals.refs().with(&view), &all, at);
     if along.more {
-        return Err("too much belongs to them for one change: bring fewer at once".to_owned());
+        return Err(
+            "too much related content for one change. Move fewer entries at a time.".to_owned(),
+        );
     }
     let what = along.acts(&view);
     let Some(like) = work.act(first).filter(|_| !what.is_empty()) else {
@@ -308,15 +334,12 @@ fn what(view: &View<'_>, part: &Part, at: usize) -> Result<Option<What>, Slip> {
     let words = view.annals.words().with(view);
     let (of, ask) = match (&part.of, &part.new) {
         (Some(_), Some((n, _))) => {
-            return Err(slip(
-                *n,
-                "a change makes a thing, or is about some: not both",
-            ));
+            return Err(slip(*n, "a change can have `for` or `new`, not both"));
         }
         (Some(l), None) => {
             let ask = Ask::read(&l.1, schema).map_err(|why| slip(l.0, why))?;
             if ask.terms.is_empty() {
-                return Err(slip(l.0, "which things?"));
+                return Err(slip(l.0, "`for` needs a search"));
             }
             if let Some(why) = ask.slips(view, at).into_iter().next() {
                 return Err(slip(l.0, why));
@@ -330,25 +353,36 @@ fn what(view: &View<'_>, part: &Part, at: usize) -> Result<Option<What>, Slip> {
             (l, ask)
         }
         (None, None) => {
-            let why = "which things? Say `for` and a question, or `new` and a thing";
+            let why = "nothing to change. Add `for` and a search, or `new` and what to create.";
             return Err(slip(part.first(), why));
         }
     };
     let read = Lines::new(view, &words, &ask, at);
     let mut deeds = Vec::new();
     for (n, line) in &part.does {
-        deeds.extend(read.line(line).map_err(|why| slip(*n, why))?);
+        let word = line.split(' ').next().unwrap_or_default();
+        deeds.extend(read.line(line).map_err(|why| match HEADS.contains(&word) {
+            true => slip(
+                *n,
+                format!("`{word}` must come before the lines that make changes"),
+            ),
+            false => slip(*n, why),
+        })?);
     }
     if part.along && deeds.iter().any(|d| *d != Deed::Bring) {
         let n = part.does.first().map_or(of.0, |l| l.0);
-        let why = "what belongs to things comes with those that are brought, and nothing else is done to them then";
+        let why = "related content can only be moved with `move to this month`, and without \
+                   other changes";
         return Err(slip(n, why));
     }
     if part.new.is_some() {
-        return made(view, part, of, deeds);
+        return made(view, part, (of, at), deeds);
     }
     if deeds.is_empty() {
-        return Err(slip(of.0, "what becomes of them?"));
+        return Err(slip(
+            of.0,
+            "no changes given. Add a line below it, such as `Damage = 5`",
+        ));
     }
     let own = laws::kind(view.annals);
     if ask.kinds().is_some_and(|k| k.into_iter().eq(own)) {
@@ -357,7 +391,7 @@ fn what(view: &View<'_>, part: &Part, at: usize) -> Result<Option<What>, Slip> {
     let mut but = BTreeSet::new();
     for (n, item) in &part.but {
         if view.item(item).is_none() {
-            return Err(slip(*n, format!("the world never has {item}")));
+            return Err(slip(*n, format!("{item} doesn't exist in any month")));
         }
         but.insert(item.clone());
     }
@@ -372,25 +406,41 @@ fn what(view: &View<'_>, part: &Part, at: usize) -> Result<Option<What>, Slip> {
 /// The whole field of the kind at `kind` a deed names, and what it reads then.
 fn set(view: &View<'_>, kind: u8, deed: Deed) -> Result<(String, Option<toml::Value>), String> {
     let Deed::Set { field, to } = deed else {
-        return Err("only what a field reads can be said of this".to_owned());
+        return Err("only field values can be set here".to_owned());
     };
     let all = view.annals.schema.fields_called(&field);
     let mut mine = all.into_iter().filter(|(f, _)| f.kind == kind);
     match mine.next() {
         Some((f, path)) if path.is_empty() => Ok((f.name.clone(), to)),
-        _ => Err(format!("{field} is no field that can be said whole")),
+        _ => Err(format!(
+            "{field} can't be set here. Use the name of a whole field."
+        )),
     }
 }
 
-/// The thing `line` names, made with what `deeds` say of it.
-fn made(view: &View<'_>, part: &Part, line: &Line, deeds: Vec<Deed>) -> Result<Option<What>, Slip> {
-    let (item, like) = match line.1.split_once(" like ") {
+/// The thing `line` names, made in the month at `at` with what `deeds` say of it.
+fn made(
+    view: &View<'_>,
+    part: &Part,
+    (line, at): (&Line, usize),
+    deeds: Vec<Deed>,
+) -> Result<Option<What>, Slip> {
+    let mut like = [" copied from ", " like "].into_iter();
+    let (item, like) = match like.find_map(|w| line.1.split_once(w)) {
         Some((item, like)) => (item.trim(), Some(like.trim().to_owned())),
         None => (line.1.as_str(), None),
     };
     let kind = item.split_whitespace().next().unwrap_or_default();
     let kind = view.annals.schema.kind_said(kind);
-    let kind = kind.ok_or_else(|| slip(line.0, format!("there is no kind of thing as {item}")))?;
+    let kind = kind.ok_or_else(|| {
+        slip(
+            line.0,
+            format!(
+                "{item} doesn't start with a known kind, \
+                                                        such as weenie"
+            ),
+        )
+    })?;
     let one = |d| {
         let (field, now) = set(view, kind, d)?;
         Ok(Turn {
@@ -401,10 +451,11 @@ fn made(view: &View<'_>, part: &Part, line: &Line, deeds: Vec<Deed>) -> Result<O
     };
     let n = part.does.first().map_or(line.0, |l| l.0);
     let fields: Result<Vec<Turn>, String> = deeds.into_iter().map(one).collect();
+    let fields = fields.map_err(|why| slip(n, why))?;
     let what = What::Make {
         item: item.to_owned(),
+        fields: view.named_apart(item, like.as_deref(), at, fields),
         like,
-        fields: fields.map_err(|why| slip(n, why))?,
     };
     Ok(Some(what))
 }

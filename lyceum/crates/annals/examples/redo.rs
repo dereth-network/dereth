@@ -8,7 +8,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use dereth_pack::lineage::{LayerDef, Lineage};
-use lyceum_annals::{Annals, Change, ItemId, Read, Schema, Work};
+use lyceum_annals::{Annals, Change, ItemId, Lacks, Read, Schema, Work};
 
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -22,7 +22,7 @@ fn main() -> Result<(), String> {
         let p = Path::new(snapshots).join(&l.id);
         p.is_dir()
             .then_some(p)
-            .ok_or_else(|| "its rows aren't at hand".to_owned())
+            .ok_or_else(|| Lacks::missing("its rows aren't at hand"))
     };
     let open = |l: &Lineage, cache| Annals::open(l, schema.clone(), cache, &known);
     let files = open(&lineage, Some(Path::new(cache)))?;

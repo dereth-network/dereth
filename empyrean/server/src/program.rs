@@ -77,6 +77,9 @@ pub struct Options {
     pub from: Option<String>,
     /// `--run-for <seconds>`: shut down (as on Ctrl-C) after this long; for smoke tests.
     pub run_for: Option<f64>,
+    /// Not ACE: `--until-input-ends`: shut down (as on Ctrl-C) once standard input ends, so a
+    /// server doesn't outlive the program that started it and holds its input.
+    pub until_input_ends: bool,
     /// Not ACE: `--status <ip:port>`: serve `GET /status` and `GET /health` there (see
     /// [`empyrean_server::status_endpoint`]); overrides `server.status_address`.
     pub status: Option<String>,
@@ -120,6 +123,7 @@ impl Options {
                         .map_err(|_| format!("--run-for: not a number: {secs}"))?;
                     options.run_for = Some(secs);
                 }
+                "--until-input-ends" => options.until_input_ends = true,
                 "--status" => {
                     options.status = Some(args.next().ok_or("--status needs an <ip>:<port>")?)
                 }
@@ -151,7 +155,7 @@ impl Options {
 }
 
 /// The usage line (`--help`).
-pub const USAGE: &str = "usage: empyrean-server [--config <empyrean.toml>] [--run-for <seconds>] [--status <ip>:<port>]\n       empyrean-server --write-config [<path>] [--from <Config.js>] [--out <path>]\n       empyrean-server --version";
+pub const USAGE: &str = "usage: empyrean-server [--config <empyrean.toml>] [--run-for <seconds>] [--until-input-ends] [--status <ip>:<port>]\n       empyrean-server --write-config [<path>] [--from <Config.js>] [--out <path>]\n       empyrean-server --version";
 
 // ACE: Program.Main
 /// Brings the server up, runs it until Ctrl-C or `--run-for`, and shuts it down.
@@ -738,6 +742,13 @@ pub fn main(options: &Options) -> ExitCode {
         }
         None => options.run_for,
     };
+    if options.until_input_ends {
+        let tx = stop.clone();
+        empyrean_command::command_manager::at_input_end(move || {
+            log::info!("The console's input ended (--until-input-ends)");
+            let _ = tx.send(StopCause::InputEnded);
+        });
+    }
     let cause = wait_for_stop(run_for, stop, &stop_rx);
 
     // After a console `exit` the world thread has already run the whole shutdown.
@@ -779,6 +790,8 @@ pub enum StopCause {
     Interrupt,
     /// `--run-for` elapsed.
     RunFor,
+    /// The console's input ended, with `--until-input-ends`.
+    InputEnded,
 }
 
 /// Not ACE: the health check's report (`--update-trial`): once the world thread answers, this

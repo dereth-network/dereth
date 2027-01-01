@@ -732,6 +732,8 @@ fn a_lyceum_commit_is_grouped_by_a_fix_then_its_words_then_its_folders() {
     );
     assert_eq!(g("Overlays keep their order", &both), Some(Group::Foundry));
     assert_eq!(g("Statics snap to the grid", &editor), Some(Group::Editor));
+    let desk = ["lyceum/crates/desk/src/panel.rs"];
+    assert_eq!(g("Months stand in a line", &desk), Some(Group::Editor));
     assert_eq!(
         g("Statics snap to the grid", &foundry),
         Some(Group::Foundry)

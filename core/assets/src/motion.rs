@@ -127,6 +127,46 @@ impl Decode for MotionTable {
     }
 }
 
+/// The order in which a motion table's record lists what [`MotionTable`] keeps by key. No rule gives
+/// it: the files list the entries as their author did. A reader doesn't depend on it; a record
+/// that is to be written again byte for byte does.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct MotionTableOrder {
+    /// The styles that have a default motion.
+    pub styles: Vec<u32>,
+    /// The keys of the link groups.
+    pub links: Vec<u32>,
+}
+
+impl MotionTable {
+    /// The order the motion table whose record is `bytes` lists its keyed entries in. `None` for
+    /// bytes that are not a motion table.
+    #[must_use]
+    pub fn order(bytes: &[u8]) -> Option<MotionTableOrder> {
+        fn walk(c: &mut Cursor<'_>) -> Result<MotionTableOrder, DatError> {
+            let mut out = MotionTableOrder::default();
+            c.data_id()?;
+            c.u32()?;
+            for _ in 0..c.u32()? {
+                out.styles.push(c.u32()?);
+                c.u32()?;
+            }
+            for _ in 0..2 {
+                let n = c.u32()? as usize;
+                read_n(c, n, MotionData::decode)?;
+            }
+            for _ in 0..c.u32()? {
+                out.links.push(c.u32()?);
+                let n = c.u32()? as usize;
+                read_n(c, n, MotionData::decode)?;
+            }
+            c.expect_end()?;
+            Ok(out)
+        }
+        walk(&mut Cursor::new(bytes)).ok()
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // 0x33 PhysicsScript / 0x34 PhysicsScriptTable
 // ---------------------------------------------------------------------------------------------
@@ -421,7 +461,7 @@ impl ClothingTable {
 }
 
 /// How many entries of a later palette one colour of a palette from before Throne of Destiny is.
-const CLASSIC_PALETTE_SCALE: u32 = 8;
+pub(crate) const CLASSIC_PALETTE_SCALE: u32 = 8;
 
 #[cfg(test)]
 mod tests {

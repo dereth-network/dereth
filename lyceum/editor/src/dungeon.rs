@@ -1815,6 +1815,7 @@ impl EditorApp {
                 sql: false,
                 rows: false,
                 tables: false,
+                clothing: std::collections::BTreeSet::new(),
                 tiles: std::collections::BTreeSet::new(),
             }
         };

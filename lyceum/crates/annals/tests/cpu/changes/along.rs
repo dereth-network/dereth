@@ -247,7 +247,7 @@ fn a_text_brings_a_thing_with_all_that_belongs_to_it() {
     let did = script::add(&a, &mut alone, Some(1), &text("bring it")).unwrap();
     assert_eq!((did[0].acts, did[0].things), ((0, 1), 1));
     for does in [
-        "bring it, with what belongs to it",
+        "move to this month, with related content",
         "Bring them with what belongs to them",
     ] {
         let mut work = Work::by("someone");

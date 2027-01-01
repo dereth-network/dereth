@@ -48,11 +48,20 @@ fn a_world_says_its_terms_and_where_a_change_goes() {
     assert_eq!(is.license, Some(mine));
     assert_eq!(is.form.as_deref(), Some("https://example.org/new"));
     assert_eq!(says("file:///C:/a.exe").form, None);
+    // A place on Discord is one there.
+    let posts = |at: &str| {
+        s.put("contributing.toml", &format!("discord = \"{at}\"\n"));
+        home(&world).discord
+    };
+    let invited = "https://discord.gg/example";
+    assert_eq!(posts(invited).as_deref(), Some(invited));
+    assert_eq!(posts("https://discord.gg.example.org/a"), None);
+    assert_eq!(posts("http://discord.gg/example"), None);
     // A text nobody knows is named by where it is.
     s.put("contributing.toml", "");
     s.put("LICENSE", "Do as you like.\n");
     let l = home(&world).license.unwrap();
-    assert_eq!((&*l.id, &*l.name), ("", "the license in its file LICENSE"));
+    assert_eq!((&*l.id, &*l.name), ("", "the license in its LICENSE file"));
 }
 
 #[test]
@@ -205,8 +214,8 @@ fn files_are_written_all_or_none() {
         all.sort();
         all
     };
-    assert_eq!(left(at("")), ["block", "gone.toml", "new", "one.toml"]);
-    assert!(left(at("new")).is_empty());
+    // Nor does the folder stay that was made for one of them.
+    assert_eq!(left(at("")), ["block", "gone.toml", "one.toml"]);
     files.remove(&at("block"));
     write(&files).unwrap();
     assert_eq!(read("one.toml").as_deref(), Some("another\n"));
@@ -231,7 +240,7 @@ fn a_change_without_a_reason_is_named() {
     let unsaid = |w: &Work| Told::of(&a, w, &[], &[]).unsaid();
     assert_eq!(unsaid(&w), [1]);
     let text = Told::of(&a, &w, &[], &[]).markdown(&About::default());
-    assert_eq!(text.matches("No reason is given.").count(), 1, "{text}");
+    assert_eq!(text.matches("No reason given.").count(), 1, "{text}");
     // A reason for all of it is one for each.
     w.say(why);
     assert!(unsaid(&w).is_empty());

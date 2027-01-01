@@ -430,7 +430,7 @@ fn a_rule_takes_things_out_and_says_what_it_cannot_do() {
     for (text, why) in [
         (
             "of = 'skill = 2'\ndo = [{ reckon = 'powre', plus = 1 }]",
-            "nothing has a field called powre",
+            "no field called powre",
         ),
         ("of = 'skill >'\ndo = []", ""),
     ] {
@@ -465,7 +465,7 @@ fn a_rule_brings_what_comes_later_and_what_later_months_say() {
     let e = rule("of = 'kind:thing'\ndo = [{ as = 'int', in = 'never' }]")
         .plan(&v, 1)
         .unwrap_err();
-    assert!(e.contains("no month called never"), "{e}");
+    assert!(e.contains("no month never"), "{e}");
 }
 
 #[test]
@@ -493,7 +493,7 @@ fn a_new_thing_is_like_another_and_its_number_is_its_name() {
     assert_eq!(thing("int.power").as_deref(), Some("25"));
     assert!(!v.state(v.item("thing 900").unwrap(), B - 1).present);
     // A number somebody has, and one a later month gives.
-    for (item, why) in [("thing 3", "already"), ("thing 6", "comes in April 2001")] {
+    for (item, why) in [("thing 3", "already"), ("thing 6", "added in April 2001")] {
         let e = w
             .act_on(&a, make(item, "thing 2", "2001-02-b"))
             .unwrap_err();
@@ -585,7 +585,7 @@ fn what_an_act_does_can_end() {
             },
         )
         .unwrap_err();
-    assert!(e.contains("isn't after"), "{e}");
+    assert!(e.contains("must end after"), "{e}");
 }
 
 #[test]
@@ -624,7 +624,10 @@ fn an_act_changed_or_dropped_has_what_follows_done_again() {
     // Without the thing itself, what changes it can't be done; the shop's list still can.
     w.drop_act(&a, 0);
     assert_eq!(w.refused(0), None);
-    assert_eq!(w.refused(1), Some("thing 900 isn't there in February 2001"));
+    assert_eq!(
+        w.refused(1),
+        Some("thing 900 doesn't exist in February 2001")
+    );
     assert_eq!(power(&w), None);
     // And all of it back.
     assert!(w.undo(&a).is_some());
@@ -839,7 +842,7 @@ fn acts_that_are_one_idea_are_made_one() {
     let done = all(&w.over(&a));
     // Of two months, or with one between that is about the same thing, they stay apart.
     let e = w.join(&a, &[0, 4]).unwrap_err();
-    assert!(e.contains("one month"), "{e}");
+    assert!(e.contains("the same month"), "{e}");
     assert_eq!(w.acts().len(), 5);
     // The two edits of the first thing are one in it, and the reason one of them gave is all's.
     let touched = w.join(&a, &[0, 1, 3]).unwrap();
@@ -860,7 +863,7 @@ fn acts_that_are_one_idea_are_made_one() {
         w.act_on(&a, power("thing 3", "35")).unwrap();
         w.join(&a, &[1, 5]).unwrap_err()
     };
-    assert!(e.contains("the same things"), "{e}");
+    assert!(e.contains("the same content"), "{e}");
     assert!(w.undo(&a).is_some());
     assert_eq!((w.acts().len(), all(&w.over(&a))), (5, done));
 }
@@ -1024,9 +1027,9 @@ fn work_done_over_a_world_that_moved_on_says_what_moved() {
     };
     let sword = (
         "Broad Sword (thing 3): Int: power".to_owned(),
-        "it was 30, this makes it 35, and someone else has made it 33 since".to_owned(),
+        "it was 30, this change makes it 35, but someone else changed it to 33".to_owned(),
     );
-    let guard = "Change 3 can't be done".to_owned();
+    let guard = "Change 3 can't be applied".to_owned();
     let all = open(&w);
     assert_eq!(all[0], sword);
     assert_eq!((all.len(), &all[1].0), (2, &guard));
@@ -1052,6 +1055,28 @@ fn work_done_over_a_world_that_moved_on_says_what_moved() {
     assert_eq!(w.act_on(&b, more("int.power", "36")), Ok(true));
     assert_eq!(open(&w).len(), 1);
     assert_eq!(open(&w)[0].0, guard);
+}
+
+#[test]
+fn a_search_written_down_in_the_words_used_before_finds_the_same() {
+    let (_s, a) = small();
+    let done = |of: &str| {
+        let text = format!(
+            "format = 1\n[[act]]\nmonth = '2001-02-b'\n[act.rule]\nof = '{of}'\n\
+             do = [{{ set = 'price', to = 77.0 }}]\n"
+        );
+        let (work, moved) = Work::read(&a, &text).unwrap();
+        assert_eq!(moved, []);
+        all(&work.over(&a))
+    };
+    let nothing = all(&Work::by("someone").over(&a));
+    for (now, before) in [
+        ("kind:thing is:added,changed", "kind:thing is:new,changed"),
+        ("kind:thing -is:added,removed", "kind:thing -is:new,out"),
+    ] {
+        assert_eq!(done(now), done(before));
+        assert_ne!(done(now), nothing, "{now}");
+    }
 }
 
 #[test]
@@ -1122,43 +1147,40 @@ fn work_reads_as_it_was_written() {
     assert_eq!(again.reason(), w.reason());
     assert_eq!(again.text(), text);
     assert_eq!(all(&again.over(&a)), all(&w.over(&a)));
-    assert!(Work::read(&a, "format = 2").is_err_and(|e| e.contains("newer")));
+    assert!(Work::read(&a, "format = 3").is_err_and(|e| e.contains("newer")));
     assert!(Work::read(&a, "x = 2").is_err());
     // Nothing a person mistyped goes by unheard.
     let act = "format = 1\n[[act]]\nmonth = '2001-02-b'\n";
     for (more, says) in [
         (
             "sett = { item = 'thing 1' }",
-            "change 1: a change doesn't take `sett`",
+            "change 1: a change can't have `sett`",
         ),
         (
             "set = { item = 'thing 1', field = [] }",
-            "`set` doesn't take `field`",
+            "`set` can't have `field`",
         ),
         (
             "set = { item = 'thing 1', fields = [{ field = 'price', to = 2 }] }",
-            "a field's change doesn't take `to`",
+            "a field change can't have `to`",
         ),
         (
             "take_out = 'thing 1'\nbring = 'thing 6'",
-            "it does two things",
+            "more than one action",
         ),
         (
             "take_out = 'thing 1'\nhow = 'heard'",
-            "`how` is one of documented, measured",
+            "`how` must be one of documented, measured",
         ),
         (
             "rule = { of = 'bow', do = [{ reckon = 'power', add = 1 }] }",
-            "a deed that says `reckon` doesn't take `add`; it takes reckon, times, plus",
+            "an action with `reckon` can't have `add`. Allowed: reckon, times, plus",
         ),
         (
             "rule = { of = 'bow', do = [{ add = 1 }] }",
-            "a deed says one of set, reckon",
+            "an action must have one of set, reckon",
         ),
-        (
-            "rule = { off = 'bow', do = [] }",
-            "a rule doesn't take `off`",
-        ),
+        ("rule = { off = 'bow', do = [] }", "a rule can't have `off`"),
     ] {
         let e = Work::read(&a, &format!("{act}{more}")).unwrap_err();
         assert!(e.contains(says), "{more}: {e}");
@@ -1183,6 +1205,14 @@ pub fn about() -> About {
             text: "I share it so".into(),
             agreed: "2026-01-02".into(),
         }),
+        replies: vec![lyceum_annals::Reply {
+            revision: 1,
+            act: 0,
+            things: ["thing 1".to_owned()].into(),
+            field: Some("price".into()),
+            asked: "So much?".into(),
+            text: "The shops of the time asked it.".into(),
+        }],
     }
 }
 
@@ -1301,14 +1331,14 @@ fn a_change_says_what_came_of_it_and_is_done_again_elsewhere() {
 
     for (bytes, says) in [
         (&b"PK but no zip"[..], "zip"),
-        (b"format = 2", "newer"),
+        (b"format = 3", "newer"),
         (b"what = 1", "isn't a change"),
         (b"\xFF\xFE", "text"),
     ] {
         let e = Change::read(bytes).unwrap_err();
         assert!(e.contains(says), "{e}");
     }
-    assert!(Change::read(&vec![b' '; (8 << 20) + 1])
+    assert!(Change::read(&vec![b' '; (64 << 20) + 1])
         .unwrap_err()
         .contains("too large"));
 }
@@ -1623,11 +1653,28 @@ fn alike(seed: u64) -> [usize; 5] {
     tried
 }
 
-/// Everything that changed is one act's doing, and all of it is somebody's.
+/// Everything that changed is one act's doing, and all of it is somebody's; and what others did to
+/// a thing that one makes is theirs.
 fn dealt(w: &Work, a: &Annals, seed: u64) {
     let sum = Sum::of(&w.over(a), w);
+    let view = w.over(a);
     for (of, d) in sum.did.iter().enumerate() {
         let parts = sum.acts.iter().flatten().filter(|p| p.of == of);
+        if d.changed.there != (true, true) {
+            let (whole, rest): (Vec<_>, Vec<_>) = parts.partition(|p| p.changed == d.changed);
+            assert_eq!(whole.len(), 1, "seed {seed}: {d:?}");
+            let state = view.state(d.changed.item, d.changed.at);
+            let mut seen = BTreeSet::new();
+            for (f, was, now) in rest.iter().flat_map(|p| &p.changed.fields) {
+                assert!(
+                    d.changed.there == (false, true) && was != now,
+                    "seed {seed}"
+                );
+                assert!(seen.insert(*f), "seed {seed}: {d:?}");
+                assert_eq!(state.get(*f).map(|s| s.value), *now, "seed {seed}");
+            }
+            continue;
+        }
         let mut fields: Vec<_> = parts.flat_map(|p| p.changed.fields.clone()).collect();
         let mut all = d.changed.fields.clone();
         fields.sort_unstable();
@@ -1879,6 +1926,7 @@ fn same(a: &[BTreeMap<String, Shown>], b: &[BTreeMap<String, Shown>], what: &str
     assert_eq!(values(a), values(b), "{what}");
 }
 
+/// Behaviour: edit-content.changes.are-undone-redone-and-opened-again-as-they-were
 #[test]
 fn work_is_undone_done_again_and_read_again_as_it_was() {
     const THREADS: u64 = 8;

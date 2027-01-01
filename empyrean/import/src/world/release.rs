@@ -1203,6 +1203,12 @@ pub(super) fn run(args: &[String]) -> Result<bool, String> {
     let (Some(world), Some(version), Some(out)) = (world, version, out) else {
         return Err(super::USAGE.into());
     };
+    if super::own::over_months(&world, None)?.last().is_some() {
+        return Err(
+            "the world has textures, models or looks of its own, and a release can't carry them yet"
+                .into(),
+        );
+    }
     let previous = previous.map(|p| read_manifest(&p)).transpose()?;
     let key = key_of(&world)?;
     let inputs = super::digest::inputs_of(&world)?;

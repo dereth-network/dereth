@@ -519,7 +519,7 @@ pub struct Config {
     /// playable state on its own.
     pub enter_world: bool,
     /// `--playtest`: enter the world as `--enter-world` does, as soon as the character screens are
-    /// ready, and stay there until the player quits. Nothing logs the character off unless
+    /// ready (the opening films are passed over), and stay there until the player quits. Nothing logs the character off unless
     /// `--linger` names a stay; a refused login, a character error or a lost connection shows its
     /// screen, as it does to a player, rather than ending the run. A world builder's playtest
     /// starts the client so.

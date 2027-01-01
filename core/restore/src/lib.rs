@@ -4,13 +4,15 @@
 //! **Depends on** `dereth-dat`, whose files it reads and whose overlay writer
 //! ([`dereth_dat::decompose`]) it writes with, `dereth-assets` for landblock infos, regions and spells,
 //! `dereth-primitives`, `dereth-render-cpu` for the JPEG decoder the client reads its pictures with
-//! ([`image`]), and `serde_json` for a recipe as a release carries it ([`recipe`]). **Used by** `empyrean-import`, whose `restore` runs the steps from a command line
-//! and whose world check builds each layer's recipe, and the launcher, which builds the recipe of
-//! a world it hosts.
+//! ([`image`]), and `serde_json` for a recipe as a release carries it ([`recipe`]). **Used by**
+//! `empyrean-import`, whose `restore` runs the steps from a command line and whose world check
+//! builds each layer's recipe; the launcher, which builds the recipe of a world it hosts; and
+//! `lyceum-dats`, which puts the same files together ([`recipe::compose`]) and keeps them its own
+//! way.
 //!
-//! **Must never** fetch a capture or an image itself, or name one: the files arrive opened, and which ones make a
-//! month is the caller's recipe. It reads files and writes the overlay; it touches no network and
-//! keeps no clock.
+//! **Must never** fetch a capture or an image itself, or name one: the captures arrive opened
+//! ([`Capture`]), an image as its file, and which ones make a month is the caller's recipe. It
+//! reads files and writes the overlay; it touches no network and keeps no clock.
 //!
 //! A month's data files are put together from the files that witness it, step by step, over one
 //! base file (the portal or the cell file of a base pair, or the language file beside a later one). A recipe can use these steps.
@@ -74,6 +76,32 @@ use dereth_dat::decompose::{self, Diff, Iterations, WorldRecords};
 use dereth_dat::overlay::{self, record_hash, OverlayError};
 use dereth_dat::{BtEntry, DatError, DatFile, ITERATION_LIST};
 use dereth_primitives::{ContainerEra, DataId, EraId};
+
+/// A capture's records as a step takes them: its file ([`DatFile`]), or whatever holds the same
+/// records and knows the version of each without reading it.
+pub trait Capture: WorldRecords + std::fmt::Debug {
+    /// The layout its records are in.
+    fn era(&self) -> ContainerEra;
+
+    /// The newest iteration its file is of; 0 where that says none.
+    fn iteration(&self) -> u32 {
+        self.iterations().into_iter().max().unwrap_or(0)
+    }
+
+    /// The hash of the record `id`, as [`record_hash`] has it.
+    ///
+    /// # Errors
+    /// The record is not there, or will not read.
+    fn hash(&self, id: DataId) -> Result<[u8; 32], DatError> {
+        self.read(id).map(|bytes| record_hash(&bytes))
+    }
+}
+
+impl Capture for DatFile {
+    fn era(&self) -> ContainerEra {
+        Self::era(self)
+    }
+}
 
 /// Why a month could not be put together or written.
 #[derive(Debug, thiserror::Error)]
@@ -156,7 +184,7 @@ enum Held {
 pub struct Composer<'a> {
     base: &'a DatFile,
     cell: bool,
-    files: Vec<&'a DatFile>,
+    files: Vec<&'a dyn Capture>,
     /// The records the steps decided; every other record is the base's.
     held: BTreeMap<u32, Held>,
     /// Every version each record has had in the steps so far, oldest first.
@@ -191,7 +219,7 @@ impl<'a> Composer<'a> {
         }
     }
 
-    fn add_file(&mut self, file: &'a DatFile) -> usize {
+    fn add_file(&mut self, file: &'a dyn Capture) -> usize {
         self.files.push(file);
         self.files.len() - 1
     }
@@ -238,15 +266,15 @@ impl<'a> Composer<'a> {
     ///
     /// # Errors
     /// A record that will not read.
-    pub fn whole(&mut self, file: &'a DatFile, removes: bool) -> Result<Step, DatError> {
+    pub fn whole(&mut self, file: &'a dyn Capture, removes: bool) -> Result<Step, DatError> {
         let at = self.add_file(file);
         let mut step = Step::default();
         let mut in_file = BTreeSet::new();
-        for (id, _) in file.base_entries() {
+        for (id, _) in file.entries() {
             if bookkeeping(id) {
                 continue;
             }
-            let hash = record_hash(&file.read(id)?);
+            let hash = file.hash(id)?;
             self.note_version(id.raw(), hash);
             self.held.insert(id.raw(), Held::From { file: at, hash });
             in_file.insert(id.raw());
@@ -277,14 +305,14 @@ impl<'a> Composer<'a> {
     ///
     /// # Errors
     /// A record that will not read.
-    pub fn partial(&mut self, file: &'a DatFile) -> Result<Step, DatError> {
+    pub fn partial(&mut self, file: &'a dyn Capture) -> Result<Step, DatError> {
         let at = self.add_file(file);
         let mut step = Step::default();
-        for (id, _) in file.base_entries() {
+        for (id, _) in file.entries() {
             if bookkeeping(id) {
                 continue;
             }
-            let hash = record_hash(&file.read(id)?);
+            let hash = file.hash(id)?;
             let stale = self.seen.get(&id.raw()).is_some_and(|v| v.contains(&hash))
                 && self.current_hash(id.raw())? != Some(hash);
             if stale {
@@ -304,30 +332,28 @@ impl<'a> Composer<'a> {
     ///
     /// # Errors
     /// A record that will not read, or a landblock info that will not decode.
-    pub fn adds(&mut self, file: &'a DatFile) -> Result<Step, RestoreError> {
+    pub fn adds(&mut self, file: &'a dyn Capture) -> Result<Step, RestoreError> {
         let at = self.add_file(file);
         let mut step = Step::default();
         let added: Vec<DataId> = file
-            .base_entries()
+            .entries()
+            .into_iter()
             .map(|(id, _)| id)
             .filter(|id| !bookkeeping(*id) && !self.holds(id.raw()))
             .collect();
         for id in added {
-            let bytes = file.read(id)?;
             if self.cell && is_info(id.raw()) {
-                let info =
-                    LandblockInfo::decode_payload_in(file.era(), id, &bytes).map_err(|e| {
-                        RestoreError::Info {
-                            id,
-                            why: e.to_string(),
-                        }
+                let info = LandblockInfo::decode_payload_in(file.era(), id, &file.read(id)?)
+                    .map_err(|e| RestoreError::Info {
+                        id,
+                        why: e.to_string(),
                     })?;
                 if !info.objects.is_empty() || !info.buildings.is_empty() {
                     step.withheld += 1;
                     continue;
                 }
             }
-            let hash = record_hash(&bytes);
+            let hash = file.hash(id)?;
             self.note_version(id.raw(), hash);
             self.held.insert(id.raw(), Held::From { file: at, hash });
             step.taken += 1;
@@ -344,15 +370,15 @@ impl<'a> Composer<'a> {
     ///
     /// # Errors
     /// A record `file` doesn't hold, or one that will not read.
-    pub fn records(&mut self, file: &'a DatFile, ids: &[u32]) -> Result<Step, RestoreError> {
+    pub fn records(&mut self, file: &'a dyn Capture, ids: &[u32]) -> Result<Step, RestoreError> {
         let at = self.add_file(file);
         let mut step = Step::default();
         for &raw in ids {
             let id = DataId(raw);
-            if file.base_entry(id).is_none() {
+            if file.entry(id).is_none() {
                 return Err(RestoreError::Lacks { id });
             }
-            let hash = record_hash(&file.read(id)?);
+            let hash = file.hash(id)?;
             self.note_version(raw, hash);
             self.held.insert(raw, Held::From { file: at, hash });
             step.taken += 1;
@@ -393,7 +419,11 @@ impl<'a> Composer<'a> {
     /// # Errors
     /// A repeated block, incompatible file or incomplete capture. Validate the whole
     /// selection before changing the month.
-    pub fn landblocks(&mut self, file: &'a DatFile, blocks: &[u16]) -> Result<Step, RestoreError> {
+    pub fn landblocks(
+        &mut self,
+        file: &'a dyn Capture,
+        blocks: &[u16],
+    ) -> Result<Step, RestoreError> {
         use dereth_assets::{CellLandblock, EnvCell};
         use RestoreError::Landblocks;
 
@@ -410,12 +440,11 @@ impl<'a> Composer<'a> {
         let mut next = BTreeMap::new();
         let mut take = |raw| -> Result<_, RestoreError> {
             let id = DataId(raw);
-            if bookkeeping(id) || file.base_entry(id).is_none() {
+            if bookkeeping(id) || file.entry(id).is_none() {
                 return Err(RestoreError::Lacks { id });
             }
-            let bytes = file.read(id)?;
-            next.insert(raw, record_hash(&bytes));
-            Ok(bytes)
+            next.insert(raw, file.hash(id)?);
+            Ok(file.read(id)?)
         };
         for &start in &selected {
             let id = DataId(start | 0xFFFF);
@@ -612,7 +641,7 @@ impl<'a> Composer<'a> {
     ///
     /// # Errors
     /// An incompatible table, an unknown or already present spell, or a missing icon.
-    pub fn add_spells(&mut self, file: &DatFile, ids: &[u32]) -> Result<Step, RestoreError> {
+    pub fn add_spells(&mut self, file: &dyn Capture, ids: &[u32]) -> Result<Step, RestoreError> {
         use RestoreError::Spells;
 
         let (bare, [mut table, mut source]) = self.modern_spells(file)?;
@@ -647,12 +676,12 @@ impl<'a> Composer<'a> {
     /// after its spells, as the first ones do, with no place for sets.
     fn modern_spells(
         &self,
-        file: &DatFile,
+        file: &dyn Capture,
     ) -> Result<(bool, [dereth_assets::tables::SpellTable; 2]), RestoreError> {
         use dereth_assets::tables::SpellTable;
         use RestoreError::Spells;
 
-        let (id, era) = (DataId(0x0E00_000E), dereth_dat::ContainerEra::Modern);
+        let (id, era) = (DataId(0x0E00_000E), ContainerEra::Modern);
         if self.cell || self.base.era() != era || file.era() != era {
             return Err(Spells("requires modern portal files".into()));
         }
@@ -688,11 +717,10 @@ impl<'a> Composer<'a> {
         let id = DataId(0x0E00_000E);
         let from = match self.held.get(&id.raw()) {
             Some(Held::From { file, .. }) => self.files[*file],
-            None => self.base,
+            None => self.base as &dyn Capture,
             Some(Held::Made { .. } | Held::Gone) => return Ok(()),
         };
-        if self.cell || self.base.era() != dereth_dat::ContainerEra::Modern || !self.holds(id.raw())
-        {
+        if self.cell || self.base.era() != ContainerEra::Modern || !self.holds(id.raw()) {
             return Ok(());
         }
         let theirs = EffectNumbering::read(from.era(), |id| from.read(id).ok());
@@ -730,7 +758,7 @@ impl<'a> Composer<'a> {
     ///
     /// # Errors
     /// An incompatible table, a set the capture lacks, or one of a spell the month lacks.
-    pub fn take_sets(&mut self, file: &DatFile, ids: &[u32]) -> Result<Step, RestoreError> {
+    pub fn take_sets(&mut self, file: &dyn Capture, ids: &[u32]) -> Result<Step, RestoreError> {
         use RestoreError::Spells;
 
         let (bare, [mut table, mut source]) = self.modern_spells(file)?;
@@ -762,9 +790,8 @@ impl<'a> Composer<'a> {
     ///
     /// # Errors
     /// An incompatible table, a spell the capture lacks, or a missing icon.
-    pub fn take_spells(&mut self, file: &DatFile, ids: &[u32]) -> Result<Step, RestoreError> {
+    pub fn take_spells(&mut self, file: &dyn Capture, ids: &[u32]) -> Result<Step, RestoreError> {
         use dereth_assets::tables::SpellTable;
-        use dereth_dat::ContainerEra;
         use RestoreError::Spells;
 
         let id = DataId(0x0E00_000E);
@@ -812,7 +839,7 @@ impl<'a> Composer<'a> {
     /// # Errors
     /// An incompatible table, one of other heritages, templates the month already has, or a missing
     /// icon or description.
-    pub fn take_templates(&mut self, file: &DatFile) -> Result<Step, RestoreError> {
+    pub fn take_templates(&mut self, file: &dyn Capture) -> Result<Step, RestoreError> {
         use dereth_assets::tables::CharGen;
         use dereth_dat::ContainerEra;
         use RestoreError::Creation;
@@ -854,7 +881,7 @@ impl<'a> Composer<'a> {
     /// A missing or incompatible region, texture, terrain type or palette record.
     pub fn terrain_palettes(
         &mut self,
-        file: &DatFile,
+        file: &dyn Capture,
         types: &[u32],
     ) -> Result<Step, RestoreError> {
         self.terrain(file, types, DataId(0x1300_0000))
@@ -868,7 +895,7 @@ impl<'a> Composer<'a> {
     /// A missing or incompatible region, terrain type or texture record.
     pub fn terrain_textures(
         &mut self,
-        file: &DatFile,
+        file: &dyn Capture,
         types: &[u32],
     ) -> Result<Step, RestoreError> {
         self.terrain(file, types, DataId(0x130F_0000))
@@ -876,10 +903,14 @@ impl<'a> Composer<'a> {
 
     /// Take what draws the named terrain types in region `id` from `file`'s: palettes in the
     /// region for software, textures in the one for 3D hardware.
-    fn terrain(&mut self, file: &DatFile, types: &[u32], id: DataId) -> Result<Step, RestoreError> {
+    fn terrain(
+        &mut self,
+        file: &dyn Capture,
+        types: &[u32],
+        id: DataId,
+    ) -> Result<Step, RestoreError> {
         use dereth_assets::region::TerrainEntry;
         use dereth_assets::Region;
-        use dereth_dat::ContainerEra;
         use RestoreError::Terrain;
 
         if self.cell
@@ -1037,10 +1068,14 @@ impl<'a> Composer<'a> {
     ///
     /// # Errors
     /// A record that will not read.
-    pub fn up_to(&mut self, files: &[&'a DatFile], iteration: u32) -> Result<Step, RestoreError> {
+    pub fn up_to(
+        &mut self,
+        files: &[&'a dyn Capture],
+        iteration: u32,
+    ) -> Result<Step, RestoreError> {
         let first = self.files.len();
         for f in files {
-            self.add_file(f);
+            self.add_file(*f);
         }
         let mut step = Step::default();
         let ids: BTreeSet<u32> = self
@@ -1050,7 +1085,7 @@ impl<'a> Composer<'a> {
             .chain(
                 files
                     .iter()
-                    .flat_map(|f| f.base_entries().map(|(id, _)| id.raw())),
+                    .flat_map(|f| f.entries().into_iter().map(|(id, _)| id.raw())),
             )
             .filter(|id| !bookkeeping(DataId(*id)))
             .collect();
@@ -1062,10 +1097,7 @@ impl<'a> Composer<'a> {
                 best = Some((e.iteration, 0));
             }
             for (k, f) in files.iter().enumerate() {
-                if let Some(e) = f
-                    .base_entry(DataId(id))
-                    .filter(|e| e.iteration <= iteration)
-                {
+                if let Some(e) = f.entry(DataId(id)).filter(|e| e.iteration <= iteration) {
                     if best.is_none_or(|(i, _)| e.iteration >= i) {
                         best = Some((e.iteration, k + 1));
                     }
@@ -1077,7 +1109,7 @@ impl<'a> Composer<'a> {
                 }
                 Some((_, rank)) => {
                     let at = first + rank - 1;
-                    let hash = record_hash(&self.files[at].read(DataId(id))?);
+                    let hash = self.files[at].hash(DataId(id))?;
                     self.note_version(id, hash);
                     self.held.insert(id, Held::From { file: at, hash });
                     step.taken += 1;
@@ -1093,6 +1125,18 @@ impl<'a> Composer<'a> {
         }
         self.match_spell_effects()?;
         Ok(step)
+    }
+
+    /// The records the steps decided, ascending by id: each with the hash of the month's version of
+    /// it, and with none when it is gone that month. Every other record is the base's.
+    pub fn decided(&self) -> impl Iterator<Item = (DataId, Option<[u8; 32]>)> + '_ {
+        self.held.iter().map(|(id, held)| {
+            let hash = match held {
+                Held::From { hash, .. } | Held::Made { hash, .. } => Some(*hash),
+                Held::Gone => None,
+            };
+            (DataId(*id), hash)
+        })
     }
 
     /// What the month's file holds that the base doesn't hold as it is.
@@ -1162,7 +1206,7 @@ impl WorldRecords for Composer<'_> {
     fn entry(&self, id: DataId) -> Option<BtEntry> {
         match self.held.get(&id.raw()) {
             Some(Held::Gone) => None,
-            Some(Held::From { file, .. }) => self.files[*file].base_entry(id).copied(),
+            Some(Held::From { file, .. }) => self.files[*file].entry(id),
             Some(Held::Made { entry, bytes, .. }) => Some(BtEntry {
                 size: u32::try_from(bytes.len()).unwrap_or(u32::MAX),
                 ..*entry

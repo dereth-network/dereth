@@ -172,7 +172,7 @@ impl EditorApp {
     }
 
     /// The class a pack weenie's symbol has in this world.
-    fn class_of(&self, symbol: &str) -> Option<u32> {
+    pub(super) fn class_of(&self, symbol: &str) -> Option<u32> {
         self.session
             .compiled()
             .lock

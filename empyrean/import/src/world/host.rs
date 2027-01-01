@@ -2,10 +2,11 @@
 //!
 //! ```text
 //! empyrean-import world host --list [--world <world.toml>]
+//! empyrean-import world host <month> --end-of-retail [--world <world.toml>] [--dats <folder>]... [--keep <folder>]
 //! empyrean-import world host <month> --out <folder> [--world <world.toml>] [--name <world name>]
 //!             [--listen <address>[:<port>]] [--dats <folder>]... [--captures <folder>]...
 //!             [--dumps <folder>] [--keep <folder>] [--offline]
-//!             [--rows <folder> [--unchanged <folder>]] [--serves <layer>|none] [--json] [--progress]
+//!             [--rows <folder> [--unchanged <folder>]] [--artwork <folder>] [--serves <layer>|none] [--json] [--progress]
 //! ```
 //!
 //! `<month>` is a year and month (`2003-06`), a layer's id or a patch's name ([`months`]). The world
@@ -25,9 +26,23 @@
 //! started and joined, for a program; `--progress` has a line of JSON say each step on the way
 //! ([`crate::steps`]).
 //!
+//! The textures, models and looks the world brings of its own are laid over the month's data files
+//! ([`super::own`]), so Dereth clients are sent them; a retail client isn't sent any data file.
+//! `--artwork` names a folder with packs of them that aren't saved yet, each in place of the world's
+//! own pack of that name ([`dereth_artwork::own`]).
+//!
+//! Every client draws its interface from the end-of-retail data files, whatever the month.
+//! `--end-of-retail` only says, as a line of JSON, whether this computer has them or the month is built
+//! over them and so brings them: a program that is to start a client asks that before the month is
+//! downloaded and built. Nothing is written.
+//!
 //! `--serves` is for a folder another program keeps a world in, as the launcher does: the layer that
 //! world serves, or `none` while it has served nothing. The month is hosted there by the same rules
 //! as in a folder of this command's own.
+//!
+//! A world on a land of its own is played on that land, laid over the end-of-retail files: it is built
+//! before, by the launcher's Library, and is looked for beside the data files. Such a month's server
+//! reads it where it is.
 //!
 //! Hosting a month in a folder that already hosts one moves the world on to it. The new month's data
 //! files are written as a revision of those the folder served, so a returning player's client is
@@ -48,7 +63,10 @@ use empyrean_common::backups;
 use empyrean_store::upgrade::{self, UpgradePolicy};
 use empyrean_world_db::closure::Dats;
 
+use dereth_artwork::own::Own;
+
 use super::names::{self, Missing, Stop};
+use super::own;
 use super::stage::Stage;
 use crate::steps::{self, Steps};
 use files::{Need, Places};
@@ -61,7 +79,7 @@ mod months;
 #[cfg(test)]
 mod tests;
 
-const USAGE: &str = "usage: empyrean-import world host --list [--world <world.toml>]\n       empyrean-import world host <month> --out <folder> [--world <world.toml>] [--name <world name>] [--listen <address>[:<port>]] [--dats <folder>]... [--captures <folder>]... [--dumps <folder>] [--keep <folder>] [--offline] [--rows <folder> [--unchanged <folder>]] [--serves <layer>|none] [--json] [--progress]";
+const USAGE: &str = "usage: empyrean-import world host --list [--world <world.toml>]\n       empyrean-import world host <month> --end-of-retail [--world <world.toml>] [--dats <folder>]... [--keep <folder>]\n       empyrean-import world host <month> --out <folder> [--world <world.toml>] [--name <world name>] [--listen <address>[:<port>]] [--dats <folder>]... [--captures <folder>]... [--dumps <folder>] [--keep <folder>] [--offline] [--rows <folder> [--unchanged <folder>]] [--artwork <folder>] [--serves <layer>|none] [--json] [--progress]";
 
 /// The end-of-retail set's id in the archive's list: the Dereth client draws its interface from
 /// these files whatever the month.
@@ -85,9 +103,12 @@ struct Options {
     rows: Option<PathBuf>,
     /// The same rows before a person changed them.
     unchanged: Option<PathBuf>,
+    /// The world's own artwork that isn't saved yet.
+    artwork: Option<PathBuf>,
     /// What the world another program keeps in the folder serves: a layer, or [`folder::NOTHING`].
     serves: Option<String>,
-    /// A program asks: the last line says how to start and join it, as JSON.
+    /// A program asks: the last line says how to start and join it, as JSON, or how much a download
+    /// of what is missing brings.
     json: bool,
     /// A program asks: a line of JSON says each step.
     progress: bool,
@@ -102,6 +123,10 @@ pub(super) fn run(args: &[String]) -> Result<bool, String> {
                 println!("{}", m.line());
             }
         }
+        Asked::EndOfRetail { world, month } => {
+            let has = has_end_of_retail(&world, &month, &places, &Catalogue::built_in())?;
+            println!("{}", serde_json::json!({ "end_of_retail": has }));
+        }
         Asked::Host(o) => {
             let steps = if o.progress {
                 Steps::to(|line| println!("{line}"))
@@ -115,6 +140,12 @@ pub(super) fn run(args: &[String]) -> Result<bool, String> {
                     eprintln!("{said}");
                     return Ok(false);
                 }
+                Err(Stop::Lacks(said, bytes)) => {
+                    if let Some(bytes) = bytes.filter(|_| o.json) {
+                        println!("{}", serde_json::json!({ "missing": { "bytes": bytes } }));
+                    }
+                    return Err(said);
+                }
                 Err(Stop::Why(why)) => return Err(why),
             }
         }
@@ -127,6 +158,11 @@ pub(super) fn run(args: &[String]) -> Result<bool, String> {
 enum Asked {
     /// Name every month of a world.
     List(PathBuf),
+    /// Say whether a client has the files of its interface for a month.
+    EndOfRetail {
+        world: PathBuf,
+        month: String,
+    },
     Host(Box<Options>),
 }
 
@@ -138,7 +174,7 @@ fn asked(args: &[String], places: &mut Places) -> Result<Asked, String> {
     };
     // The configuration and the README name folders, so they are known from anywhere.
     let absolute = |named: String| std::path::absolute(&named).map_err(|e| format!("{named}: {e}"));
-    let (mut month, mut out, mut list) = (None, None, false);
+    let (mut month, mut out, mut list, mut end_of_retail) = (None, None, false, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut value = || {
@@ -153,6 +189,7 @@ fn asked(args: &[String], places: &mut Places) -> Result<Asked, String> {
             "--listen" => o.listen = Some(folder::listen(&value()?)?),
             "--rows" => o.rows = Some(value()?.into()),
             "--unchanged" => o.unchanged = Some(value()?.into()),
+            "--artwork" => o.artwork = Some(value()?.into()),
             "--dats" => places.dats.push(absolute(value()?)?),
             "--captures" => places.captures.push(value()?.into()),
             "--dumps" => places.dumps = Some(value()?.into()),
@@ -162,12 +199,19 @@ fn asked(args: &[String], places: &mut Places) -> Result<Asked, String> {
             "--json" => o.json = true,
             "--progress" => o.progress = true,
             "--list" => list = true,
+            "--end-of-retail" => end_of_retail = true,
             _ if a.starts_with('-') || month.is_some() => return Err(USAGE.into()),
             _ => month = Some(a.clone()),
         }
     }
     if list {
         return Ok(Asked::List(o.world));
+    }
+    if let Some(month) = month.take_if(|_| end_of_retail) {
+        return Ok(Asked::EndOfRetail {
+            world: o.world,
+            month,
+        });
     }
     let (Some(month), Some(out)) = (month, out) else {
         return Err(USAGE.into());
@@ -191,6 +235,9 @@ fn host(
 ) -> Result<String, Stop> {
     let months = months::read(&o.world)?;
     let month = months::find(&months, &o.month)?;
+    if let Some(moved) = months::moved(&o.world)? {
+        eprintln!("{moved}");
+    }
     // Looked at before it is held, so that nothing is written in a folder of something else.
     let serves = o.serves.as_deref();
     folder::read(&o.out, serves)?;
@@ -205,16 +252,31 @@ fn host(
         ..month.clone()
     });
     let month = without.as_ref().unwrap_or(month);
-    let needs = files::look(month, places, catalogue).map_err(|missing| {
-        format!(
-            "{} can't be hosted yet:\n  {}",
-            month.id,
-            missing.join("\n  ")
-        )
+    // That is nothing a file could be got for.
+    if month.pair.is_none() {
+        return Err(files::unsaid(month).into());
+    }
+    let own = own::of(&o.world, o.artwork.as_deref())?;
+    let own = if month.land.is_some() {
+        if !own.is_empty(&month.id) {
+            println!("The world's own textures, models and looks are in the land that Lyceum built. Build it again after a change to them.");
+        }
+        Own::default()
+    } else {
+        own.check(&month.id).map_err(|e| e.to_string())?;
+        own
+    };
+    let needs = files::look(month, places, catalogue).map_err(|lacks| {
+        let said = lacks.said.join("\n  ");
+        let said = format!("{} can't be hosted yet:\n  {said}", month.id);
+        Stop::Lacks(said, lacks.bytes)
     })?;
     println!("{} ({}), {}", month.title, month.id, month.date);
     if let Need::Here(dir) = &needs.pair {
         println!("Base data files: {}", dir.display());
+    }
+    if let Some(dir) = &needs.land {
+        println!("The world's own land: {}", dir.display());
     }
     let files = needs.get(month, places, net, steps)?;
     let pair = month.pair.ok_or("no base pair")?;
@@ -232,16 +294,21 @@ fn host(
     let backup = made.back_up(hosted.as_ref())?;
     println!("Building the month's world ...");
     steps.begin(steps::BUILDING);
-    // Files made for the same month by the same recipe are the same.
+    // Files made for the same month by the same recipe, without the same pictures, are the same.
+    let has_own = !own.is_empty(&month.id);
+    let recipe = month.built_by(
+        &|sha256| files.captures.contains_key(sha256),
+        own.digest(&month.id).as_deref(),
+    );
     let again = |h: &&Hosted| {
-        let same = |r: &Record| r.layer == month.id && r.recipe == month.recipe;
+        let same = |r: &Record| r.layer == month.id && r.recipe == recipe;
         o.rows.is_some() && h.record.as_ref().is_some_and(same)
     };
     // A month over the pair the folder already serves follows on from its files, so a returning
     // player is sent what changed. Another pair is another world to the client.
     let follows = hosted
         .as_ref()
-        .filter(|h| h.pair() == Some(pair) && (!made.fresh || again(h)));
+        .filter(|h| h.pair().is_some_and(|had| pair.serves(had)) && (!made.fresh || again(h)));
     let key = follows
         .and_then(|h| h.record.as_ref())
         .map(|r| r.world_key.clone())
@@ -250,11 +317,27 @@ fn host(
     let stage = Stage::new(
         made.month.clone(),
         key.clone(),
-        follows.and_then(|h| h.overlay.clone()),
+        // A land of the world's own isn't one of this folder's files: nothing is made over it.
+        follows
+            .and_then(|h| h.overlay.clone())
+            .filter(|_| month.land.is_none()),
         backup.clone(),
+        own,
     )?;
     let capture = |id: &str| files.captures.get(id).cloned();
-    let dats = Dats::of_files(&base)?;
+    let mut dats = Dats::of_files(&base)?;
+    // The month's own rows are checked on the land as its server serves it: with what the world lays
+    // over it, such as the dungeons it brings. Rows that are given aren't checked.
+    let laid = match (&files.land, &o.rows) {
+        (Some(land), None) => {
+            let c = super::served_content(&o.world, Some(&month.id), places.dumps.as_deref())?;
+            Some(super::ServedLand::lay(&c, &files.pair, land)?)
+        }
+        _ => None,
+    };
+    if let Some(laid) = &laid {
+        dats = dats.with_land(&laid.dir);
+    }
     let (content, features, id) = if let Some(rows) = &o.rows {
         let built = follows.filter(again).and_then(|h| h.overlay.clone());
         let from = (built.as_deref(), catalogue, &dats);
@@ -283,7 +366,7 @@ fn host(
         world_key: key,
         portal: pair.portal,
         cell: pair.cell,
-        recipe: month.recipe.clone(),
+        recipe,
         systems: features.iter().map(|(s, on)| (s.to_owned(), on)).collect(),
     };
     let record_text = serde_json::to_string_pretty(&record).map_err(|e| e.to_string())? + "\n";
@@ -296,13 +379,19 @@ fn host(
         println!("{}", missing.said(&content, &made.month.join(names::LIST)));
     }
 
+    // Named from the server's folder when it is the month's own, and where it is when it isn't.
+    let overlay = match &files.land {
+        Some(land) => Some(land.display().to_string()),
+        None => (made.month.join(super::stage::OVERLAY).is_dir())
+            .then(|| format!("{MONTHS}/{}/{}", made.name, super::stage::OVERLAY)),
+    };
     let text = folder::configure(
         hosted.as_ref(),
         &Setting {
             month,
             era: content.era,
             folder: &made.name,
-            overlay: made.month.join(super::stage::OVERLAY).is_dir(),
+            overlay: overlay.as_deref(),
             pair: &files.pair,
             name: o.name.as_deref(),
             listen: o.listen,
@@ -315,6 +404,7 @@ fn host(
     let join = Joining {
         at: folder::address(network)?,
         era: content.era,
+        own: has_own,
         features,
         modern: set_folder(places, catalogue, END_OF_RETAIL, pair, &files.pair),
         classic: if content.era.container_era() == ContainerEra::Classic {
@@ -356,6 +446,22 @@ fn host(
     ))
 }
 
+/// Whether a client has the end-of-retail files for the month `asked` of the world `world`, as
+/// [`host`] finds once it is made: they are on this computer, or the month is built over them.
+fn has_end_of_retail(
+    world: &Path,
+    asked: &str,
+    places: &Places,
+    catalogue: &Catalogue,
+) -> Result<bool, String> {
+    let months = months::read(world)?;
+    let month = months::find(&months, asked)?;
+    let pair = month.pair.ok_or_else(|| files::unsaid(month))?;
+    // Where the month's own pair will be doesn't matter here.
+    let found = set_folder(places, catalogue, END_OF_RETAIL, pair, Path::new(""));
+    Ok(found.is_some())
+}
+
 /// Whether the folder `out`, hosting `h`, may host `month`.
 fn may_move(months: &[Month], month: &Month, h: &Hosted, out: &Path) -> Result<(), String> {
     if folder::running(out) {
@@ -394,12 +500,8 @@ fn set_folder(
     pair: Pair,
     dir: &Path,
 ) -> Option<PathBuf> {
-    let set = catalogue.set(id)?;
-    let wanted = Pair {
-        portal: set.iterations.portal?,
-        cell: set.iterations.cell?,
-    };
-    if pair == wanted {
+    let wanted = files::pair_of(catalogue.set(id)?)?;
+    if wanted.serves(pair) {
         return Some(dir.to_path_buf());
     }
     places.pair(wanted)

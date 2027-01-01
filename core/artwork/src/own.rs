@@ -1,0 +1,1020 @@
+//! A world's own records as its updates bring them, for whoever lays them over a month's files: the
+//! host that serves the month, the check of the world, and the editor that shows it.
+//!
+//! A world that is a list of updates has packs in each, and a pack's `records/` and `art/` are of
+//! the month of its update and of every later one. [`PackFiles`] is what a pack holds of them, read
+//! from its folder or handed over as bytes; [`Own`] is all of a world's, with the ids its
+//! `world.lock` gives them; [`Own::make`] makes the records of a month.
+//!
+//! What isn't saved yet stands in place of what is: a pack given to [`Own::put`] replaces the pack
+//! of its name in that update. In a folder ([`Own::put_folder`]) they are
+//! `<folder>/<update>/<pack>/records/*.toml` and `art/`, with the whole `world.lock` in the folder.
+//!
+//! An id is taken from the band of a world's own records, never from the months' files, so it is no
+//! id of any month of the game. The one of a detail record follows from its model's: files from
+//! before Throne of Destiny reach it so, and one rule for every month keeps two from meeting.
+
+use std::borrow::Cow;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+
+use dereth_dat::ContainerEra;
+use dereth_gltf::Resources;
+use dereth_pack::error::{Error, Loc};
+use dereth_pack::lineage::Lineage;
+use dereth_pack::provenance::Rows;
+use dereth_pack::{Dialect, Lock};
+use dereth_primitives::{DataId, EraId};
+use serde::de::IgnoredAny;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use toml::Spanned;
+
+use crate::dyes::Dyes;
+use crate::make::{self, Made, Over};
+use crate::records::{self, Located, NewRecord, RecordRef, Target};
+use crate::symbol::{is_name, Kind};
+
+/// The name of a world's lockfile, beside its world file.
+pub const LOCK: &str = "world.lock";
+
+/// The lockfile's words, for a world that is a list of updates.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Months;
+
+impl Dialect for Months {
+    const GAME: &'static str = dereth_pack::DEFAULT_GAME;
+    const PRODUCT: &'static str = "Lyceum";
+    const BUILD_COMMAND: &'static str = "Lyceum or empyrean-import world number";
+    const ITEM_FORMS: &'static str = "record <id>";
+    const NAMES_LINEAGE: bool = true;
+    type Kind = Kind;
+    type Era = EraId;
+
+    fn era(name: Option<&str>) -> Result<EraId, String> {
+        name.map_or(Ok(EraId::Eor), |n| {
+            EraId::parse(n).ok_or_else(|| format!("{n:?} is not an era"))
+        })
+    }
+
+    fn item(_: &str, _: &[&str]) -> Option<String> {
+        None
+    }
+}
+
+/// The ids of a world's own records.
+pub type WorldLock = Lock<Months>;
+
+/// A record of a month's portal file, with its version, by its id.
+pub type Below<'a> = &'a dyn Fn(DataId) -> Option<(Vec<u8>, u16)>;
+
+/// The files of a pack its own records are made from: those of its `records/` and its `art/`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PackFiles {
+    /// The pack's folder, which errors name its files by. It need not be there.
+    dir: PathBuf,
+    /// By the path in the pack, with `/` between its parts.
+    files: BTreeMap<String, Arc<[u8]>>,
+}
+
+/// `path` from `dir` with `/` between its parts, every `.` and `..` followed.
+fn within(dir: &Path, path: &Path) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    for c in path.strip_prefix(dir).ok()?.components() {
+        match c {
+            Component::Normal(p) => parts.push(p.to_str()?.to_owned()),
+            Component::ParentDir => drop(parts.pop()?),
+            Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// So many rows are left out of what a month brings, each of which has the rest made anew, before
+/// none of it is made.
+const MOST_LEFT_OUT: usize = 200;
+
+impl PackFiles {
+    /// The pack in the folder `dir` with `files`, each by its path in it (`records/looks.toml`,
+    /// `art/skin.png`).
+    #[must_use]
+    pub fn new(dir: &Path, files: BTreeMap<String, Arc<[u8]>>) -> Self {
+        Self {
+            dir: dir.to_path_buf(),
+            files,
+        }
+    }
+
+    /// What the pack in the folder `dir` holds: nothing where the folder isn't there. Its pictures
+    /// and scenes are read only when a records file has a row that can name one.
+    ///
+    /// # Errors
+    /// A file that doesn't read, and a records file that isn't one.
+    pub fn read(dir: &Path) -> Result<Self, Error> {
+        let mut out = Self::new(dir, BTreeMap::new());
+        out.gather("records", false)?;
+        if out.has_records() {
+            out.gather("art", true)?;
+        } else {
+            out.files.clear();
+        }
+        Ok(out)
+    }
+
+    /// Reads the files of the pack's folder `folder`, and of those in it when `deep`.
+    fn gather(&mut self, folder: &str, deep: bool) -> Result<(), Error> {
+        let mut todo = vec![self.dir.join(folder)];
+        while let Some(dir) = todo.pop() {
+            let entries = match std::fs::read_dir(&dir) {
+                Ok(entries) => entries,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(Error::io(&dir, e)),
+            };
+            for e in entries {
+                let e = e.map_err(|e| Error::io(&dir, e))?;
+                let (path, kind) = (e.path(), e.file_type());
+                let kind = kind.map_err(|e| Error::io(&path, e))?;
+                // A link may lead back to where it is, or to what isn't the pack's.
+                if kind.is_symlink() {
+                    continue;
+                }
+                if kind.is_dir() {
+                    if deep {
+                        todo.push(path);
+                    }
+                    continue;
+                }
+                let toml = path.extension().is_some_and(|x| x == "toml");
+                let Some(name) = within(&self.dir, &path).filter(|_| deep || toml) else {
+                    continue;
+                };
+                let bytes = std::fs::read(&path).map_err(|e| Error::io(&path, e))?;
+                self.files.insert(name, bytes.into());
+            }
+        }
+        Ok(())
+    }
+
+    /// Its records files, each with its path and its text.
+    fn texts(&self) -> impl Iterator<Item = Result<(PathBuf, &str), Error>> + '_ {
+        let toml = |name: &str| {
+            let name = name.strip_prefix("records/")?.strip_suffix(".toml")?;
+            (!name.contains('/')).then_some(())
+        };
+        let files = self.files.iter().filter(move |(n, _)| toml(n).is_some());
+        files.map(|(name, bytes)| {
+            let path = self.dir.join(name);
+            match std::str::from_utf8(bytes) {
+                Ok(text) => Ok((path, text)),
+                Err(e) => Err(Error::io(&path, e)),
+            }
+        })
+    }
+
+    /// Whether a row of its records files makes a record of the client's files, or may.
+    fn has_records(&self) -> bool {
+        let makes = |(path, text): (PathBuf, &str)| Ok(!File::read(&path, text)?.is_empty());
+        let mut files = self.texts();
+        // One that doesn't read says so when its records are asked for.
+        files.any(|file| file.and_then(makes).unwrap_or(true))
+    }
+
+    /// The records the pack, called `name`, makes, in its files' order.
+    ///
+    /// # Errors
+    /// A row that can't be read, or a scene no model can be made of.
+    pub fn records(&self, name: &str) -> Result<Vec<Located<NewRecord>>, Error> {
+        let mut wrong = Vec::new();
+        let parts = self.parts(name, None, &mut wrong);
+        match wrong.into_iter().next() {
+            Some(e) => Err(e),
+            None => Ok(parts.iter().flat_map(|p| p.records.clone()).collect()),
+        }
+    }
+
+    /// The same by its files, those that don't read left out and said in `wrong`. What the pack
+    /// `before` had of a file is taken from it where the file, and all it names, is as it was.
+    fn parts(&self, name: &str, before: Option<&Pack>, wrong: &mut Vec<Error>) -> Vec<Arc<Part>> {
+        let mut out = Vec::new();
+        for file in self.texts() {
+            let part = file.and_then(|(path, text)| {
+                let was = before.and_then(|b| b.part(&path, self));
+                was.map_or_else(|| Part::read(self, name, path, text).map(Arc::new), Ok)
+            });
+            match part {
+                Ok(part) if part.records.is_empty() => {}
+                Ok(part) => out.push(part),
+                Err(e) => wrong.push(e),
+            }
+        }
+        out
+    }
+}
+
+impl Resources for PackFiles {
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        let held = within(&self.dir, path).and_then(|name| self.files.get(&name));
+        held.map(|b| b.to_vec())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "the pack has no such file"))
+    }
+
+    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        let name = within(&self.dir, path).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::PermissionDenied, "it is outside the pack")
+        })?;
+        Ok(self.dir.join(name))
+    }
+}
+
+/// A records file, its rows of the game's tables passed over: those are read elsewhere.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code)]
+struct File {
+    #[serde(default)]
+    piece: Vec<Spanned<records::PieceRow>>,
+    #[serde(default)]
+    model: Vec<Spanned<records::ModelRow>>,
+    #[serde(default, rename = "render-surface")]
+    render_surface: Vec<Spanned<records::RenderSurfaceRow>>,
+    #[serde(default, rename = "surface-texture")]
+    surface_texture: Vec<Spanned<records::SurfaceTextureRow>>,
+    #[serde(default)]
+    surface: Vec<Spanned<records::SurfaceRow>>,
+    #[serde(default)]
+    palette: Vec<Spanned<records::PaletteRow>>,
+    #[serde(default, rename = "palette-set")]
+    palette_set: Vec<Spanned<records::PaletteSetRow>>,
+    #[serde(default)]
+    clothing: Vec<Spanned<records::ClothingRow>>,
+    #[serde(default, rename = "ac2-kit")]
+    ac2_kit: Vec<Spanned<IgnoredAny>>,
+    #[serde(default)]
+    skill: IgnoredAny,
+    #[serde(default)]
+    experience: IgnoredAny,
+    #[serde(default)]
+    level: IgnoredAny,
+    #[serde(default)]
+    spell: IgnoredAny,
+    #[serde(default, rename = "starter-area")]
+    starter_area: IgnoredAny,
+    #[serde(default)]
+    heritage: IgnoredAny,
+    #[serde(default, rename = "heritage-skill")]
+    heritage_skill: IgnoredAny,
+    #[serde(default, rename = "heritage-template")]
+    heritage_template: IgnoredAny,
+    #[serde(default, rename = "creature-type")]
+    creature_type: IgnoredAny,
+    #[serde(default)]
+    contract: IgnoredAny,
+}
+
+impl File {
+    fn read(path: &Path, text: &str) -> Result<Self, Error> {
+        let file: Self = records::parse_toml(path, text)?;
+        if let Some(kit) = file.ac2_kit.first() {
+            let at = Loc::at(path, text, kit.span().start);
+            let why = "a dungeon kit of Asheron's Call 2 can't be brought by an update";
+            return Err(Error::source(&at, why));
+        }
+        Ok(file)
+    }
+
+    fn rows(&self) -> records::RecordRows<'_> {
+        records::RecordRows {
+            piece: &self.piece,
+            model: &self.model,
+            render_surface: &self.render_surface,
+            surface_texture: &self.surface_texture,
+            surface: &self.surface,
+            palette: &self.palette,
+            palette_set: &self.palette_set,
+            clothing: &self.clothing,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.rows().is_empty()
+    }
+}
+
+/// A pack of an update, and the records it makes.
+#[derive(Clone, Debug)]
+struct Pack {
+    name: String,
+    files: PackFiles,
+    /// By its files, those without records left out.
+    parts: Vec<Arc<Part>>,
+}
+
+/// The records of one file of a pack.
+#[derive(Debug)]
+struct Part {
+    file: PathBuf,
+    /// The files they were read from: itself, and the scenes it names.
+    from: BTreeSet<String>,
+    records: Vec<Located<NewRecord>>,
+}
+
+/// A pack's files, and which of them were read.
+struct Noted<'a> {
+    files: &'a PackFiles,
+    read: RefCell<BTreeSet<String>>,
+}
+
+impl Resources for Noted<'_> {
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        self.read.borrow_mut().extend(within(&self.files.dir, path));
+        self.files.read(path)
+    }
+
+    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        self.files.canonicalize(path)
+    }
+}
+
+impl Part {
+    /// The records of the file `path`, whose text is `text`, of the pack `name` with `files`.
+    fn read(files: &PackFiles, name: &str, path: PathBuf, text: &str) -> Result<Self, Error> {
+        let file = File::read(&path, text)?;
+        let noted = Noted {
+            files,
+            read: RefCell::new(within(&files.dir, &path).into_iter().collect()),
+        };
+        let mut rows = records::read(
+            &file.rows(),
+            name,
+            (&files.dir, &noted),
+            (&path, text),
+            &mut Rows::default(),
+        )?;
+        rows.sort_by_key(|(start, _)| *start);
+        Ok(Self {
+            file: path,
+            from: noted.read.into_inner(),
+            records: rows.into_iter().map(|(_, r)| r).collect(),
+        })
+    }
+}
+
+impl Pack {
+    fn records(&self) -> impl Iterator<Item = &Located<NewRecord>> {
+        self.parts.iter().flat_map(|p| &p.records)
+    }
+
+    /// What it has of the file `path`, when the pack `now` has the same in all it was read from.
+    fn part(&self, path: &Path, now: &PackFiles) -> Option<Arc<Part>> {
+        let part = self.parts.iter().find(|p| p.file == path)?;
+        let as_it_was = |name: &String| self.files.files.get(name) == now.files.get(name);
+        (self.files.dir == now.dir && part.from.iter().all(as_it_was)).then(|| Arc::clone(part))
+    }
+}
+
+/// One update of a world, with its packs that make records.
+#[derive(Clone, Debug)]
+struct Update {
+    id: String,
+    packs: Vec<Arc<Pack>>,
+}
+
+impl Update {
+    /// The new records of its packs, with where each is described; `defined` are those of the
+    /// updates before.
+    ///
+    /// # Errors
+    /// Two that make the same record.
+    fn defines(
+        &self,
+        defined: &BTreeMap<(Kind, String), Loc>,
+        left_out: &[Loc],
+    ) -> Result<BTreeMap<(Kind, String), Loc>, Error> {
+        let mut new = BTreeMap::new();
+        let mut replaced: BTreeMap<u32, &Loc> = BTreeMap::new();
+        let rows = self.packs.iter().flat_map(|p| p.records());
+        for r in rows.filter(|r| !left_out.contains(&r.at)) {
+            let twice = |what: String, first: &Loc| {
+                Error::source(&r.at, format!("{what} is made at {first} already"))
+            };
+            if let Target::Replace(id) = r.item.target() {
+                if let Some(first) = replaced.insert(id.raw(), &r.at) {
+                    return Err(twice(format!("{:#010X}", id.raw()), first));
+                }
+            }
+            for (kind, sym) in r.item.brings() {
+                let key = (kind, sym.to_owned());
+                let was = defined.get(&key).cloned();
+                if let Some(first) = was.or_else(|| new.insert(key, r.at.clone())) {
+                    return Err(twice(format!("{kind} {sym}"), &first));
+                }
+            }
+        }
+        Ok(new)
+    }
+}
+
+/// An update of a world, as [`Own::read`] is told of it: its id and its packs' folders, in the order
+/// they load.
+#[derive(Clone, Copy, Debug)]
+pub struct UpdateAt<'a> {
+    pub id: &'a str,
+    pub packs: &'a [PathBuf],
+}
+
+/// All the records a world brings of its own.
+#[derive(Clone, Debug, Default)]
+pub struct Own {
+    updates: Vec<Update>,
+    /// The ids they have.
+    pub lock: WorldLock,
+}
+
+/// The files of several packs: a path is read from the pack whose folder it is in.
+struct Several<'a>(&'a [Arc<Pack>]);
+
+impl Several<'_> {
+    fn of(&self, path: &Path) -> io::Result<&PackFiles> {
+        let mut held = self.0.iter().map(|p| &p.files);
+        held.find(|f| path.starts_with(&f.dir))
+            .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
+    }
+}
+
+impl Resources for Several<'_> {
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        self.of(path)?.read(path)
+    }
+
+    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        self.of(path)?.canonicalize(path)
+    }
+}
+
+/// The ids of new records.
+enum Ids<'a> {
+    /// Those a lockfile has. What has none is refused.
+    Given(&'a WorldLock),
+    /// The same, and what has none gets one.
+    Numbering(&'a mut WorldLock),
+}
+
+impl Ids<'_> {
+    fn lock(&self) -> &WorldLock {
+        match self {
+            Self::Given(lock) => lock,
+            Self::Numbering(lock) => lock,
+        }
+    }
+
+    /// Sees to it that each of `new` has an id.
+    fn see(&mut self, new: &BTreeMap<(Kind, String), Loc>) -> Result<(), Error> {
+        match self {
+            Self::Given(lock) => {
+                let mut without = new.iter();
+                let without = without.find(|((kind, sym), _)| lock.get(*kind, sym).is_none());
+                let Some(((kind, sym), at)) = without else {
+                    return Ok(());
+                };
+                Err(Error::source(
+                    at,
+                    format!("{kind} {sym} has no id in {LOCK}"),
+                ))
+            }
+            Self::Numbering(lock) => {
+                number(lock, new.keys().map(|(kind, sym)| (*kind, sym.as_str())))
+            }
+        }
+    }
+}
+
+/// Give each of `new` that `lock` hasn't got an id in it, in the band of a world's own records.
+///
+/// # Errors
+/// A band that is full.
+pub fn number<'s>(
+    lock: &mut WorldLock,
+    new: impl IntoIterator<Item = (Kind, &'s str)>,
+) -> Result<(), Error> {
+    // In the order of the kinds: a detail record's id follows from its model's.
+    let new: BTreeSet<(Kind, &str)> = new.into_iter().collect();
+    for (kind, sym) in new {
+        if lock.get(kind, sym).is_some() {
+            continue;
+        }
+        let first = kind.own_span().map_or(1, |(first, _)| first);
+        let id = make::number(lock, kind, sym, ContainerEra::Classic, first - 1, &|_| {
+            false
+        })?;
+        lock.insert(kind, sym, id);
+    }
+    Ok(())
+}
+
+/// The symbols `rows`, of a pack as [`PackFiles::records`] reads them, need ids for, given to
+/// [`number`]: every one but the palettes a set in another color makes, which [`Own::number`] knows.
+pub fn symbols(rows: &[Located<NewRecord>]) -> impl Iterator<Item = (Kind, &str)> {
+    rows.iter().flat_map(|r| r.item.brings())
+}
+
+impl Own {
+    /// What the updates of the world whose file is `world`, and whose layers are `lineage`, bring:
+    /// those of a world it begins in aren't its own. The last are the files that don't read.
+    #[must_use]
+    pub fn of_world(lineage: &Lineage, world: &Path) -> (Self, Vec<Error>) {
+        let folder = match world.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p,
+            _ => Path::new("."),
+        };
+        let same = |a: &Path| {
+            let whole = |p: &Path| p.canonicalize().ok();
+            a == folder || whole(a).is_some_and(|a| Some(a) == whole(folder))
+        };
+        let updates = lineage.layers.iter().map(|l| UpdateAt {
+            id: &l.id,
+            packs: if same(&l.world) { &l.packs } else { &[] },
+        });
+        Self::what_reads(updates, &folder.join(LOCK))
+    }
+
+    /// What a world's `updates`, in order, bring, with the ids the lockfile `lock` has: none where
+    /// it isn't there.
+    ///
+    /// # Errors
+    /// A file that doesn't read, and a row that can't be read.
+    pub fn read<'u>(
+        updates: impl IntoIterator<Item = UpdateAt<'u>>,
+        lock: &Path,
+    ) -> Result<Self, Error> {
+        let (own, wrong) = Self::what_reads(updates, lock);
+        wrong.into_iter().next().map_or(Ok(own), Err)
+    }
+
+    /// [`Self::read`], a file that doesn't read left out and said.
+    pub fn what_reads<'u>(
+        updates: impl IntoIterator<Item = UpdateAt<'u>>,
+        lock: &Path,
+    ) -> (Self, Vec<Error>) {
+        let (mut out, mut wrong) = (Self::default(), Vec::new());
+        for u in updates {
+            let mut packs = Vec::new();
+            for dir in u.packs {
+                let files = match PackFiles::read(dir) {
+                    Ok(files) => files,
+                    Err(e) => {
+                        wrong.push(e);
+                        continue;
+                    }
+                };
+                let name = dir.file_name().unwrap_or_default().to_string_lossy();
+                let parts = files.parts(&name, None, &mut wrong);
+                if !parts.is_empty() {
+                    let name = name.into_owned();
+                    packs.push(Arc::new(Pack { name, files, parts }));
+                }
+            }
+            let id = u.id.to_owned();
+            out.updates.push(Update { id, packs });
+        }
+        if out.updates.iter().any(|u| !u.packs.is_empty()) {
+            match WorldLock::read(lock) {
+                Ok(lock) => out.lock = lock,
+                Err(e) => wrong.push(e),
+            }
+        }
+        (out, wrong)
+    }
+
+    /// Have `files` in place of the pack `pack` of the update `update`, or last in it when it has no
+    /// such pack that makes records. Nothing is changed when that fails.
+    ///
+    /// # Errors
+    /// An update the world doesn't have, a pack that can't be called so, and a row that can't be
+    /// read.
+    pub fn put(&mut self, update: &str, pack: &str, files: PackFiles) -> Result<(), Error> {
+        let mut new = self.clone();
+        let wrong = new.put_what_reads(update, pack, files);
+        match wrong.into_iter().next() {
+            Some(e) => Err(e),
+            None => {
+                *self = new;
+                Ok(())
+            }
+        }
+    }
+
+    /// [`Self::put`], a file that doesn't read left out and said. What the pack before it had of a
+    /// file that is as it was isn't read again.
+    pub fn put_what_reads(&mut self, update: &str, pack: &str, files: PackFiles) -> Vec<Error> {
+        if !is_name(pack) {
+            return vec![Error::Refused(format!("{pack:?} is no name of a pack"))];
+        }
+        let Some(update) = self.updates.iter_mut().find(|u| u.id == update) else {
+            let why = format!("the world has no update {update}");
+            return vec![Error::Refused(why)];
+        };
+        let at = update.packs.iter().position(|p| p.name == pack);
+        let mut wrong = Vec::new();
+        let before = at.map(|at| &*update.packs[at]);
+        let parts = files.parts(pack, before, &mut wrong);
+        let name = pack.to_owned();
+        let new = (!parts.is_empty()).then(|| Arc::new(Pack { name, files, parts }));
+        match (at, new) {
+            (Some(at), None) => drop(update.packs.remove(at)),
+            (Some(at), Some(new)) => update.packs[at] = new,
+            (None, None) => {}
+            (None, Some(new)) => update.packs.push(new),
+        }
+        wrong
+    }
+
+    /// [`Self::put`] every pack of the folder `folder`, laid out as the module says, and take its
+    /// lockfile when it has one.
+    ///
+    /// # Errors
+    /// As [`Self::put`], and a folder that doesn't read.
+    pub fn put_folder(&mut self, folder: &Path) -> Result<(), Error> {
+        for update in folders(folder)? {
+            for pack in folders(&update)? {
+                let name = |p: &Path| {
+                    p.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned()
+                };
+                self.put(&name(&update), &name(&pack), PackFiles::read(&pack)?)?;
+            }
+        }
+        let lock = folder.join(LOCK);
+        if lock.is_file() {
+            self.lock = WorldLock::read(&lock)?;
+        }
+        Ok(())
+    }
+
+    /// The updates up to `update`, itself among them: all of them where the world has no such one.
+    fn through(&self, update: &str) -> &[Update] {
+        let at = self.updates.iter().position(|u| u.id == update);
+        &self.updates[..at.map_or(self.updates.len(), |at| at + 1)]
+    }
+
+    /// The new records that have an id, by it, each with the place of the first update that has it.
+    /// The palettes a set in another color makes aren't known before it is made.
+    #[must_use]
+    pub fn numbered(&self) -> BTreeMap<u32, usize> {
+        let mut out = BTreeMap::new();
+        for (at, u) in self.updates.iter().enumerate() {
+            let parts = u.packs.iter().flat_map(|p| &p.parts);
+            for (kind, sym) in parts.flat_map(|p| symbols(&p.records)) {
+                if let Some(id) = self.lock.get(kind, sym) {
+                    out.entry(id).or_insert(at);
+                }
+            }
+        }
+        out
+    }
+
+    /// The updates it was read for, in order, those that bring nothing too.
+    pub fn updates(&self) -> impl Iterator<Item = &str> {
+        self.updates.iter().map(|u| u.id.as_str())
+    }
+
+    /// The last update with records of its own.
+    #[must_use]
+    pub fn last(&self) -> Option<&str> {
+        let mut with = self.updates.iter().filter(|u| !u.packs.is_empty());
+        with.next_back().map(|u| u.id.as_str())
+    }
+
+    /// That every new record up to `update` has an id, and that no two packs of one update make the
+    /// same record: what can be said without the month's files. The palettes a set in another color
+    /// makes aren't known without them.
+    ///
+    /// # Errors
+    /// What isn't so.
+    pub fn check(&self, update: &str) -> Result<(), Error> {
+        let mut defined = BTreeMap::new();
+        for u in self.through(update) {
+            let new = u.defines(&defined, &[])?;
+            Ids::Given(&self.lock).see(&new)?;
+            defined.extend(new);
+        }
+        Ok(())
+    }
+
+    /// Whether the month of `update` has no records of the world's own.
+    #[must_use]
+    pub fn is_empty(&self, update: &str) -> bool {
+        self.through(update).iter().all(|u| u.packs.is_empty())
+    }
+
+    /// A name for the records of the month of `update`, over any files: another when a row, a
+    /// picture, a scene or an id is; nothing where there are none.
+    #[must_use]
+    pub fn digest(&self, update: &str) -> Option<String> {
+        if self.is_empty(update) {
+            return None;
+        }
+        let mut hash = Sha256::new();
+        let mut line = |parts: [&[u8]; 3]| {
+            for part in parts {
+                hash.update((part.len() as u64).to_le_bytes());
+                hash.update(part);
+            }
+        };
+        line([b"a world's own records 1", b"", b""]);
+        for u in self.through(update) {
+            for p in &u.packs {
+                line([b"pack", u.id.as_bytes(), p.name.as_bytes()]);
+                for (name, bytes) in &p.files.files {
+                    line([b"file", name.as_bytes(), bytes]);
+                }
+            }
+        }
+        line([b"ids", self.lock.render().as_bytes(), b""]);
+        let hex = |b: &u8| format!("{b:02x}");
+        Some(hash.finalize().iter().map(hex).collect())
+    }
+
+    /// The records of the month of `update`, over the month's files: `below` is a record of those,
+    /// in the layout of `era`. A later update's stands in place of an earlier one's.
+    ///
+    /// # Errors
+    /// A new record without an id, a row that names a record neither the files nor an update has, a
+    /// picture that can't be read, two packs of one update that make the same record, and a record
+    /// the era's files can't hold.
+    pub fn make(&self, update: &str, era: EraId, below: Below<'_>) -> Result<Vec<Made>, Error> {
+        self.build(update, era, below, &mut Ids::Given(&self.lock), &[])
+    }
+
+    /// [`Self::make`] as far as it goes, which is none of it with very many that are wrong: a row nothing can be made of is left out and said, with
+    /// those that name what it makes left out too.
+    #[must_use]
+    pub fn what_makes(
+        &self,
+        update: &str,
+        era: EraId,
+        below: Below<'_>,
+    ) -> (Vec<Made>, Vec<Error>) {
+        let rows = || {
+            let updates = self.through(update).iter();
+            updates.flat_map(|u| &u.packs).flat_map(|p| p.records())
+        };
+        let (mut left_out, mut wrong): (Vec<Loc>, Vec<Error>) = (Vec::new(), Vec::new());
+        loop {
+            let ids = &mut Ids::Given(&self.lock);
+            let e = match self.build(update, era, below, ids, &left_out) {
+                Ok(made) => return (made, wrong),
+                Err(e) => e,
+            };
+            let its: Vec<_> = match &e {
+                Error::Source { at, .. } if !left_out.contains(at) => {
+                    rows().filter(|r| r.at == *at).collect()
+                }
+                _ => Vec::new(),
+            };
+            let Some(first) = its.first().filter(|_| left_out.len() < MOST_LEFT_OUT) else {
+                wrong.push(e);
+                return (Vec::new(), wrong);
+            };
+            // What names a record that was left out isn't wrong itself.
+            let gone = |kind: Kind, named: &RecordRef| {
+                let mut out = rows().filter(|r| left_out.contains(&r.at) && r.item.kind() == kind);
+                out.any(|r| match (r.item.target(), named) {
+                    (Target::New(sym), RecordRef::Symbol(named)) => sym == named,
+                    (Target::New(sym), RecordRef::Id(id)) => {
+                        self.lock.get(kind, sym) == Some(id.raw())
+                    }
+                    (Target::Replace(_), _) => false,
+                })
+            };
+            let by_another = its.iter().any(|r| {
+                let mut names = r.item.references().into_iter();
+                let like = r.item.like().map(RecordRef::Id);
+                names.any(|(kind, named)| gone(kind, named))
+                    || like.is_some_and(|like| gone(r.item.kind(), &like))
+            });
+            if !by_another {
+                wrong.push(e);
+            }
+            left_out.push(first.at.clone());
+        }
+    }
+
+    /// Give every new record up to `update` that has none an id, over the files [`Self::make`] is
+    /// told of.
+    ///
+    /// # Errors
+    /// As [`Self::make`], and a band that is full.
+    pub fn number(&mut self, update: &str, era: EraId, below: Below<'_>) -> Result<(), Error> {
+        let mut lock = self.lock.clone();
+        self.build(update, era, below, &mut Ids::Numbering(&mut lock), &[])?;
+        self.lock = lock;
+        Ok(())
+    }
+
+    /// Whether a new record up to `update` makes others whose number only the month's files say: a
+    /// palette set in another color.
+    #[must_use]
+    pub fn needs_files(&self, update: &str) -> bool {
+        let mut rows = self.through(update).iter().flat_map(|u| &u.packs);
+        rows.any(|p| {
+            p.records()
+                .any(|r| matches!(&r.item, NewRecord::PaletteSet(_)) && r.item.like().is_some())
+        })
+    }
+
+    /// [`Self::number`] for a world that [`Self::needs_files`] doesn't hold for.
+    ///
+    /// # Errors
+    /// A band that is full.
+    pub fn number_plain(&mut self) -> Result<(), Error> {
+        let rows = self.updates.iter().flat_map(|u| &u.packs);
+        let new = rows.flat_map(|p| p.parts.iter().flat_map(|part| symbols(&part.records)));
+        number(&mut self.lock, new)
+    }
+
+    fn build(
+        &self,
+        update: &str,
+        era: EraId,
+        below: Below<'_>,
+        ids: &mut Ids<'_>,
+        left_out: &[Loc],
+    ) -> Result<Vec<Made>, Error> {
+        let mut done: BTreeMap<u32, Made> = BTreeMap::new();
+        let mut defined: BTreeMap<(Kind, String), Loc> = BTreeMap::new();
+        let mut dyes = Dyes::default();
+        for u in self.through(update) {
+            let new = u.defines(&defined, left_out)?;
+            ids.see(&new)?;
+            defined.extend(new);
+            let ids = (&mut *ids, &mut dyes);
+            self.build_update((u, left_out), era, below, ids, &mut defined, &mut done)?;
+        }
+        // What a later update dresses in an earlier one's picture has a say in how it is painted.
+        let rows = self.through(update).iter().flat_map(|u| &u.packs);
+        let rows = rows.flat_map(|p| p.records());
+        let colored = dyes.finish(
+            rows.filter(|r| !left_out.contains(&r.at)),
+            &Over {
+                era,
+                record: &|id| over(&done, below, id),
+                files: &Several(&[]),
+                defined: &|kind, sym| defined.contains_key(&(kind, sym.to_owned())),
+                id: &|kind, sym| ids.lock().get(kind, sym),
+            },
+        )?;
+        done.extend(colored.into_iter().map(|m| (m.id.raw(), m)));
+        Ok(done.into_values().collect())
+    }
+
+    /// The records of the update `u`, but for the rows `left_out`, over those `done` before, added to
+    /// them. Its pictures that dyes color go into `dyes`.
+    fn build_update(
+        &self,
+        (u, left_out): (&Update, &[Loc]),
+        era: EraId,
+        below: Below<'_>,
+        (ids, dyes): (&mut Ids<'_>, &mut Dyes),
+        defined: &mut BTreeMap<(Kind, String), Loc>,
+        done: &mut BTreeMap<u32, Made>,
+    ) -> Result<(), Error> {
+        let rows = u.packs.iter().flat_map(|p| p.records());
+        let mut left: Vec<_> = rows.filter(|r| !left_out.contains(&r.at)).collect();
+        while !left.is_empty() {
+            // One like another of this update is made after it.
+            let waits: BTreeSet<u32> = (left.iter())
+                .filter(|r| r.item.is_clothing())
+                .filter_map(|r| match r.item.target() {
+                    Target::New(sym) => ids.lock().get(r.item.kind(), sym),
+                    Target::Replace(_) => None,
+                })
+                .collect();
+            let (later, now): (Vec<&Located<NewRecord>>, Vec<&Located<NewRecord>>) = left
+                .into_iter()
+                .partition(|r| (r.item.like()).is_some_and(|like| waits.contains(&like.raw())));
+            if now.is_empty() {
+                let r = later[0];
+                let why = "it is like itself, by way of the one it is like";
+                return Err(Error::source(&r.at, why));
+            }
+            let made = {
+                let record = |id: DataId| over(done, below, id);
+                let mut dyed = BTreeMap::new();
+                for (sym, at) in make::dyed(now.iter().copied(), era, &record)? {
+                    dyed.insert((Kind::Palette, sym), at);
+                }
+                ids.see(&dyed)?;
+                defined.extend(dyed);
+                let lock = ids.lock();
+                let now: Vec<_> = (now.into_iter())
+                    .map(|r| {
+                        of_month(
+                            r,
+                            era,
+                            &|id| is_there(Kind::Setup, id, lock, &record, defined),
+                            &record,
+                        )
+                    })
+                    .collect();
+                for r in &now {
+                    there(r, lock, &record, defined)?;
+                }
+                make::make(
+                    now.iter().map(Cow::as_ref),
+                    &Over {
+                        era,
+                        record: &record,
+                        files: &Several(&u.packs),
+                        defined: &|kind, sym| defined.contains_key(&(kind, sym.to_owned())),
+                        id: &|kind, sym| lock.get(kind, sym),
+                    },
+                    dyes,
+                )?
+            };
+            done.extend(made.into_iter().map(|m| (m.id.raw(), m)));
+            left = later;
+        }
+        Ok(())
+    }
+}
+
+/// The record `id`, `done` already or of the month's files.
+fn over(done: &BTreeMap<u32, Made>, below: Below<'_>, id: DataId) -> Option<(Vec<u8>, u16)> {
+    match done.get(&id.raw()) {
+        Some(m) => Some((m.bytes.clone(), m.version)),
+        None => below(id),
+    }
+}
+
+/// `r` as the files of `era` can have it: a clothing without the bodies they don't hold yet.
+fn of_month<'r>(
+    r: &'r Located<NewRecord>,
+    era: EraId,
+    is_there: &dyn Fn(DataId) -> bool,
+    record: Below<'_>,
+) -> Cow<'r, Located<NewRecord>> {
+    let NewRecord::Clothing(c) = &r.item else {
+        return Cow::Borrowed(r);
+    };
+    match c.of_month(era, &|id| record(id).map(|(bytes, _)| bytes), is_there) {
+        Some(c) => Cow::Owned(Located {
+            at: r.at.clone(),
+            item: NewRecord::Clothing(Box::new(c)),
+        }),
+        None => Cow::Borrowed(r),
+    }
+}
+
+/// Whether the record `id` is there: in the files or an earlier update, or new in this one.
+fn is_there(
+    kind: Kind,
+    id: DataId,
+    lock: &WorldLock,
+    record: Below<'_>,
+    defined: &BTreeMap<(Kind, String), Loc>,
+) -> bool {
+    let mut new = lock.of(kind).filter(|(_, own)| *own == id.raw());
+    id.raw() == 0
+        || record(id).is_some()
+        || new.any(|(sym, _)| defined.contains_key(&(kind, sym.to_owned())))
+}
+
+/// Whether every record that `r` names by its id is there ([`is_there`]), but for the bodies of a
+/// clothing: the table it starts as may dress one that no file holds, which making it looks at.
+fn there(
+    r: &Located<NewRecord>,
+    lock: &WorldLock,
+    record: Below<'_>,
+    defined: &BTreeMap<(Kind, String), Loc>,
+) -> Result<(), Error> {
+    for (kind, named) in r.item.references() {
+        let RecordRef::Id(id) = named else { continue };
+        if r.item.is_clothing() && kind == Kind::Setup {
+            continue;
+        }
+        if !is_there(kind, *id, lock, record, defined) {
+            let why = format!("{:#010X} is not in the files", id.raw());
+            return Err(Error::source(&r.at, why));
+        }
+    }
+    Ok(())
+}
+
+/// The folders in `dir`, by their names in order.
+fn folders(dir: &Path) -> Result<Vec<PathBuf>, Error> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).map_err(|e| Error::io(dir, e))? {
+        let path = e.map_err(|e| Error::io(dir, e))?.path();
+        if path.is_dir() {
+            out.push(path);
+        }
+    }
+    out.sort();
+    Ok(out)
+}

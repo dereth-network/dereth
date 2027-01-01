@@ -29,6 +29,8 @@ pub mod chargen;
 pub mod chess;
 /// Combat rules: the elemental bonus against players.
 pub mod combat;
+/// What a creature's row comes to: its vitals and its skills.
+pub mod creature;
 #[cfg(feature = "proto")]
 pub mod enchant;
 pub mod fellowship;

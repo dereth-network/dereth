@@ -226,9 +226,12 @@ pub fn own_digests(world: &Path) -> Result<Vec<(String, String)>, String> {
 
 /// [`inputs_of`], and each layer's own digest ([`own_digests`]).
 fn layers_of(world: &Path) -> Result<(Inputs, Vec<String>), String> {
-    let dir = world.parent().unwrap_or(Path::new("."));
     let lineage =
         Lineage::read_world_file::<Ac1World>(&DiskStore, world).map_err(|e| e.to_string())?;
+    // The base is written in the world this one begins in, when it begins in one.
+    let dir = lineage.layers[0].world.as_path();
+    let world_file = world;
+    let world = lineage.base_file.as_path();
     let text = std::fs::read(world).map_err(|e| format!("{}: {e}", world.display()))?;
     let file: toml::Table = std::str::from_utf8(&text)
         .map_err(|e| format!("{}: {e}", world.display()))?
@@ -268,11 +271,11 @@ fn layers_of(world: &Path) -> Result<(Inputs, Vec<String>), String> {
             }
         }
         for f in &files {
-            line(&mut own, dir, f)?;
+            line(&mut own, &def.world, f)?;
         }
         for pack in &def.packs {
             for rel in pack_files(pack)? {
-                line(&mut own, dir, &pack.join(rel))?;
+                line(&mut own, &def.world, &pack.join(rel))?;
             }
         }
         text.push_str(&own);
@@ -284,7 +287,7 @@ fn layers_of(world: &Path) -> Result<(Inputs, Vec<String>), String> {
             written,
             packed: written && (!checkpoints || below.is_none() || def.is_checkpoint()),
             digest: digest.clone(),
-            table_rows: super::table_rows_digest(&super::table_rows_of(world, Some(&def.id))?),
+            table_rows: super::table_rows_digest(&super::table_rows_of(world_file, Some(&def.id))?),
             restore: def.restore.as_ref().map(restore_of),
         });
         below = Some(digest);

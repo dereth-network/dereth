@@ -358,6 +358,16 @@ impl Refs {
         meaning.exists(of, value).map(|t| self.rules.months(t))
     }
 
+    /// Whether the game has the value called `name` of the enum `of` in the month at `at`. One
+    /// that nothing is known of counts as had.
+    #[must_use]
+    pub fn game_has(&self, meaning: &Meaning, of: &str, name: &str, at: usize) -> bool {
+        let value = meaning.named(of).and_then(|e| e.value(name));
+        value
+            .and_then(|v| self.in_game(meaning, of, v))
+            .is_none_or(|months| months.has(at))
+    }
+
     /// The months the world has `item`.
     #[must_use]
     pub fn there(&self, item: ItemId) -> Months {

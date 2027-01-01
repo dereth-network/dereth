@@ -29,6 +29,7 @@ dereth-primitives.workspace = true
 dereth-rules.workspace = true
 # The playtest characters: their budget, how it is spent, and the checks they pass.
 dereth-progression.workspace = true
+dereth-protocol.workspace = true
 empyrean-tables.workspace = true
 log.workspace = true
 serde = { workspace = true, features = ["derive"] }

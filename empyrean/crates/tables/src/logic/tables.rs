@@ -203,12 +203,18 @@ pub mod heritage_chance {
             return TreasureHeritageGroup(rng::next_int(1, 3));
         }
 
-        let mut heritage_profile = heritage_profile;
-        if add_viamontian && heritage_profile == 19 {
-            heritage_profile = 21;
-        }
-
+        let heritage_profile = profile(heritage_profile, add_viamontian);
         at(&HERITAGE_PROFILES, heritage_profile - 1).roll(0.0)
+    }
+
+    /// The profile that is rolled for `heritage_profile`.
+    #[must_use]
+    pub const fn profile(heritage_profile: i32, add_viamontian: bool) -> i32 {
+        if add_viamontian && heritage_profile == 19 {
+            21
+        } else {
+            heritage_profile
+        }
     }
 }
 

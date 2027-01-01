@@ -80,7 +80,7 @@ fn a_month_written_whole_has_everything_as_it_is_then_with_what_a_person_changed
         if count > 0 {
             // Never mixed with what is there already.
             let why = whole::write(&view, at, &dir).unwrap_err();
-            assert!(why.contains("something in it"), "{why}");
+            assert!(why.contains("isn't empty"), "{why}");
         }
     }
     assert!(changed > 40, "{changed} of the worlds were changed");

@@ -20,6 +20,8 @@ retail-dats = []
 dereth-client-contract.workspace = true
 dereth-primitives.workspace = true
 dereth-text.workspace = true
+# An icon made of several pictures: which they are, and the one made of them.
+dereth-presentation.workspace = true
 thiserror.workspace = true
 # `dereth-assets` owns the on-disk `LayoutDesc` byte layout and already decodes all 101 shipped
 # layouts byte-exactly (the UI layout type's `decode_payload` method). This crate owns the

@@ -20,7 +20,9 @@ use dereth_pack::lineage::{Restore, RestoreStep};
 use dereth_restore::fill::Fill;
 use dereth_restore::recipe::{self, BuildError, Recipe};
 use empyrean_world_db::closure::Dats;
-use empyrean_world_db::layers::Restored;
+pub(super) use empyrean_world_db::layers::Restored;
+
+use dereth_artwork::own::Own;
 
 /// How many months' restores are built at once: each holds its data files' records in memory.
 const MOST_AT_ONCE: usize = 6;
@@ -80,8 +82,12 @@ pub fn wrong(restore: &Restore, catalogue: &Catalogue) -> Vec<String> {
     out
 }
 
-/// The file in a capture's folder `dir`, or in an image's: its one `*.dat` or `*.jpg`.
+/// The file in a capture's folder `dir`, or in an image's: its one `*.dat` or `*.jpg`, when no
+/// download left the folder unfinished.
 pub(crate) fn capture_file(dir: &Path) -> Option<PathBuf> {
+    if dir.join(dereth_datfetch::INCOMPLETE).exists() {
+        return None;
+    }
     let mut dats: Vec<PathBuf> = std::fs::read_dir(dir)
         .ok()?
         .flatten()
@@ -123,7 +129,7 @@ impl Drop for Scratch {
 
 /// What a check makes of each layer's restore in `restores` (by layer id): wrong as written, built
 /// from `dats` and the captures in `captures` into a folder of the layer's under `out`, or not
-/// built and why.
+/// built and why. What the world brings of its own, `own`, is laid over each.
 #[must_use]
 pub fn build(
     restores: &[(String, Restore)],
@@ -131,14 +137,27 @@ pub fn build(
     dats: Option<&Dats>,
     captures: Option<&Path>,
     out: &Path,
+    own: &Own,
 ) -> BTreeMap<String, Restored> {
     let one = |layer: &str, restore: &Restore| {
         let wrong = wrong(restore, catalogue);
         if !wrong.is_empty() {
             return Restored::Wrong(wrong.join("; "));
         }
+        if let Err(e) = own.check(layer) {
+            return Restored::Wrong(e.to_string());
+        }
         match (dats, captures) {
-            (Some(d), Some(c)) => build_one(layer, restore, d, c, &out.join(layer)),
+            (Some(d), Some(c)) => {
+                let dir = out.join(layer);
+                let key = format!("restore {layer}");
+                let built = build_one(restore, d, c, &dir, &key);
+                if !matches!(built, Restored::Built { .. }) {
+                    return built;
+                }
+                let laid = super::own::lay(own, layer, restore, d, &dir, &key);
+                laid.map_or_else(Restored::Wrong, |()| built)
+            },
             _ => Restored::NotChecked(
                 "closure not checked: the layer's month is restored, and its restore needs the data files and the captures it names (--dats, --captures)"
                     .into(),
@@ -195,15 +214,15 @@ pub fn built(dir: PathBuf, fills: &BTreeMap<String, Fill>) -> Restored {
     }
 }
 
-/// Build layer `layer`'s `restore` into the overlay folder `dir`.
-fn build_one(layer: &str, restore: &Restore, dats: &Dats, captures: &Path, dir: &Path) -> Restored {
+/// Build `restore` into the overlay folder `dir`, of the world `key`.
+fn build_one(restore: &Restore, dats: &Dats, captures: &Path, dir: &Path, key: &str) -> Restored {
     let recipe = match Recipe::from_json(&super::digest::restore_of(restore).recipe) {
         Ok(r) => r,
         Err(e) => return Restored::Wrong(format!("restore.toml: {e}")),
     };
     let base = |name: &str, iteration: u32| dats.path(name, iteration).map(Path::to_path_buf);
     let capture = |id: &str| capture_file(&captures.join(id));
-    match recipe::build(&recipe, &base, &capture, dir, &format!("restore {layer}")) {
+    match recipe::build(&recipe, &base, &capture, dir, key) {
         Ok(fills) => built(dir.to_path_buf(), &fills),
         Err(BuildError::Missing(why)) => Restored::NotChecked(format!(
             "closure not checked: its restore can't be built: {why}"

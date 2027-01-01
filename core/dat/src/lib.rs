@@ -82,8 +82,8 @@ pub use folder::{DatFolder, DatStorageMut, DiskFolder, MemoryFile, MemoryFolder}
 pub use inflate::{inflate_raw, inflate_zlib};
 pub use layout::{ContainerLayout, EntryLayout, HeaderLayout, TransactionSlot};
 pub use locate::{
-    holds_classic_dats, holds_modern_dats, locate_modern_dats, protect_install, ClassicDat, DatDir,
-    DatsNotFound, ModernDat,
+    holds_classic_dats, holds_modern_dats, locate_modern_dats, pairs_in, protect_install,
+    ClassicDat, DatDir, DatsNotFound, ModernDat, PairIterations,
 };
 pub use store::RetailDatStore;
 pub use write::{DatWriter, Fault, SaveOutcome};

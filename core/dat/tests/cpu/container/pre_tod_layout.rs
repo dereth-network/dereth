@@ -813,3 +813,31 @@ fn files_already_open_make_the_stores_a_folder_makes() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_folder_says_which_set_of_each_era_it_holds_and_which_it_serves() {
+    use dereth_dat::testing::{classic_container, ScratchDir};
+    use dereth_dat::{pairs_in, PairIterations};
+    let dir = ScratchDir::new("pairs-in").unwrap();
+    let put = |path: std::path::PathBuf, block, iteration| {
+        std::fs::write(path, classic_container(block, iteration, &[])).unwrap();
+    };
+    put(ClassicDat::Portal.in_dir(dir.path()), 0x400, 12);
+    assert_eq!(pairs_in(dir.path()), [], "half a set is none");
+    put(ClassicDat::Cell.in_dir(dir.path()), 0x100, 11);
+    let pair = |local| PairIterations {
+        portal: 12,
+        cell: 11,
+        local,
+    };
+    assert_eq!(pairs_in(dir.path()), [(ContainerEra::Classic, pair(None))]);
+    // Whoever names no language file takes any; whoever names one takes that alone.
+    assert!(pair(None).serves(pair(None)) && pair(Some(3)).serves(pair(None)));
+    assert!(pair(Some(3)).serves(pair(Some(3))));
+    assert!(!pair(None).serves(pair(Some(3))) && !pair(Some(2)).serves(pair(Some(3))));
+    let another = PairIterations {
+        cell: 10,
+        ..pair(None)
+    };
+    assert!(!another.serves(pair(None)));
+}

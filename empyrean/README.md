@@ -33,7 +33,7 @@ and properties Empyrean adds to ACE's, and the status endpoint.
 ## Command line
 
 ```
-empyrean-server [--config <empyrean.toml>] [--run-for <seconds>] [--status <ip>:<port>]
+empyrean-server [--config <empyrean.toml>] [--run-for <seconds>] [--until-input-ends] [--status <ip>:<port>]
 empyrean-server --write-config [<path>] [--from <Config.js>] [--out <path>]
 empyrean-server update --check|--apply [--config <empyrean.toml>] [--policy <off|patch|minor>]
 empyrean-server --version
@@ -43,6 +43,7 @@ empyrean-server --version
 |---|---|
 | `--config` | The `empyrean.toml` to read. Without it the server looks in the working directory, then beside the program. The file must exist; a `.js` file is refused with the command that converts it. |
 | `--run-for` | Shut down after this many seconds, for smoke tests. |
+| `--until-input-ends` | Shut down once standard input ends: for a program that starts a server and holds its input, so that the server ends with it. |
 | `--status` | Serve the status endpoint on this address, over `server.status_address`. |
 | `--write-config` | Write the configuration the server would use as a commented `empyrean.toml`, then exit. With `--from` it converts an ACE `Config.js` instead. It writes to `<path>` or `--out`, by default `empyrean.toml`, and never overwrites a file. |
 | `update` | Check for or install a newer server release ([SETUP.md](SETUP.md), section 6.4). |

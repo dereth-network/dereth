@@ -32,7 +32,9 @@
 //!
 //! - `gives`: the item named is had from here: it is sold, dropped, made, worn, placed or cast;
 //! - `loose`: the server does without an item that isn't there;
+//! - `refused`: a world where the item isn't there is refused, and no server is made of it;
 //! - `known`: names the server knows with no row;
+//! - `own`: the enum whose words say what stands there where the world has no such item: the server's;
 //! - `until`: the name ends before the first of this character;
 //! - `as`: only these values, each standing for the number beside it;
 //! - `alike`: what the row and the item named must write the same.
@@ -49,7 +51,8 @@
 //! **`words`** has, by enum, how the server spells a value to a player. A value it has no spelling
 //! of its own for is called by its name.
 //!
-//! **`called`** has the fields whose names are short for what a person would say, each with that.
+//! **`called`** has the fields whose names are short for what a person would say, each with that;
+//! and by kind, the same of the fields that its rows call otherwise than others do.
 //!
 //! **`about`** has, by kind, what fields of it are for, each in a sentence or two.
 //!
@@ -65,6 +68,19 @@
 //! **`echoes`** has, by kind, a `field` whose text says the title of the item the field `of` names, but
 //! for the words in `apart`: a scroll's name says its spell's.
 //!
+//! **`talks`** has, by kind, the list `in` which one says and does something to a player, and the kind
+//! of row a player's `quests` are.
+//!
+//! **`odds`** has, by kind and list, the part `in` which an entry says how likely it is, and `as` what:
+//! running `totals`, whose shares are of all of the list, a negative one of an entry made always;
+//! `sets`, each full at 1, one entry of which is made, or `nested` ones, where a row says that it
+//! `starts` one, `holds` others or `goes_on`; `weights`. `when` it is so, the part that says what an
+//! entry `makes`, and the parts read `with` it.
+//!
+//! **`rolls`** has the kinds of treasure that can be rolled, the kind each comes `after` where both have
+//! the number, and what one `gives`: the fields with its `chance` in percent, its `least` and its
+//! `most`, and `what` that is, one and several.
+//!
 //! **`scores`** has, by kind, the tables a person says as one number: each a `path`, the part `in`
 //! which the number is, the part `also` that says again what it comes to, what gives a share of it
 //! (`from`: a `field` that is such a table itself, its number through `over`, halves up), and what a
@@ -75,10 +91,12 @@
 //! of the item.
 //!
 //! **`places`** has the kinds of item that lead to a place and say what it is called: one `to` the place
-//! in a field (its `cell` and `at` there), or `as` the item does whose number a field has. Of an item's
-//! name the words `before` and `after` are no part of the place's, and one with any of `ways` in it names
-//! a way and not where it leads. An item for which `trades` holds trades with people where it stands: by
-//! them a town is told from a camp.
+//! in a field (its `cell` and `at` there), or `as` the item does whose number a field has. One with
+//! `sorts` takes whoever it is used on to its own `cell` and `point`, when it is of one of them: of
+//! which it is, only the client's own table of such items says. Of an item's name the words `before`
+//! and `after` are no part of the place's, nor is what follows `until`; and one that still has any of
+//! `ways` in it names a way and not where it leads. An item for which `trades` holds trades with people
+//! where it stands: by them a town is told from a camp.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
@@ -88,12 +106,12 @@ use empyrean_common::era::{LootRules, StarterGearSet};
 use empyrean_entity::enums::ext::EnumNames;
 use empyrean_entity::enums::{
     AceEnum, AiOption, CharacterTitle, CompareType, ContractId, CoverageMask, CreatureType,
-    DamageType, EmoteCategory, EmoteType, EnchantmentTypeFlags, FactionBits, GameEventState,
-    HeritageGroup, HookGroupType, ImbuedEffectType, MaterialType, ModificationOperation,
-    ModificationType, PaletteTemplate, PortalSummonType, PropertyAttribute, PropertyAttribute2nd,
-    PropertyBool, PropertyDataId, PropertyFloat, PropertyInt, PropertyInt64, PropertyString,
-    RecipeSourceType, RegenLocationType, RequirementType, Skill, SkillAdvancementClass, WeenieType,
-    WieldRequirement,
+    DamageType, DestinationType, EmoteCategory, EmoteType, EnchantmentTypeFlags, FactionBits,
+    GameEventState, HeritageGroup, HookGroupType, ImbuedEffectType, ItemType, MaterialType,
+    ModificationOperation, ModificationType, PaletteTemplate, PortalSummonType, PropertyAttribute,
+    PropertyAttribute2nd, PropertyBool, PropertyDataId, PropertyFloat, PropertyInt, PropertyInt64,
+    PropertyString, RecipeSourceType, RegenLocationType, RequirementType, Skill,
+    SkillAdvancementClass, SpellType, WeenieType, WieldRequirement,
 };
 use empyrean_entity::models::{
     PropertiesBodyPart, PropertiesCreateList, PropertiesEmote, PropertiesEmoteAction,
@@ -107,8 +125,42 @@ use empyrean_world::world_objects::player_migrations::{consolidation_retires, re
 use empyrean_world::world_objects::world_object::WorldObject;
 use serde_json::{json, Map, Value};
 
+use crate::emote_words;
+use crate::loot_words;
 use crate::names::{self, Kind};
 use crate::refs::ROLL_THEIR_OWN;
+
+/// The names a world is refused for when it has no such item, by the kind of row and the path: each
+/// that `refs::dangling` asks after.
+const REFUSED: [(&str, &[&str]); 12] = [
+    ("cook_book", &["recipe", "source", "target"]),
+    ("encounter", &["class"]),
+    ("loot_cantrips", &["entry[].levels[]"]),
+    ("loot_pool", &["entry[].class"]),
+    ("loot_spells", &["entry[].levels[]"]),
+    ("placement", &["class", "links[]", "links[].child"]),
+    ("poi", &["weenie_class_id"]),
+    ("recipe", &["fail_wcid", "success_wcid"]),
+    ("recipe_vital", &["recipe"]),
+    (
+        "rules",
+        &["one_time_drops[]", "rares.*[]", "starter_items[].class"],
+    ),
+    ("treasure_wielded", &["entry[].weenie_class_id"]),
+    (
+        "weenie",
+        &[
+            "create_list[].weenie_class_id",
+            "did.DeathTreasureType",
+            "did.WieldedTreasureType",
+            "emote[].action[].spell_id",
+            "emote[].action[].weenie_class_id",
+            "emote[].weenie_class_id",
+            "generator[].weenie_class_id",
+            "spell_book.*",
+        ],
+    ),
+];
 
 /// What the values at one path say.
 #[derive(Clone, Debug)]
@@ -178,8 +230,16 @@ fn shares(path: impl Into<String>, form: &str) -> Meaning {
     Meaning::new(path, "names", vec![form])
 }
 
-/// The landblock of a cell.
-const LANDBLOCK_OF_CELL: &str = "landblock {value >> 16:04X}";
+/// The value is a cell, and the point in it is said by `point` beside it: a list of three numbers,
+/// or a field for each of them.
+fn cell(path: impl Into<String>, point: Value) -> Meaning {
+    shares(path, "landblock {value >> 16:04X}").and("point", point)
+}
+
+/// The fields a point is said by that has one for each of its numbers.
+fn origin(of: &str) -> Value {
+    json!(["x", "y", "z"].map(|n| format!("{of}origin_{n}")))
+}
 
 fn one_of<T: Into<Value>>(field: &str, these: impl IntoIterator<Item = T>) -> Value {
     json!({ "field": field, "is": these.into_iter().map(Into::into).collect::<Vec<Value>>() })
@@ -321,6 +381,10 @@ fn int(p: PropertyInt) -> String {
 
 fn did(p: PropertyDataId) -> String {
     format!("did.{}", names::of(Kind::Did).name(p.0.into()))
+}
+
+fn boolean(p: PropertyBool) -> String {
+    format!("bool.{}", names::of(Kind::Bool).name(p.0.into()))
 }
 
 fn string(p: PropertyString) -> String {
@@ -485,7 +549,7 @@ fn weenie() -> Vec<Meaning> {
         read(|p: &PropertiesBodyPart| p.d_type),
     ));
     out.push(names_a("spell_book.*", &["spell"]).gives().and("key", true));
-    out.push(shares("position.*.cell", LANDBLOCK_OF_CELL));
+    out.push(cell("position.*.cell", json!("at")));
 
     out.push(names_a("create_list[].weenie_class_id", &["weenie"]).gives());
     out.push(is(
@@ -517,7 +581,7 @@ fn weenie() -> Vec<Meaning> {
         "generator[].palette_id",
         EnumNames::of::<PaletteTemplate>(),
     ));
-    out.push(shares("generator[].obj_cell_id", LANDBLOCK_OF_CELL));
+    out.push(cell("generator[].obj_cell_id", origin("")));
 
     out.push(is("emote[].style", maybe(|e: &PropertiesEmote| e.style)));
     out.push(is(
@@ -558,7 +622,7 @@ fn weenie() -> Vec<Meaning> {
         read(|c: &PropertiesCreateList| c.destination_type),
     ));
     out.push(is(action("palette"), EnumNames::of::<PaletteTemplate>()));
-    out.push(shares(action("obj_cell_id"), LANDBLOCK_OF_CELL));
+    out.push(cell(action("obj_cell_id"), origin("")));
     out.push(
         names_a(action("weenie_class_id"), &["weenie"])
             .when(does(&[E::TakeItems, E::InqOwnsItems])),
@@ -684,7 +748,7 @@ fn spell() -> Vec<Meaning> {
         out.push(stat("stat_mod_key", e).when(test));
     }
     out.push(names_a("wcid", &["weenie"]).gives());
-    out.push(shares("position_obj_cell_id", LANDBLOCK_OF_CELL));
+    out.push(cell("position_obj_cell_id", origin("position_")));
     out
 }
 
@@ -727,7 +791,7 @@ fn plain(kind: &str) -> Vec<Meaning> {
             };
             vec![
                 names_a("class", &["weenie"]).gives(),
-                shares("cell", LANDBLOCK_OF_CELL),
+                cell("cell", json!("at")),
                 link("links[]"),
                 link("links[].child"),
             ]
@@ -746,22 +810,35 @@ fn plain(kind: &str) -> Vec<Meaning> {
         "poi" => vec![names_a("weenie_class_id", &["weenie"])],
         "house_portal" => vec![
             shares("house_id", "house {value}"),
-            shares("obj_cell_id", LANDBLOCK_OF_CELL),
+            cell("obj_cell_id", origin("")),
         ],
         // The server's own mix stands where the world has none.
         "treasure_death" => [
-            ("item_treasure_type_selection_chances", "item"),
-            ("magic_item_treasure_type_selection_chances", "magicitem"),
-            ("mundane_item_type_selection_chances", "mundaneitem"),
+            ("item_treasure_type_selection_chances", "item", "LootItems"),
+            (
+                "magic_item_treasure_type_selection_chances",
+                "magicitem",
+                "LootMagicItems",
+            ),
+            (
+                "mundane_item_type_selection_chances",
+                "mundaneitem",
+                "LootMundaneItems",
+            ),
         ]
         .into_iter()
-        .map(|(f, group)| {
+        .map(|(f, group, own)| {
             let mix = rows()["loot_mix"]["item"].as_str().unwrap_or_default();
             let mix = mix
                 .replace("{selection}", "{value}")
                 .replace("{group:lower}", group);
-            shares(f, &mix).gives().loose()
+            shares(f, &mix).gives().loose().and("own", own)
         })
+        .chain([Meaning::new(
+            "unknown_chances",
+            "enum",
+            loot_words::HERITAGES,
+        )])
         .collect(),
         "treasure_wielded" => vec![
             names_a("entry[].weenie_class_id", &["weenie"]).gives(),
@@ -803,8 +880,15 @@ fn plain(kind: &str) -> Vec<Meaning> {
 pub fn meanings() -> Value {
     let all = all().into_iter().filter(|(_, m)| !m.is_empty());
     all.map(|(kind, m)| {
-        let says: Vec<Value> = m.into_iter().map(|m| Value::Object(m.says)).collect();
-        (kind, Value::Array(says))
+        let refused = REFUSED.iter().find(|(k, _)| *k == kind);
+        let refused = refused.map_or(&[][..], |(_, paths)| paths);
+        let says = m.into_iter().map(|m| {
+            let names = m.says.contains_key("names");
+            let path = m.says["path"].as_str().unwrap_or_default();
+            let refused = names && refused.contains(&path);
+            Value::Object(if refused { m.and("refused", true) } else { m }.says)
+        });
+        (kind, Value::Array(says.collect()))
     })
     .collect::<Map<_, _>>()
     .into()
@@ -876,6 +960,8 @@ pub fn words() -> Value {
         spelt(|g: HookGroupType| Some(g.to_sentence())),
         spelt(|v: PropertyAttribute2nd| Some(v.to_sentence())),
         spelt(|d: DamageType| d.get_name().map(str::to_owned)),
+        spelt(emote_words::when),
+        spelt(emote_words::does),
     ]
     .into_iter()
     .chain(crate::schema::CHOICES.iter().map(|c| {
@@ -883,8 +969,22 @@ pub fn words() -> Value {
         let all = all.map(|((_, word), n)| (n.to_string(), json!(word)));
         (c.of.to_owned(), all.collect::<Map<_, _>>().into())
     }))
+    .chain(loot_words::words().into_iter().map(|(of, all)| {
+        let all = all.into_iter().map(|(n, w)| (n.to_string(), json!(w)));
+        (of.to_owned(), all.collect::<Map<_, _>>().into())
+    }))
     .collect();
     all.into()
+}
+
+/// The enums whose values are only numbers to the rows, each value's the number itself.
+#[must_use]
+pub fn numbers() -> BTreeMap<&'static str, BTreeMap<String, String>> {
+    let all = loot_words::words().into_iter().map(|(of, all)| {
+        let all = all.keys().map(|n| (n.to_string(), n.to_string()));
+        (of, all.collect())
+    });
+    all.collect()
 }
 
 /// The enums whose values the rows write by names of their own, each value's by its place.
@@ -906,6 +1006,7 @@ const CALLED: &[(&str, &str)] = &[
     ("init_level", "level"),
     ("sac", "training"),
     ("pp", "experience spent"),
+    ("class", "weenie"),
     ("cp_spent", "experience spent"),
     ("level_from_pp", "ranks raised"),
     ("level_from_cp", "ranks raised"),
@@ -990,6 +1091,17 @@ const CALLED: &[(&str, &str)] = &[
     ("position_angles_x", "takes to turn x"),
     ("position_angles_y", "takes to turn y"),
     ("position_angles_z", "takes to turn z"),
+    // A death treasure.
+    ("unknown_chances", "made for"),
+    ("item_treasure_type_selection_chances", "items drawn from"),
+    (
+        "magic_item_treasure_type_selection_chances",
+        "magic items drawn from",
+    ),
+    (
+        "mundane_item_type_selection_chances",
+        "mundane items drawn from",
+    ),
     // A rule of the world.
     ("start", "where characters start"),
     ("loot", "random loot"),
@@ -1176,10 +1288,38 @@ pub fn about() -> Value {
     json!({ "rules": rules })
 }
 
-/// What a person calls the fields whose own names are short for it.
+/// What a person calls the fields whose own names are short for it; and by kind, those of a kind
+/// that are called otherwise than its others'.
 #[must_use]
 pub fn called() -> Value {
     let all = CALLED.iter().map(|(f, w)| ((*f).to_owned(), json!(w)));
+    let mut all: Map<_, _> = all.collect();
+    // A weenie's own number, and not one it names another by.
+    all.insert("weenie".to_owned(), json!({ "class": "WCID" }));
+    all.into()
+}
+
+/// What a person calls one of a kind of row, for the kinds whose own names don't read so.
+const KINDS: &[(&str, &str)] = &[
+    ("cook_book", "cook book entry"),
+    ("grouped_treasure", "treasure group"),
+    ("loot_cantrips", "cantrip table"),
+    ("loot_policy", "loot rule"),
+    ("loot_spells", "loot spell table"),
+    ("name_table", "name list"),
+    ("poi", "named place"),
+    ("treasure_death", "death treasure"),
+    ("treasure_gem_count", "gem count"),
+    ("treasure_material_base", "material chance"),
+    ("treasure_material_color", "material color"),
+    ("treasure_material_groups", "material group"),
+    ("treasure_wielded", "wielded treasure"),
+];
+
+/// What a person calls one of a kind of row. A kind that isn't here goes by its own name.
+#[must_use]
+pub fn kinds() -> Value {
+    let all = KINDS.iter().map(|(k, w)| ((*k).to_owned(), json!(w)));
     all.collect::<Map<_, _>>().into()
 }
 
@@ -1221,6 +1361,13 @@ pub fn exists() -> Value {
     json!({ "Skill": skills, "HeritageGroup": heritages })
 }
 
+/// The fields whose value stays in use when the system that takes it from the game is on. A creature
+/// that holds no weapon fights with its own Unarmed Combat, also where the weapon skills are joined.
+#[must_use]
+pub fn kept() -> Value {
+    json!({ "weenie": ["skill.UnarmedCombat"] })
+}
+
 /// The tables a person says as one number. A creature's vitals come to what they have of themselves
 /// and what its attributes give, which the server works out whenever it makes one.
 #[must_use]
@@ -1257,6 +1404,80 @@ pub fn given() -> Value {
         // One that is linked to never stands but where a link brings it.
         "placement": [{ "field": "link_child", "is": [true] }],
     })
+}
+
+/// The field without which an item of a kind has no body, and so the server can't put one into the
+/// world.
+#[must_use]
+pub fn bodies() -> Value {
+    json!({ "weenie": did(PropertyDataId::Setup) })
+}
+
+/// What an item of a kind lacks when it is only half made: what the server fights a creature by.
+/// Each says when it is needed, `unless` a field is written to be one of these; the field it is in,
+/// or the table one entry of which will do; and what is wrong with an item, and with several,
+/// without it.
+#[must_use]
+pub fn needs() -> Value {
+    use WeenieType as T;
+    let fought = [one_of(
+        "type",
+        named(&[T::Creature, T::Cow, T::Vendor, T::Pet, T::CombatPet]),
+    )];
+    // One that says nothing of it can be attacked.
+    let spared = json!({ boolean(PropertyBool::Attackable): [false] });
+    let health = PropertyAttribute2nd::MaxHealth.name().unwrap_or_default();
+    json!({ "weenie": [
+        {
+            "field": int(PropertyInt::ItemType),
+            "has": ItemType::Creature.0,
+            "when": fought,
+            "unless": spared,
+            "says": ["can't be attacked until its {field} is set to Creature",
+                     "can't be attacked until their {field} is set to Creature"],
+        },
+        {
+            "table": "body_part",
+            "when": fought,
+            "unless": spared,
+            "says": ["every attack misses it until it has body parts",
+                     "every attack misses them until they have body parts"],
+        },
+        {
+            "field": format!("vital.{health}"),
+            "when": fought,
+            "unless": spared,
+            "says": ["dies at the first hit until its {field} is set",
+                     "die at the first hit until their {field} is set"],
+        },
+    ] })
+}
+
+/// The field with the name the server finds an item of a kind by, which no two of them may share.
+#[must_use]
+pub fn own_names() -> Value {
+    json!({ "weenie": "class_name" })
+}
+
+/// The items of a kind that the server makes characters from, by [`own_names`]: those of players, and
+/// those of the accounts that run the server; and the fields that give a character powers over
+/// others.
+#[must_use]
+pub fn characters() -> Value {
+    use PropertyBool as P;
+    let powers = [
+        P::IsAdmin,
+        P::IsArch,
+        P::IsEnvoy,
+        P::IsSentinel,
+        P::IsPsr,
+        P::IsAdvocate,
+    ];
+    json!({ "weenie": {
+        "players": ["human", "olthoiplayer", "olthoiacidplayer"],
+        "staff": ["admin", "sentinel", "olthoiadmin", "olthoiacidadmin"],
+        "powers": powers.map(boolean),
+    } })
 }
 
 /// The items the server's own tables make.
@@ -1299,6 +1520,75 @@ pub fn echoes() -> Value {
     }] })
 }
 
+/// Where a class's script is, which can be tried, and what a player's quests are.
+#[must_use]
+pub fn talks() -> Value {
+    json!({ "weenie": { "in": "emote", "quests": "quest" } })
+}
+
+/// How likely the entries of a list are, by kind and field: the part `in` which it is, `as` what,
+/// `when`, and the part that says what an entry `makes`.
+#[must_use]
+pub fn odds() -> Value {
+    use WeenieType as T;
+    let weights = json!({ "entry": { "in": "weight", "as": "weights" } });
+    json!({
+        "weenie": {
+            "generator": {
+                "in": "probability",
+                "as": "totals",
+                "with": ["init_create", "max_create", "delay", "when_create"],
+            },
+            // What only a creature draws: anything else makes all it has.
+            "create_list": {
+                "in": "shade",
+                "as": "sets",
+                "when": [
+                    { "row": "type", "is": named(&[T::Creature, T::Cow, T::Vendor, T::Pet, T::CombatPet]) },
+                    { "field": "destination_type", "has": DestinationType::Treasure.0 },
+                ],
+                "makes": "weenie_class_id",
+            },
+        },
+        "treasure_wielded": {
+            "entry": {
+                "in": "probability",
+                "as": "nested",
+                "starts": "set_start",
+                "holds": "has_sub_set",
+                "goes_on": "continues_previous_set",
+                "makes": "weenie_class_id",
+            },
+        },
+        "loot_pool": weights,
+        "loot_mix": weights,
+        "loot_spells": weights,
+        "loot_cantrips": weights,
+    })
+}
+
+/// The kinds whose items the console's `roll-treasure` rolls: the one that is rolled instead where
+/// both have the number, and what one gives, each of it with a chance in percent and an amount.
+#[must_use]
+pub fn rolled() -> Value {
+    let gives = |of: &str, what: [&str; 2]| {
+        json!({
+            "chance": format!("{of}_chance"),
+            "least": format!("{of}_min_amount"),
+            "most": format!("{of}_max_amount"),
+            "what": what,
+        })
+    };
+    json!({
+        "treasure_death": { "gives": [
+            gives("item", ["item", "items"]),
+            gives("magic_item", ["magic item", "magic items"]),
+            gives("mundane_item", ["mundane item", "mundane items"]),
+        ] },
+        "treasure_wielded": { "after": "treasure_death" },
+    })
+}
+
 /// Where the rows of a kind stand, and what stands there.
 #[must_use]
 pub fn stands() -> Value {
@@ -1323,8 +1613,13 @@ pub fn stands() -> Value {
     } })
 }
 
-/// What leads to a place and says what it is called: portals, and the points of interest that name
-/// one by its number.
+/// The spells that take whoever they are cast on to [`Spell::position`]: casting one of another sort
+/// never looks at it.
+const SENDS: [SpellType; 2] = [SpellType::PortalSending, SpellType::FellowPortalSending];
+
+/// What leads to a place and says what it is called: portals, the points of interest that name one
+/// by its number, the portals of a house, which lead to its other part, and the spells that send
+/// someone somewhere.
 #[must_use]
 pub fn places() -> Value {
     json!({
@@ -1338,6 +1633,80 @@ pub fn places() -> Value {
             "trades": [one_of("type", named(&[WeenieType::Vendor]))],
         },
         "poi": { "as": "weenie_class_id" },
+        "house_portal": {
+            "of": "house_id",
+            "by": "did.HouseId",
+            "cell": "obj_cell_id",
+            "point": origin(""),
+        },
+        "spell": {
+            "cell": "position_obj_cell_id",
+            "point": origin("position_"),
+            "sorts": SENDS.map(|s| s.0),
+            "before": [
+                "Portal spell to a", "Portal to the", "Travel to the", "Transport to the",
+                "Free Ride to the", "Sending to the", "Access to the", "Access the", "Entry to the",
+                "Entrance to the", "Entering the", "Entering", "Into the", "A descent into the",
+                "Delving into", "Crossing the", "Recall the", "Call of the",
+            ],
+            "until": ["Sending from"],
+            "after": ["Portal Sending", "Sending", "Recall", "Conveyance"],
+            // Words of a way, and of what happens to whoever is sent.
+            "ways": [
+                "Access", "Ascent", "Egress", "Exit", "Recall", "Return", "Send", "Sending", "Surface",
+                "Beaten", "Eaten", "Expulsion", "Exploring", "Force", "Imprisoned", "Knocked",
+                "Regurgitated", "Safety", "Story", "Welcomed", "Witnessing",
+            ],
+        },
+    })
+}
+
+/// The chance a creature's roll for a spell has where its book's page has nothing over 2: that of a
+/// page of just `two`, and for each 1 of a page `below` that.
+#[must_use]
+pub fn spell_pages() -> Value {
+    json!({ "two": 0.02, "below": 0.01 })
+}
+
+/// How one thing is used on another to make a third: the kind of row that is a recipe, the kind that
+/// says what it is used with and on, what it is tried with, what becomes of the two when it works
+/// and when it doesn't, what it is refused for and what else it does.
+///
+/// The chance is `1 - 1 / (1 + e^(steep * (skill - difficulty)))`. It always works `sure_without`
+/// one of those fields, and the difficulty of one that `reckons` hangs on the two things.
+#[must_use]
+pub fn crafts() -> Value {
+    let ends = |end: &str| {
+        let used = |what: &str| {
+            json!({
+                "chance": format!("{end}_destroy_{what}_chance"),
+                "many": format!("{end}_destroy_{what}_amount"),
+                "says": format!("{end}_destroy_{what}_message"),
+            })
+        };
+        json!({
+            "makes": format!("{end}_wcid"),
+            "many": format!("{end}_amount"),
+            "says": format!("{end}_message"),
+            "with": used("source"),
+            "on": used("target"),
+        })
+    };
+    json!({
+        "recipe": "recipe",
+        "pair": { "kind": "cook_book", "recipe": "recipe", "with": "source", "on": "target" },
+        "skill": "skill",
+        "difficulty": "difficulty",
+        "steep": 0.03,
+        "sure_without": ["skill", "difficulty"],
+        "reckons": "salvage_type",
+        "works": ends("success"),
+        "fails": ends("fail"),
+        "refused": [
+            "require_int", "require_bool", "require_float", "require_string", "require_did",
+            "require_iid",
+        ],
+        "does": "mod",
     })
 }
 
@@ -1400,6 +1769,22 @@ mod tests {
     }
 
     #[test]
+    fn a_kind_of_row_has_one_plain_name_and_no_other_kind_has_it() {
+        let all = rows().as_object().unwrap();
+        let plain: BTreeMap<&str, &str> = KINDS.iter().copied().collect();
+        assert_eq!(plain.len(), KINDS.len(), "a kind is there twice");
+        for kind in plain.keys() {
+            assert!(all.contains_key(*kind), "{kind}");
+        }
+        let word = |k: &String| match plain.get(k.as_str()) {
+            Some(word) => (*word).to_owned(),
+            None => k.replace('_', " "),
+        };
+        let words: std::collections::BTreeSet<String> = all.keys().map(word).collect();
+        assert_eq!(words.len(), all.len());
+    }
+
+    #[test]
     fn a_plain_name_is_of_a_field_there_is_and_no_other_beside_it_has_it() {
         let mut all = Vec::new();
         tables(rows(), &mut all);
@@ -1422,6 +1807,23 @@ mod tests {
                     .map_or_else(|| f.replace('_', " "), |w| (*w).to_owned());
                 let other = words.insert(word.clone(), f);
                 assert_eq!(other, None, "{word} is {f} too");
+            }
+        }
+    }
+
+    #[test]
+    fn a_weenies_own_number_is_its_wcid_and_what_names_one_by_it_a_weenie() {
+        let (called, rows) = (called(), rows());
+        assert_eq!(called["weenie"]["class"], "WCID");
+        assert_eq!(called["class"], "weenie");
+        // What is said by kind is of a kind there is and a field it has, and its word is no other
+        // field's there.
+        for (kind, own) in called.as_object().unwrap() {
+            for (field, word) in own.as_object().into_iter().flatten() {
+                let fields = rows[kind]["fields"].as_object().unwrap();
+                assert!(fields.contains_key(field), "{kind} has no {field}");
+                let word = word.as_str().unwrap().to_lowercase();
+                assert!(!fields.contains_key(&word), "{kind} has a {word}");
             }
         }
     }
@@ -1456,6 +1858,11 @@ mod tests {
                     .chain(said(m, "when").filter_map(|t| t["row"].as_str().map(str::to_owned)))
                     .collect();
                 asks.extend(m["in"].as_str().map(beside));
+                asks.extend(
+                    said(m, "point")
+                        .chain([&m["point"]])
+                        .filter_map(|p| p.as_str().map(beside)),
+                );
                 for f in asks {
                     assert!(at(k, &f).is_some(), "{kind} {path} asks of {f}");
                 }
@@ -1548,12 +1955,29 @@ mod tests {
             assert!(
                 said(&all, kind).any(|m| m["path"] == path
                     && m.get("loose").is_none()
+                    && m["refused"] == true
                     && said(m, "names").any(|n| n
                         .as_str()
                         .is_some_and(|n| n.starts_with(&format!("{names} "))))),
                 "{kind} {path}"
             );
         }
+        // And no other is said to be, nor one that the server does without.
+        let mut told = BTreeSet::new();
+        for (kind, of) in all.as_object().unwrap() {
+            for m in of
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|m| m["refused"] == true)
+            {
+                assert!(m.get("loose").is_none(), "{kind} {m}");
+                told.insert((kind.as_str(), m["path"].as_str().unwrap()));
+            }
+        }
+        let refused = REFUSED.iter();
+        let refused = refused.flat_map(|(kind, paths)| paths.iter().map(move |p| (*kind, *p)));
+        assert_eq!(told, refused.collect());
         // A treasure generator's number is no class's, and a chest's may be another's.
         let made: Vec<&Value> = said(&all, "weenie")
             .filter(|m| m["path"] == "generator[].weenie_class_id")
@@ -1580,6 +2004,52 @@ mod tests {
         assert_eq!(trades["is"], json!(["Vendor"]));
         let point = all["poi"]["as"].as_str().unwrap();
         assert!(at(&rows["poi"], point).is_some());
+        // A house's portals are told apart by the number its own class has.
+        let house = &all["house_portal"];
+        assert!(at(&rows["weenie"], house["by"].as_str().unwrap()).is_some());
+        let own = said(house, "point").chain([&house["of"], &house["cell"]]);
+        let own: Vec<_> = own
+            .map(|f| at(&rows["house_portal"], f.as_str().unwrap()))
+            .collect();
+        assert!(own.len() == 5 && own.iter().all(Option::is_some));
+        // And a spell sends to the place its own row says, when it is one of those that do.
+        let spell = &all["spell"];
+        let own = said(spell, "point").chain([&spell["cell"]]);
+        let own: Vec<_> = own
+            .map(|f| at(&rows["spell"], f.as_str().unwrap()))
+            .collect();
+        assert!(own.len() == 4 && own.iter().all(Option::is_some));
+        assert_eq!(spell["sorts"], json!([8, 13]));
+    }
+
+    #[test]
+    fn what_a_recipe_is_made_of_is_said_by_fields_a_row_has() {
+        let (says, rows) = (crafts(), rows());
+        let recipe = &rows[says["recipe"].as_str().unwrap()];
+        let pair = &rows[says["pair"]["kind"].as_str().unwrap()];
+        for field in ["recipe", "with", "on"] {
+            let field = says["pair"][field].as_str().unwrap();
+            assert!(at(pair, field).is_some(), "{field}");
+        }
+        let mut fields: Vec<&Value> = ["skill", "difficulty", "reckons", "does"]
+            .map(|f| &says[f])
+            .to_vec();
+        fields.extend(says["refused"].as_array().unwrap());
+        fields.extend(says["sure_without"].as_array().unwrap());
+        for end in ["works", "fails"] {
+            let end = says[end].as_object().unwrap();
+            for (_, of) in end {
+                match of.as_object() {
+                    Some(used) => fields.extend(used.values()),
+                    None => fields.push(of),
+                }
+            }
+        }
+        assert_eq!(fields.len(), 4 + 6 + 2 + 2 * 9);
+        for field in fields {
+            let field = field.as_str().unwrap();
+            assert!(at(recipe, field).is_some(), "{field}");
+        }
     }
 
     #[test]
@@ -1624,6 +2094,14 @@ mod tests {
     }
 
     #[test]
+    fn a_kept_field_is_one_of_a_value_that_leaves_the_game() {
+        let (kept, exists) = (kept(), exists());
+        assert_eq!(kept, json!({ "weenie": ["skill.UnarmedCombat"] }));
+        assert!(at(&rows()["weenie"], "skill.UnarmedCombat").is_some());
+        assert!(exists["Skill"]["13"].get("without").is_some());
+    }
+
+    #[test]
     fn what_must_be_given_is_of_a_kind_something_gives() {
         let all = meanings();
         let gives: BTreeSet<&str> = all
@@ -1643,6 +2121,14 @@ mod tests {
             for t in tests.as_array().unwrap() {
                 assert!(at(k, t["field"].as_str().unwrap()).is_some(), "{kind}");
             }
+        }
+    }
+
+    #[test]
+    fn a_body_is_a_field_of_its_kind() {
+        for (kind, field) in bodies().as_object().unwrap() {
+            let k = &rows()[kind];
+            assert!(at(k, field.as_str().unwrap()).is_some(), "{kind}: {field}");
         }
     }
 
@@ -1696,6 +2182,15 @@ mod tests {
                     named(part(from, own));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_spells_page_comes_to_what_the_server_rolls() {
+        use empyrean_world::world_objects::monster_magic::spell_probability;
+        let says = |of: &str| spell_pages()[of].as_f64().unwrap();
+        for (written, chance) in [(2.0, says("two")), (1.06, 1.06 * says("below")), (0.0, 0.0)] {
+            assert!((f64::from(spell_probability(written)) - chance).abs() < 1e-6);
         }
     }
 

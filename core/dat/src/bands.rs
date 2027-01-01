@@ -15,16 +15,18 @@
 //! | a land's creatures ([`creatures`]) | `0xB000` | `0xBFFF` |
 //! | the rest of the land ([`land`]) | `0xC000` | `0xFFFF` |
 //!
-//! The retail ends are acclient 00.00.11.6096's highest record of each type in its portal and
-//! high-resolution files. Ids below them belong to retail's records, which a world or a land may
-//! write over but never numbers anew.
+//! The retail ends are the highest record of each type in the portal and high-resolution files of
+//! any month. For most types that is the last client's, acclient 00.00.11.6096; the files before
+//! Throne of Destiny held higher surfaces and detail records, up to April 2005's. Ids below them
+//! belong to retail's records, which a world or a land may write over but never numbers anew. A
+//! world may still hold ids it was given below them, by files that had none so high.
 
 /// The types whose new records the bands number, by an id's top byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Band {
     /// The top byte of the type's ids.
     pub kind: u32,
-    /// The low sixteen bits of retail's highest record of the type.
+    /// The low sixteen bits of retail's highest record of the type, in any month's files.
     pub retail_end: u32,
     /// The low sixteen bits of the first id of the props band.
     pub props: u32,
@@ -38,7 +40,7 @@ pub const LAND: u32 = 0xC000;
 const TOP: u32 = 0xFFFF;
 
 /// Each type's band, by its top byte.
-pub const BANDS: [Band; 8] = [
+pub const BANDS: [Band; 11] = [
     // GfxObj.
     Band {
         kind: 0x01,
@@ -57,6 +59,12 @@ pub const BANDS: [Band; 8] = [
         retail_end: 0x0E24,
         props: 0x8000,
     },
+    // Palette.
+    Band {
+        kind: 0x04,
+        retail_end: 0x2059,
+        props: 0x8000,
+    },
     // SurfaceTexture.
     Band {
         kind: 0x05,
@@ -72,7 +80,7 @@ pub const BANDS: [Band; 8] = [
     // Surface.
     Band {
         kind: 0x08,
-        retail_end: 0x194D,
+        retail_end: 0x22D2,
         props: 0x8000,
     },
     // Environment.
@@ -81,10 +89,22 @@ pub const BANDS: [Band; 8] = [
         retail_end: 0x063F,
         props: 0x8000,
     },
+    // PaletteSet.
+    Band {
+        kind: 0x0F,
+        retail_end: 0x0B6B,
+        props: 0x8000,
+    },
+    // ClothingTable.
+    Band {
+        kind: 0x10,
+        retail_end: 0x086C,
+        props: 0x8000,
+    },
     // GfxObjDegradeInfo.
     Band {
         kind: 0x11,
-        retail_end: 0x10BF,
+        retail_end: 0x3766,
         props: 0x8000,
     },
 ];

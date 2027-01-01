@@ -13,7 +13,7 @@ use dereth_dat::write::DatWriter;
 use dereth_dat::{DatError, DatFile};
 use dereth_primitives::DataId;
 
-use super::{Composer, Step};
+use super::{Capture, Composer, Step};
 
 /// A cell file in the layout before Throne of Destiny holding `records`, at `name` in `dir`.
 fn classic(dir: &Path, name: &str, records: &[(u32, &[u8])]) -> DatFile {
@@ -205,7 +205,7 @@ fn up_to_an_iteration_takes_each_records_newest_version_no_later_and_drops_later
     // Another copy of iteration 5, later in the list: it wins the tie.
     let y = later(d, "y", &[(1, b"a-five-y", 5), (4, b"d-seven", 7)]);
     let mut month = Composer::new(&base, true);
-    let step = month.up_to(&[&x, &y], 6).expect("up to");
+    let step = month.up_to(&[&x as &dyn Capture, &y], 6).expect("up to");
     assert_eq!((step.taken, step.removed), (2, 1));
     let files = laid(&month, &base, d);
     assert_eq!(read(&files, 1).as_deref(), Some(&b"a-five-y"[..]));
@@ -1092,6 +1092,26 @@ fn a_template_step_is_true_and_names_only_a_portal_capture() {
 }
 
 #[test]
+fn what_a_recipe_says_that_this_version_has_no_word_for_is_told() {
+    use super::recipe::Recipe;
+    let read = |json: serde_json::Value| Recipe::from_json(&json).expect_err("it is unknown");
+    let steps = serde_json::json!([{ "adds": "a" }, { "paints": [4], "from": "a" }]);
+    assert_eq!(
+        read(serde_json::json!({ "portal": { "base": 6, "steps": steps } })),
+        "this version doesn't know step 2 of the portal file (from, paints)"
+    );
+    let more = serde_json::json!([{ "whole": "a", "removes": true, "but": [4] }]);
+    assert_eq!(
+        read(serde_json::json!({ "cell": { "base": 6, "steps": more } })),
+        "this version doesn't know step 1 of the cell file (but)"
+    );
+    assert_eq!(
+        read(serde_json::json!({ "music": { "base": 6, "steps": [{ "adds": "a" }] } })),
+        "this version doesn't know the data file music, only portal, cell, local"
+    );
+}
+
+#[test]
 fn a_spell_step_takes_only_distinct_nonzero_ids_and_a_portal_capture() {
     use super::recipe::Recipe;
     for step in [
@@ -1525,7 +1545,7 @@ fn a_claimed_room_the_month_lacks_comes_from_the_earliest_file_with_the_months_o
     let mut month = Composer::new(&base, true);
     month.up_to(&[&other, &late, &first], 4).expect("up to");
     assert!(!month.holds(ROOM), "every version is later than the month");
-    let files = [("other", &other), ("late", &late), ("first", &first)];
+    let files: [(&str, &dyn Capture); 3] = [("other", &other), ("late", &late), ("first", &first)];
     let fill = month.fill(&files, &[]).expect("filled");
     let came: Vec<_> = fill
         .filled

@@ -13,12 +13,14 @@ use std::path::{Component, Path, PathBuf};
 use dereth_pack::lineage::{Ack, Take};
 use rayon::prelude::*;
 
+use crate::brought::{self, Numbers, RECORDS};
 use crate::compile::{Does, NONE};
 use crate::draft::{Question, Spot, View};
 use crate::edit::Win;
 use crate::rows::{fields, file_of, is_plain_name, row_of, Rows};
 use crate::run::{By, Event, Read, State};
 use crate::store::{layer_place, names_item, ItemId, Pack, Row, RowId, ValueId};
+use crate::writing::on_disk;
 
 /// Files as they are to be: each its path and its text, or (`None`) that it goes.
 pub type Files = BTreeMap<PathBuf, Option<String>>;
@@ -30,10 +32,16 @@ pub const REMOVALS: &str = "remove.toml";
 const DRIFT: &str = "drift.toml";
 
 /// What a checkpoint's line for a pack of people's edits notes.
-const GIVES_WAY: &str = "what people changed holds until this world on file says otherwise";
+const GIVES_WAY: &str = "manual changes apply until this month, where the reference world has a \
+                         different value";
 
 /// What a row says: the fields it sets, and those it unsets.
 type Says = (BTreeMap<String, toml::Value>, BTreeSet<String>);
+
+/// The world's lockfile, and what one that is new begins with.
+pub(crate) const LOCK: &str = "world.lock";
+const LOCK_SAYS: &str = "# The numbers of this world's own records. Keep it with world.toml: what \
+                         names a record names it by its number.\n";
 
 /// One change of one file.
 struct Edit<'a> {
@@ -95,8 +103,7 @@ impl View<'_> {
                 for e in edits {
                     if said(&rows, e) != e.was {
                         return Err(format!(
-                            "{}: it says something else of {} than when the world was opened; \
-                             open it again",
+                            "{}: {} has changed since you opened the world. Reopen the world.",
                             path.display(),
                             e.item
                         ));
@@ -121,6 +128,7 @@ impl View<'_> {
             .collect::<Result<_, String>>()?;
         self.layers(now, &mut out)?;
         self.drift(now, &mut out)?;
+        self.records(now, &mut out)?;
         // What a stranger's change or world says may name a file, and none of another folder.
         let root = self.annals.root();
         let within = |p: &Path| {
@@ -132,7 +140,7 @@ impl View<'_> {
             parts.all(plain).then_some(())
         };
         match out.keys().find(|p| within(p).is_none()) {
-            Some(p) => Err(format!("{} isn't a file of this world", p.display())),
+            Some(p) => Err(format!("{} isn't part of this world", p.display())),
             None => Ok(out),
         }
     }
@@ -247,7 +255,8 @@ impl View<'_> {
         now: &(dyn Fn(&Path) -> Result<Option<String>, String> + Sync),
         out: &mut Files,
     ) -> Result<(), String> {
-        let used: BTreeSet<u16> = self.draft.spots().map(|s| s.pack).collect();
+        let mut used: BTreeSet<u16> = self.draft.spots().map(|s| s.pack).collect();
+        used.extend(self.draft.brought().map(|(p, _)| p.pack));
         let mut packs: BTreeMap<u16, Vec<&Pack>> = BTreeMap::new();
         for (n, pack) in self.draft.packs(self.annals) {
             if used.contains(&n) {
@@ -271,7 +280,7 @@ impl View<'_> {
                 self.annals.layers[usize::from(n)].dir.join("patch.toml")
             };
             let at = |e: String| format!("{}: {e}", path.display());
-            let text = now(&path)?.ok_or_else(|| at("there is no such file".to_owned()))?;
+            let text = now(&path)?.ok_or_else(|| at("file not found".to_owned()))?;
             let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| at(format!("{e}")))?;
             for pack in packs.get(&n).into_iter().flatten() {
                 let list = doc
@@ -296,6 +305,90 @@ impl View<'_> {
             out.insert(path, Some(doc.to_string()));
         }
         Ok(())
+    }
+
+    /// The records packs bring of their own, and the numbers of new ones in the world's lockfile.
+    fn records(
+        &self,
+        now: &(dyn Fn(&Path) -> Result<Option<String>, String> + Sync),
+        out: &mut Files,
+    ) -> Result<(), String> {
+        for (place, b) in self.draft.brought() {
+            // What isn't text is placed by itself ([`View::art`]).
+            let text = match &b.says {
+                Some(brought::Says::Text(t)) => Some(t.clone()),
+                None if place.path.starts_with(RECORDS) => None,
+                _ => continue,
+            };
+            out.insert(self.pack(place.pack).dir.join(&place.path), text);
+        }
+        let new = self
+            .draft
+            .brought()
+            .any(|(_, b)| b.says.is_some() && !b.numbers.is_empty());
+        if new {
+            let path = self.annals.root().join(LOCK);
+            let text = self.lockfile(now(&path)?)?;
+            out.insert(path, Some(text));
+        }
+        Ok(())
+    }
+
+    /// The world's lockfile, which says `text` now, with the numbers the draft gives in it.
+    pub(crate) fn lockfile(&self, text: Option<String>) -> Result<String, String> {
+        let mut numbers = Numbers::new();
+        for (_, b) in self.draft.brought().filter(|(_, b)| b.says.is_some()) {
+            for (kind, all) in &b.numbers {
+                numbers.entry(kind.clone()).or_default().extend(all.clone());
+            }
+        }
+        let path = self.annals.root().join(LOCK);
+        let at = |e: String| format!("{}: {e}", path.display());
+        let text = text.unwrap_or_else(|| LOCK_SAYS.to_owned());
+        let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| at(format!("{e}")))?;
+        for (kind, all) in numbers {
+            let of = doc
+                .entry(&kind)
+                .or_insert_with(toml_edit::table)
+                .as_table_like_mut()
+                .ok_or_else(|| at(format!("{kind} isn't a table")))?;
+            let mut taken: BTreeMap<i64, String> = of
+                .iter()
+                .filter_map(|(name, n)| Some((n.as_integer()?, name.to_owned())))
+                .collect();
+            for (name, n) in all {
+                let n = i64::from(n);
+                match taken.insert(n, name.clone()) {
+                    Some(other) if other != name => {
+                        return Err(at(format!("{other} has the number of {name}")));
+                    }
+                    Some(_) => continue,
+                    None if of.contains_key(&name) => {
+                        return Err(at(format!("{name} has another number")));
+                    }
+                    None => {}
+                }
+                let n: toml_edit::Value = format!("0x{n:08X}").parse().expect("a number");
+                of.insert(&name, toml_edit::value(n));
+            }
+        }
+        Ok(doc.to_string())
+    }
+
+    /// The pictures and models packs bring that the draft changes, each by where it is in the
+    /// world, and what its bytes are told by now; `None`, there is none any more.
+    #[must_use]
+    pub fn art(&self) -> Vec<(PathBuf, Option<String>)> {
+        let all = self.draft.brought();
+        let art = all.filter(|(p, _)| !p.path.starts_with(RECORDS));
+        art.map(|(p, b)| {
+            let says = b.says.as_ref().and_then(|s| match s {
+                brought::Says::Bytes(sha256) => Some(sha256.clone()),
+                brought::Says::Text(_) => None,
+            });
+            (self.pack(p.pack).dir.join(&p.path), says)
+        })
+        .collect()
     }
 
     /// The checkpoints' lists of acknowledged drift: what the draft answers put in, a line for each
@@ -488,7 +581,7 @@ fn win(
     let mut t = toml_edit::Table::new();
     if items.is_none() && !list.iter().any(|t| says(t, "pack", pack)) {
         t.decor_mut()
-            .set_prefix("\n# What people changed by hand stands.\n");
+            .set_prefix("\n# Manual changes take priority.\n");
     }
     t["pack"] = toml_edit::value(pack);
     t["over"] = toml_edit::value(over);
@@ -607,23 +700,40 @@ pub(crate) fn beside(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
+/// The folders that are made when `files` are written, each before those in it.
+pub(crate) fn makes(files: &Files) -> BTreeSet<PathBuf> {
+    let mut out = BTreeSet::new();
+    let texts = files.iter().filter(|(_, text)| text.is_some());
+    for dir in texts.filter_map(|(p, _)| p.parent()) {
+        let new = dir.ancestors().take_while(|d| !d.exists());
+        out.extend(new.map(Path::to_owned));
+    }
+    out
+}
+
 /// `files` written: those that go are deleted. All of them, or none: each new text is written
 /// beside its file first, and when one can't take its file's place, those that did give it back.
 ///
 /// # Errors
-/// A file that can't be written or deleted; then every one is as it was.
+/// A file that can't be written or deleted; then every one is as it was, unless its old text can't
+/// be written either.
 pub fn write(files: &Files) -> Result<(), String> {
     let at = |path: &Path, e: &std::io::Error| format!("{}: {e}", path.display());
     let texts = || files.par_iter().filter_map(|(p, t)| Some((p, t.as_ref()?)));
+    let made = makes(files);
     let ready = texts().try_for_each(|(path, text)| {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| at(dir, &e))?;
         }
-        std::fs::write(beside(path), text).map_err(|e| at(path, &e))
+        on_disk(&beside(path), text.as_bytes()).map_err(|e| at(path, &e))
     });
     let swept = |out: Result<(), String>| {
         if out.is_err() {
             texts().for_each(|(path, _)| drop(std::fs::remove_file(beside(path))));
+            // Those that hold a file that couldn't be taken back stay.
+            for dir in made.iter().rev() {
+                let _ = std::fs::remove_dir(dir);
+            }
         }
         out
     };
@@ -646,8 +756,13 @@ pub fn write(files: &Files) -> Result<(), String> {
     });
     if done.is_err() {
         was.par_iter().for_each(|(path, was)| {
+            // As carefully as the new ones: what can't be put back stays whole as it is.
             let _ = match was {
-                Some(b) => std::fs::write(path, b),
+                Some(b) => on_disk(&beside(path), b).and_then(|()| {
+                    std::fs::rename(beside(path), path).inspect_err(|_| {
+                        let _ = std::fs::remove_file(beside(path));
+                    })
+                }),
                 None => std::fs::remove_file(path),
             };
         });

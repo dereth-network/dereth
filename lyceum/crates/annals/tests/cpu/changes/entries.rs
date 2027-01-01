@@ -79,7 +79,12 @@ const GOODS: [&str; 7] = [
 
 /// Ten people alike: each wears two things and sells three, and has the same talk.
 fn town(s: &Scratch) -> Annals {
-    let mut rows = String::new();
+    town_with(s, SCHEMA, "")
+}
+
+/// The town, with the rows `more` that `schema` has besides.
+fn town_with(s: &Scratch, schema: &str, more: &str) -> Annals {
+    let mut rows = more.to_owned();
     for (i, name) in GOODS.iter().enumerate() {
         writeln!(rows, "[[good]]\nid = {}\nname = \"{name}\"", i + 1).unwrap();
     }
@@ -138,7 +143,7 @@ does = [
     );
     s.put("base/pack.toml", "name = \"base\"\nformat_version = 1\n");
     s.put("base/rows.toml", &rows);
-    let schema = Schema::of_text(SCHEMA).unwrap();
+    let schema = Schema::of_text(schema).unwrap();
     let lineage = lineage(&s.path().join("world.toml")).unwrap();
     let a = Annals::open(&lineage, schema, None, &|_| Err("none".into())).unwrap();
     assert!(a.problems.is_empty(), "{:?}", a.problems);
@@ -237,7 +242,7 @@ fn an_entry_is_told_by_its_sort_what_it_is_about_and_what_is_out_of_the_ordinary
         // One that doesn't say how is lost; one of nothing says so, and one of what isn't there.
         (&wares, "{ good = 3 }", "Lost|Broken Key|"),
         (&wares, "{ how = 6, tint = 0 }", "Sold, Well Hidden||"),
-        (&wares, "{ how = 2 }", "Sold|nothing|"),
+        (&wares, "{ how = 2 }", "Sold|none|"),
         (&wares, "{ good = 99, how = 1 }", "Worn|99|"),
         (
             &talk,
@@ -384,25 +389,25 @@ fn a_new_entry_is_typed_as_one_reads() {
     let knows = list(&a, "knows");
     assert_eq!(typed(&a, &knows, "3", "[1, 2]"), Ok(3.into()));
     for (of, text, why) in [
-        (&wares, "Bred", "nothing is called Bred"),
+        (&wares, "Bred", "there's nothing called Bred"),
         (
             &wares,
             "bread, how much 3",
-            "nothing is called bread, how much 3",
+            "there's nothing called bread, how much 3",
         ),
-        (&wares, "  ", "nothing was typed"),
+        (&wares, "  ", "nothing entered"),
         (
             &does,
             "syy Hello",
-            "no entry begins with syy: do you mean Say?",
+            "no entry starts with syy. Did you mean Say?",
         ),
         (
             &does,
             "turn around twice",
-            "an entry has no part called twice",
+            "an entry has no field called twice",
         ),
-        (&does, "turn around pause", "there is no value after pause"),
-        (&does, "gesture frown", "Gesture is never called frown"),
+        (&does, "turn around pause", "pause needs a value"),
+        (&does, "gesture frown", "frown isn't a valid Gesture"),
     ] {
         assert_eq!(typed(&a, of, text, "[]"), Err(why.to_owned()), "{text}");
     }
@@ -774,7 +779,7 @@ fn an_entry_is_made_of_parts_said_by_their_names() {
     );
     assert_eq!(
         made(&does, &[("good", "Lamp")]).unwrap_err(),
-        "say first what it is: Say, Gesture, Give, or another"
+        "start with a type: Say, Gesture, Give, or another"
     );
     let every = Entries::new(&a, a.words(), 0, &wares).every();
     let every: Vec<_> = every.iter().map(|p| (&p.name[..], p.shown)).collect();
@@ -787,4 +792,47 @@ fn an_entry_is_made_of_parts_said_by_their_names() {
             ("tint", false)
         ]
     );
+}
+
+/// Nothing is wrong with a tale nobody has written down, so any text would do for its name.
+#[test]
+fn the_name_of_something_ends_at_the_comma_unless_it_has_one() {
+    let s = Scratch::new("commas");
+    let schema = SCHEMA
+        .replacen(
+            r#""rows": {"#,
+            r#""rows": { "tale": { "item": "tale {name}", "file": "tales.toml", "key": ["name"],
+                "fields": { "name": "text" } },"#,
+            1,
+        )
+        .replacen(
+            r#""person": [
+      {"#,
+            r#""person": [
+      { "path": "talk[].tale", "names": ["tale {value}"], "loose": true,
+        "when": [{ "field": "when", "is": ["ToldTale"] }] },
+      {"#,
+            1,
+        );
+    let tales = "[[tale]]\nname = \"Salt, and Bread\"\n[[tale]]\nname = \"Salt\"\n";
+    let a = town_with(&s, &schema, tales);
+    let talk = list(&a, "talk");
+    let tale = |text: &str| {
+        let t = typed(&a, &talk, &format!("told tale {text}"), "[]")?;
+        let chance = t.get("chance").and_then(Value::as_float);
+        Ok::<_, String>((t["tale"].as_str().unwrap().to_owned(), chance))
+    };
+    let is = |text: &str, chance: Option<f64>| Ok((text.to_owned(), chance));
+    assert_eq!(tale("Strong1, chance 0.5"), is("Strong1", Some(0.5)));
+    assert_eq!(tale("Salt, chance 0.5"), is("Salt", Some(0.5)));
+    // One there is may have a comma in it.
+    assert_eq!(tale("Salt, and Bread"), is("Salt, and Bread", None));
+    assert_eq!(
+        tale("Salt, and Bread, chance 0.5"),
+        is("Salt, and Bread", Some(0.5))
+    );
+    // What is after it is no part of the name, and says so.
+    let wrong = tale("Strong1, chnce 0.5").unwrap_err();
+    assert!(wrong.contains("chnce"), "{wrong}");
+    assert_eq!(tale("Strong1").unwrap().0, "Strong1");
 }

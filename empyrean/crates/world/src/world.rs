@@ -137,6 +137,9 @@ pub struct World {
     /// Not ACE (V-world-lists): the lists the world publishes, sent to a client that asks; `None`
     /// for a world that publishes none. The server sets it at start.
     pub world_lists: Option<crate::managers::world_lists::Lists>,
+    /// Not ACE (V-tried-conversations): the emote actions run since this was last emptied, while
+    /// someone wants to know them; `None` in a world that is played.
+    pub emotes_run: Option<Vec<crate::world_objects::managers::emote_manager::Run>>,
 }
 
 /// `DatabaseManager.Authentication` and `DatabaseManager.AutoPromoteNextAccountToAdmin`.
@@ -243,6 +246,7 @@ impl World {
             served_layer: None,
             second_heritage_skills: std::sync::OnceLock::new(),
             world_lists: None,
+            emotes_run: None,
         }
     }
 }

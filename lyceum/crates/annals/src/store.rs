@@ -1,10 +1,11 @@
 //! A world's layers put together: every row of every layer, the rows of one item side by side in
 //! the order of their layers, so an item's whole history is one short run of memory.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use dereth_pack::begun::Begun;
 use dereth_pack::conflict::{Override, Scope};
 use dereth_pack::error::Loc;
 use dereth_pack::lineage::{Ack, LayerDef, Lineage};
@@ -13,6 +14,7 @@ use dereth_pack::records::RowKinds;
 use rayon::prelude::*;
 
 use crate::apart::Apart;
+use crate::brought::{Numbers, Place};
 use crate::compile::{self, kind_of, Compiled, Does, Packs, NONE};
 use crate::far::Far;
 use crate::habits::Habits;
@@ -108,7 +110,13 @@ pub struct Layer {
     pub title: String,
     /// The patch's day, `YYYY-MM-DD`; empty for the base.
     pub date: String,
+    /// What a person calls it ([`crate::words::month`]).
+    pub called: String,
     pub dir: PathBuf,
+    /// The folder that says what data files the month is played on.
+    pub files: PathBuf,
+    /// Whether it is written in the world this one begins in, which is only read.
+    pub others: bool,
     /// Whether the patch says it is written: a finished month.
     pub written: bool,
     /// Whether a whole known world stands at this layer.
@@ -129,6 +137,9 @@ pub(crate) struct Overrides {
     items: HashMap<String, Vec<usize>>,
     /// The overrides that name no item, or a landblock.
     wide: Vec<usize>,
+    /// Of each override in `all`, the landblocks its list names. A list may name tens of thousands
+    /// of items, so none is gone through for each of them.
+    lands: Vec<Vec<Scope>>,
 }
 
 impl Overrides {
@@ -144,7 +155,7 @@ impl Overrides {
         }
         let all = out.all.clone();
         for (n, o) in all.iter().enumerate() {
-            let mut wide = o.items.is_none();
+            let mut lands = Vec::new();
             for s in o.items.iter().flatten() {
                 match s {
                     Scope::Item(name) => {
@@ -153,37 +164,34 @@ impl Overrides {
                             at.push(n);
                         }
                     }
-                    Scope::Landblock(_) => wide = true,
+                    Scope::Landblock(_) => lands.push(s.clone()),
                 }
             }
-            if wide {
+            if o.items.is_none() || !lands.is_empty() {
                 out.wide.push(n);
             }
+            out.lands.push(lands);
         }
         out
     }
 
     /// The overrides that may say something of `item`, in the order they are written.
     pub(crate) fn of(&self, item: &str) -> Vec<Override> {
-        let mut at: Vec<usize> = self.items.get(item).cloned().unwrap_or_default();
-        at.extend(&self.wide);
+        let own = self.items.get(item).map_or(&[][..], Vec::as_slice);
+        let mut at: Vec<usize> = own.iter().chain(&self.wide).copied().collect();
         at.sort_unstable();
         at.dedup();
         at.into_iter()
             .map(|n| {
                 // Of a list, only what can cover the item.
                 let o = &self.all[n];
+                let named = own.contains(&n).then(|| Scope::Item(item.to_owned()));
                 Override {
-                    items: o.items.as_ref().map(|l| {
-                        l.iter()
-                            .filter(|s| match s {
-                                Scope::Item(name) => name == item,
-                                Scope::Landblock(_) => true,
-                            })
-                            .cloned()
-                            .collect()
-                    }),
-                    ..o.clone()
+                    pack: o.pack.clone(),
+                    over: o.over.clone(),
+                    items: (o.items.is_some())
+                        .then(|| self.lands[n].iter().cloned().chain(named).collect()),
+                    at: o.at.clone(),
                 }
             })
             .collect()
@@ -272,7 +280,43 @@ fn in_form(schema: &Schema, text: &str) -> String {
 
 /// Where a layer's rows of a known world are, for a checkpoint: a folder of rows files, or why
 /// there is none.
-pub type SnapshotOf<'a> = &'a dyn Fn(&LayerDef) -> Result<PathBuf, String>;
+pub type SnapshotOf<'a> = &'a dyn Fn(&LayerDef) -> Result<PathBuf, Lacks>;
+
+/// Why the rows of a known world aren't there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lacks {
+    /// What they are made from isn't on this computer, so that getting it helps; else it is here,
+    /// and can't be read.
+    pub missing: bool,
+    pub why: String,
+}
+
+impl Lacks {
+    /// What isn't on this computer.
+    #[must_use]
+    pub fn missing(why: impl Into<String>) -> Self {
+        Self {
+            missing: true,
+            why: why.into(),
+        }
+    }
+}
+
+impl From<String> for Lacks {
+    /// What is here and can't be read.
+    fn from(why: String) -> Self {
+        Self {
+            missing: false,
+            why,
+        }
+    }
+}
+
+impl From<&str> for Lacks {
+    fn from(why: &str) -> Self {
+        why.to_owned().into()
+    }
+}
 
 /// Where a world's months stop, because the next can't be shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -284,7 +328,7 @@ pub struct Stopped {
     /// How many months there are from it on.
     pub months: usize,
     /// What it lacks.
-    pub why: String,
+    pub lacks: Lacks,
 }
 
 /// How long opening took, and what it read.
@@ -303,6 +347,11 @@ pub struct Annals {
     pub schema: Schema,
     /// The world's file (`world.toml`).
     pub world: PathBuf,
+    /// The world it begins in at one of that one's months, when it does.
+    pub begun: Option<Begun>,
+    /// Whether it is on a land of its own rather than on retail's: its months are its own too, and
+    /// none of them is a month of the game.
+    pub own_land: bool,
     /// The layers that can be shown: up to a checkpoint whose known world isn't at hand.
     pub layers: Vec<Layer>,
     pub packs: Vec<Pack>,
@@ -313,9 +362,17 @@ pub struct Annals {
     pub opening: Opening,
     /// How its files stood when they were read.
     pub(crate) stood: Stood,
+    /// The files its packs bring besides their rows.
+    pub(crate) brought: BTreeSet<Place>,
+    /// The numbers its lockfile gives the records in them.
+    pub(crate) numbers: Numbers,
     /// Whether programs write packs of the world, so that what people change is kept in packs of
     /// its own ([`crate::edit`]).
     pub apart: bool,
+    /// Whose world it is, whom what people write in it is credited to: the last of the `authors`
+    /// its file names, else those of the newest layer with packs of its own. None for a player's copy of a release,
+    /// whose packs name the release's author, and for one that names nobody.
+    pub(crate) author: Option<String>,
     pub(crate) items: Interned,
     pub(crate) names: Interned,
     pub(crate) values: Interned,
@@ -417,6 +474,8 @@ impl Annals {
                 cache: kept(l.id.clone()),
             });
         }
+        let own_land = dereth_pack::land::is_own(&lineage.base_file);
+        let named = called(&lineage.layers, own_land);
         let (mut read, mut compiled) = Packs::rows(&schema, &packs, far)?;
         // Then the known worlds, up to the first that isn't to be had.
         let mut worlds = Vec::new();
@@ -428,12 +487,12 @@ impl Annals {
             }
             match snapshot(l) {
                 Ok(dir) => worlds.push(known(layer, dir)),
-                Err(why) => {
+                Err(lacks) => {
                     stopped = Some(Stopped {
                         id: l.id.clone(),
-                        month: crate::words::month(&layer_of(l, 0..0, &schema)),
+                        month: named[layer].clone(),
                         months: lineage.layers.len() - layer,
-                        why,
+                        lacks,
                     });
                     shown = &lineage.layers[..layer];
                     break;
@@ -454,11 +513,15 @@ impl Annals {
             systems: Systems::of(lineage, &schema.meaning),
             schema,
             stopped,
-            world: shown
-                .first()
-                .map_or_else(PathBuf::new, |l| l.dir.join("world.toml")),
+            world: lineage
+                .begun
+                .as_ref()
+                .map_or_else(|| lineage.base_file.clone(), |b| b.at.clone()),
+            begun: lineage.begun.clone(),
+            own_land,
             ..Self::default()
         };
+        out.numbers = crate::brought::numbers(&out.world.with_file_name(crate::save::LOCK));
         out.opening.compiled = compiled;
         out.stood.headers = headers;
         let mut parts = Vec::with_capacity(read.len());
@@ -466,13 +529,25 @@ impl Annals {
             let (n, dirs) = (packs.layer, &packs.dirs);
             if let Some(twice) = (1..dirs.len()).find(|i| dirs[..*i].contains(&dirs[*i])) {
                 let twice = dirs[twice].display();
-                return Err(format!("{}: it names {twice} twice", shown[n].id));
+                return Err(format!("{}: {twice} is listed twice", shown[n].id));
             }
             // A checkpoint's known world isn't among the world's own files.
             if n == 0 || !packs.known {
                 out.stood.rows.push((dirs.clone(), stamp));
             }
             let first = out.packs.len();
+            if !packs.known {
+                for (k, dir) in (first..).zip(dirs) {
+                    let (Ok(layer), Ok(pack)) = (u16::try_from(n), u16::try_from(k)) else {
+                        return Err("too many packs".to_owned());
+                    };
+                    let files = crate::brought::files(dir);
+                    let places = files.iter().cloned();
+                    out.brought
+                        .extend(places.map(|path| Place { layer, pack, path }));
+                    out.stood.brought.push((dir.clone(), files));
+                }
+            }
             for (name, dir) in compile::pack_names(dirs).into_iter().zip(dirs) {
                 out.packs.push(Pack {
                     name,
@@ -485,7 +560,9 @@ impl Annals {
                 // The base's known world is a pack of files like any other: a row of it is changed
                 // where it is written.
                 let first = if n == 0 { 0 } else { first };
-                let layer = layer_of(&shown[n], first..out.packs.len(), &out.schema);
+                let mut layer = layer_of(&shown[n], first..out.packs.len(), &out.schema);
+                layer.called.clone_from(&named[n]);
+                layer.others = lineage.begun.is_some() && shown[n].world != out.root();
                 out.layers.push(layer);
             }
             parts.push((n, first, c));
@@ -509,14 +586,34 @@ impl Annals {
             }
         }
         // One converted from another project's rows was written by a program.
-        out.apart = out.packs.iter().any(|p| {
+        // A world begun from another's month has only its own packs to write in.
+        let own = |p: &&Pack| !out.layers[p.layer].others;
+        out.apart = out.packs.iter().filter(own).any(|p| {
             let from = p.source().and_then(|s| s.get("from"));
             from.and_then(toml::Value::as_str) == Some("source")
         });
+        out.author = out.whose();
         out.link(&parts)?;
         out.opening.read_ms = read_ms;
         out.opening.link_ms = began.elapsed().as_millis() - read_ms;
         Ok(out)
+    }
+
+    /// Whose world the files say it is ([`Annals::author`]).
+    fn whose(&self) -> Option<String> {
+        let text = std::fs::read_to_string(&self.world).unwrap_or_default();
+        let world: toml::Table = toml::from_str(&text).unwrap_or_default();
+        if let Some(named) = world.get("authors").and_then(toml::Value::as_array) {
+            return Some(named.last()?.as_str()?.to_owned());
+        }
+        if self.begun.is_some() || self.world.with_file_name(crate::own::MADE_FROM).is_file() {
+            return None;
+        }
+        let own = |p: &&Pack| !p.name.ends_with(crate::edit::EDITS);
+        let newest = self.packs.iter().rfind(own)?.layer;
+        let packs = self.packs.iter().rev().filter(own);
+        let mut packs = packs.take_while(|p| p.layer == newest);
+        packs.find_map(Pack::author).map(str::to_owned)
     }
 
     /// The layers' rows put together, each item's side by side.
@@ -669,16 +766,23 @@ impl Annals {
         let month = |l: &Layer| crate::words::month(l).to_lowercase();
         let mut found =
             which(&|l| l.id == said || l.title.to_lowercase() == said || month(l) == said);
+        // What the first month was called before, as older change files have it.
+        if found.is_empty() && ["the start", "launch"].contains(&said.as_str()) {
+            found = which(&|l| l.date.is_empty());
+        }
         if found.is_empty() && !said.is_empty() {
             let has = |t: &str| t.contains(&said);
             found = which(&|l| has(&l.id) || has(&l.title.to_lowercase()) || has(&month(l)));
         }
         match found[..] {
-            [] => Err(format!("the world has no month called {text}")),
+            [] => Err(format!("the world has no month {text}")),
             [n] => Ok(n),
             _ => {
                 let ids: Vec<&str> = found.iter().map(|n| self.layers[*n].id.as_str()).collect();
-                Err(format!("{text} can be {}", ids.join(", ")))
+                Err(format!(
+                    "{text} matches more than one month: {}",
+                    ids.join(", ")
+                ))
             }
         }
     }
@@ -766,6 +870,15 @@ impl Annals {
         path
     }
 
+    /// The files that hold rows.
+    pub(crate) fn files_of_rows(&self) -> Vec<PathBuf> {
+        let filed = self.rows.iter().filter(|r| r.file != crate::compile::NONE);
+        let mut one: Vec<&Row> = filed.collect();
+        one.par_sort_unstable_by_key(|r| (r.pack, r.file));
+        one.dedup_by_key(|r| (r.pack, r.file));
+        one.into_iter().map(|r| self.file_of(r)).collect()
+    }
+
     /// How much the annals hold: rows, fields, values, and bytes, all told.
     #[must_use]
     pub fn sizes(&self) -> [usize; 4] {
@@ -785,6 +898,28 @@ impl Annals {
     }
 }
 
+/// What a person calls each of `layers`: by its month, and the base `Launch`. In a world on a land
+/// of its own, which had no such day, that is `Base`, and patches of one month go by their titles.
+fn called(layers: &[LayerDef], own_land: bool) -> Vec<String> {
+    let month = |l: &LayerDef| {
+        let date = l.patch.as_ref().map(|p| p.date.as_str());
+        crate::words::dated(date.unwrap_or_default())
+    };
+    let months: Vec<Option<String>> = layers.iter().map(month).collect();
+    let name = |(l, month): (&LayerDef, &Option<String>)| {
+        let Some(month) = month else {
+            return if own_land { "Base" } else { "Launch" }.to_owned();
+        };
+        let same = months.iter().flatten().filter(|m| *m == month).count();
+        let title = l.patch.as_ref().map(|p| p.title.trim());
+        match title.filter(|t| own_land && same > 1 && !t.is_empty()) {
+            Some(title) => title.to_owned(),
+            None => month.clone(),
+        }
+    };
+    layers.iter().zip(&months).map(name).collect()
+}
+
 fn layer_of(l: &LayerDef, packs: std::ops::Range<usize>, schema: &Schema) -> Layer {
     Layer {
         id: l.id.clone(),
@@ -796,7 +931,10 @@ fn layer_of(l: &LayerDef, packs: std::ops::Range<usize>, schema: &Schema) -> Lay
             .patch
             .as_ref()
             .map_or_else(String::new, |p| p.date.clone()),
+        called: String::new(),
         dir: l.dir.clone(),
+        files: l.files.clone(),
+        others: false,
         written: l.patch.as_ref().is_none_or(|p| p.written),
         checkpoint: l.is_checkpoint(),
         known: (l.checkpoint.as_ref()).map(|p| format!("{} {}", p.source, p.revision)),
@@ -925,4 +1063,48 @@ pub(crate) fn with_key<T>(kind: u8, name: &str, find: impl FnOnce(&[u8]) -> T) -
 /// The place of layer `at` as rows keep it.
 pub(crate) fn layer_place(at: usize) -> u16 {
     u16::try_from(at).unwrap_or(u16::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use dereth_pack::conflict::{covers, Item};
+
+    use super::*;
+
+    /// Behaviour: none (which pack wins an item is found by the item and reads as the whole list does).
+    #[test]
+    fn what_may_win_an_item_is_found_without_the_rest_of_the_list() {
+        let over = |pack: &str, items: Option<Vec<Scope>>| Override {
+            pack: pack.to_owned(),
+            over: "dated".to_owned(),
+            items,
+            at: nowhere(),
+        };
+        let item = |n: usize| Scope::Item(format!("thing {n}"));
+        let all = [
+            over("long", Some((0..300).map(item).collect())),
+            over(
+                "both",
+                Some(vec![item(7), Scope::Landblock(0xA9B4), item(400), item(7)]),
+            ),
+            over("land", Some(vec![Scope::Landblock(0x0102)])),
+            over("nothing", Some(Vec::new())),
+            over("any", None),
+        ];
+        let found = Overrides::new(&all, &Schema::default());
+        for n in [0, 7, 299, 300, 400] {
+            for land in [None, Some(0xA9B4), Some(0x0102)] {
+                let mut thing = Item::new(format!("thing {n}"));
+                thing.landblocks.extend(land);
+                let few = found.of(&thing.name);
+                for o in &all {
+                    let wins = |all: &[Override]| covers(all, &o.pack, "dated", &thing);
+                    assert_eq!(wins(&few), wins(&all), "{} of {thing:?}", o.pack);
+                }
+                // No other thing's name comes with it, however long the list.
+                let names = few.iter().flat_map(|o| o.items.iter().flatten());
+                assert!(names.count() <= 4, "{few:?}");
+            }
+        }
+    }
 }

@@ -8,14 +8,18 @@ use dereth_pack::conflict::Item;
 use dereth_pack::records::{self, RowKinds};
 use serde_json::Value as Json;
 
-use crate::ask::field_word;
+use crate::ask::{field_word, number};
+use crate::crafts::Crafts;
 use crate::find::as_named;
 use crate::meaning::{fold, folds_to, Enum, Meaning};
+use crate::tell::many;
 
 /// One kind of row.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Kind {
     pub name: String,
+    /// What a person calls one: `cook book entry`.
+    pub word: String,
     /// The item a row sets (`weenie {class}`), as [`records::item_from`] makes it from the row.
     pub item: String,
     /// The file a row lives in (`weenie/{class:05}.toml`).
@@ -173,10 +177,10 @@ impl<'s> Type<'s> {
             (Self::Text | Self::Name(_), _) => not("text"),
             (Self::YesNo, _) => not("yes or no"),
             (Self::Time, Value::String(s)) if s.parse::<toml::value::Datetime>().is_ok() => Ok(v),
-            (Self::Time, _) => not("a time"),
+            (Self::Time, _) => not("a valid time"),
             (Self::List(_, len), Value::Array(a)) => {
                 if let Some(len) = len.filter(|n| *n != a.len()) {
-                    return Err(format!("it takes {len} values, not {}", a.len()));
+                    return Err(format!("needs {len} values, not {}", a.len()));
                 }
                 let Some(each) = self.each() else {
                     return Ok(v);
@@ -190,7 +194,7 @@ impl<'s> Type<'s> {
                 for (name, v) in t {
                     let mut parts = self.parts();
                     let part = parts.find(|p| p.0 == name);
-                    let (_, of) = part.ok_or_else(|| format!("it has no part called {name}"))?;
+                    let (_, of) = part.ok_or_else(|| format!("there's no field called {name}"))?;
                     let v = of.takes(v.clone()).map_err(|e| format!("{name}: {e}"))?;
                     out.insert(name.clone(), v);
                 }
@@ -217,19 +221,57 @@ pub struct Schema {
     pub kinds: Vec<Kind>,
     /// What the values in their rows say.
     pub meaning: Meaning,
+    /// How its rows say what is made of what, where a game has such a thing.
+    pub crafts: Option<Crafts>,
+    /// What the game makes of a spell's page that has nothing over 2, where it says so.
+    pub pages: Option<Pages>,
     by_name: BTreeMap<String, u8>,
     /// The fields and tables rows can have, by what a person may call them ([`fold`]).
     called: HashMap<String, Vec<FieldOf>>,
     /// What a person calls the fields whose own names are short for it.
     plain: HashMap<String, String>,
+    /// The same of the fields of a kind that are called otherwise than its others', by the kind.
+    own: HashMap<u8, HashMap<String, String>>,
     /// The same the other way, both as [`fold`] has them: several may be called the same.
     short: HashMap<String, Vec<String>>,
     /// The parts of tables the game notes for itself.
     noted: BTreeSet<String>,
     /// What fields are for, by the names of their kinds and their own.
     about: HashMap<String, HashMap<String, String>>,
-    /// The document's text, to know a cache made under another.
-    text: String,
+    /// The fields that say of a named thing which of a few types it is of: the kind, the field and
+    /// the enum.
+    sorts: Vec<(u8, String, String)>,
+    /// All of it that says how rows are read, to know a cache made under another.
+    reads: String,
+}
+
+/// The chance of a spell whose page has nothing over 2, as the server's tools say it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pages {
+    /// That of a page of just 2.
+    pub two: f64,
+    /// That of a page below 2, for each 1 it has.
+    pub below: f64,
+}
+
+impl Pages {
+    /// What a schema document's `spell_pages` says; `None` from a server too old to say.
+    #[must_use]
+    pub fn read(said: &Json) -> Option<Self> {
+        Some(Self {
+            two: said["two"].as_f64()?,
+            below: said["below"].as_f64()?,
+        })
+    }
+
+    /// The chance, 0 to 1, of a page `written` as 2 or less.
+    #[must_use]
+    pub fn chance(&self, written: f64) -> f64 {
+        match written >= 2.0 {
+            true => self.two,
+            false => (written * self.below).max(0.0),
+        }
+    }
 }
 
 impl Schema {
@@ -239,7 +281,7 @@ impl Schema {
     /// Text that isn't a schema document, or one without rows (a server too old to say).
     pub fn of_text(text: &str) -> Result<Self, String> {
         Self::read(text)?
-            .ok_or_else(|| "the schema has no rows: the server's tools are too old".to_owned())
+            .ok_or_else(|| "the server's tools are too old for this version of Lyceum".to_owned())
     }
 
     /// The vocabulary in the schema document `text`; `None` when it has no `rows` member.
@@ -260,22 +302,16 @@ impl Schema {
         let Some(rows) = schema.get("rows") else {
             return Ok(None);
         };
-        let rows = rows
-            .as_object()
-            .ok_or("the schema's rows are not a table")?;
-        let mut out = Self {
-            text: rows
-                .iter()
-                .map(|(k, v)| format!("{k} {v}\n"))
-                .collect::<String>(),
-            ..Self::default()
-        };
+        let rows = rows.as_object().ok_or(
+            "the server's tools don't match this version of Lyceum: the rows aren't a table",
+        )?;
+        let mut out = Self::default();
         for (name, k) in rows {
             let text = |f: &str| {
                 k.get(f)
                     .and_then(serde_json::Value::as_str)
                     .map(str::to_owned)
-                    .ok_or_else(|| format!("row kind {name}: no {f}"))
+                    .ok_or_else(|| format!("the server's tools don't match this version of Lyceum: {name} has no {f}"))
             };
             let named = |f: &str| {
                 k.get(f)
@@ -284,10 +320,13 @@ impl Schema {
                     .flat_map(serde_json::Map::keys)
                     .cloned()
             };
-            let place = u8::try_from(out.kinds.len()).map_err(|_| "too many kinds of row")?;
+            let word = schema["kinds"][name.as_str()].as_str();
+            let place = u8::try_from(out.kinds.len())
+                .map_err(|_| "the server's tools have too many kinds of content")?;
             out.by_name.insert(name.clone(), place);
             out.kinds.push(Kind {
                 name: name.clone(),
+                word: word.map_or_else(|| name.replace('_', " "), str::to_owned),
                 item: text("item")?,
                 file: text("file")?,
                 folds: named("maps").chain(named("tables")).collect(),
@@ -303,11 +342,24 @@ impl Schema {
                 described: k.clone(),
             });
         }
+        out.reads = (out.kinds.iter())
+            .map(|k| format!("{} {} {:?}\n", k.name, k.item, k.folds))
+            .collect();
         out.meaning = Meaning::read(schema, &out.kinds);
+        out.crafts = Crafts::read(schema, |kind| out.by_name.get(kind).copied());
+        out.pages = Pages::read(&schema["spell_pages"]);
         let plain = schema.get("called").and_then(serde_json::Value::as_object);
         out.plain = (plain.into_iter().flatten())
             .filter_map(|(f, w)| Some((f.clone(), w.as_str()?.to_owned())))
             .collect();
+        for (kind, all) in plain.into_iter().flatten() {
+            let Some((kind, all)) = out.kind(kind).zip(all.as_object()) else {
+                continue;
+            };
+            let all = all.iter();
+            let all = all.filter_map(|(f, w)| Some((f.clone(), w.as_str()?.to_owned())));
+            out.own.insert(kind, all.collect());
+        }
         for (f, w) in &out.plain {
             out.short.entry(fold(w)).or_default().push(fold(f));
         }
@@ -323,7 +375,24 @@ impl Schema {
             .filter_map(|n| Some(n.as_str()?.to_owned()))
             .collect();
         out.called = out.vocabulary();
+        out.sorts = out.types();
         Ok(Some(out))
+    }
+
+    /// The fields of [`Schema::sorts`]: the named things' own, not those of a table.
+    fn types(&self) -> Vec<(u8, String, String)> {
+        let kinds = (0..self.kinds.len()).filter_map(|k| u8::try_from(k).ok());
+        let mut out = Vec::new();
+        for kind in kinds.filter(|k| self.names_by(*k).is_some()) {
+            let of = &self.kinds[usize::from(kind)].described;
+            let fields = of.get("fields").and_then(Json::as_object);
+            for (field, of) in fields.into_iter().flatten() {
+                if let Some(Type::Name(of)) = Type::read(of) {
+                    out.push((kind, field.clone(), of.to_owned()));
+                }
+            }
+        }
+        out
     }
 
     /// What a person may call each field a row can have: its whole name, and its last part.
@@ -332,7 +401,7 @@ impl Schema {
         let mut add = |kind: u8, name: String, table: bool| {
             let last = name.rsplit('.').next().unwrap_or(&name);
             let (whole, last) = (fold(&name), fold(last));
-            let plain = self.plain.get(&name).map(|w| fold(w));
+            let plain = self.plain_in(kind, &name).map(fold);
             // Where another field of the kind is called as this one is written, that one is meant.
             let taken = |w: &str| {
                 let all = &self.kinds[usize::from(kind)].described["fields"];
@@ -510,6 +579,47 @@ impl Schema {
         whole?.at(path)
     }
 
+    /// The ways to every text there can be in what `path` leads to in the field `name` of the kind
+    /// at `kind`, however deep its lists go; `path` itself, for a text.
+    #[must_use]
+    pub fn texts_in(&self, kind: u8, name: &str, path: &[String]) -> Vec<Vec<String>> {
+        fn within(of: Type<'_>, way: &[String], out: &mut Vec<Vec<String>>) {
+            match of {
+                Type::Text => out.push(way.to_vec()),
+                Type::Either(all) => {
+                    let all = all.iter().filter_map(Type::read);
+                    all.for_each(|of| within(of, way, out));
+                }
+                // The texts a list is of are its entries: there is no way into those.
+                Type::List(..) => {
+                    if let Some(each) = of.each().filter(|e| !matches!(e, Type::Text)) {
+                        within(each, way, out);
+                    }
+                }
+                _ => {
+                    for (part, of) in of.parts() {
+                        within(of, &[way, &[fold(part)]].concat(), out);
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        if let Some(of) = self.type_of(kind, name, path) {
+            within(of, path, &mut out);
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// Whether the field `name` of things of `kind` is a list that is one value: as many numbers as
+    /// it takes, each in its place, such as where something stands. Of another list each entry is
+    /// one by itself.
+    #[must_use]
+    pub fn is_one(&self, kind: u8, name: &str) -> bool {
+        matches!(self.type_of(kind, name, &[]), Some(Type::List(_, Some(_))))
+    }
+
     /// Whether some row can have a field a person calls `said`.
     #[must_use]
     pub fn is_field(&self, said: &str) -> bool {
@@ -529,10 +639,50 @@ impl Schema {
     /// What a person calls the field they may mean by `said`: `Weapon Skill`.
     #[must_use]
     pub fn called(&self, said: &str) -> String {
-        match self.fields_called(said).first() {
-            Some((f, path)) => self.word(path.last().unwrap_or(&f.name)),
-            None => said.to_owned(),
+        let all = self.fields_called(said);
+        let word = |(f, path): &(&FieldOf, Vec<String>)| match path.last() {
+            Some(part) => self.word(part),
+            None => self.word_in(f.kind, &f.name),
+        };
+        let Some(first) = all.first().map(word) else {
+            return said.to_owned();
+        };
+        // Where kinds call it otherwise it is what the person calls it.
+        let own = |f: &(&FieldOf, Vec<String>)| self.own_word(f.0.kind, &f.0.name).is_some();
+        if all.iter().any(own) && all.iter().any(|f| word(f) != first) {
+            let same = all.iter().map(word).find(|w| fold(w) == fold(said));
+            return same.unwrap_or_else(|| field_word(said));
         }
+        first
+    }
+
+    /// What a person calls the field `name` of the kind at `kind`.
+    #[must_use]
+    pub fn word_in(&self, kind: u8, name: &str) -> String {
+        match self.own_word(kind, name) {
+            Some(own) => field_word(own),
+            None => self.word(name),
+        }
+    }
+
+    /// What a person calls the field `name` of things of `kinds`.
+    #[must_use]
+    pub fn word_among(&self, kinds: impl IntoIterator<Item = u8>, name: &str) -> String {
+        let of = |k: &u8| self.can_have(*k, name);
+        let mut all = (kinds.into_iter().filter(of)).map(|k| self.word_in(k, name));
+        let first = all.next().filter(|first| all.all(|w| w == *first));
+        first.unwrap_or_else(|| self.called(name))
+    }
+
+    /// What the field `name` of the kind at `kind` is called, where that is another word than for
+    /// other kinds'.
+    pub(crate) fn own_word(&self, kind: u8, name: &str) -> Option<&str> {
+        self.own.get(&kind)?.get(name).map(String::as_str)
+    }
+
+    /// What the field `name` of the kind at `kind` is called, where its own name is short for that.
+    fn plain_in(&self, kind: u8, name: &str) -> Option<&str> {
+        self.own_word(kind, name).or_else(|| self.plain_of(name))
     }
 
     /// What a person calls the field `name`, by its last part: `Weapon Skill` of
@@ -646,10 +796,11 @@ impl Schema {
     pub fn kind_said(&self, said: &str) -> Option<u8> {
         let same = |a: &str| fold(a) == fold(said) || fold(a) == fold(said.trim_end_matches('s'));
         let first = |k: &Kind| k.item.split(' ').next().is_some_and(same);
-        let mut all = self.kinds.iter();
-        let at = all
-            .position(|k| same(&k.name))
-            .or_else(|| self.kinds.iter().position(first))?;
+        let word = |k: &Kind| same(&k.word) || fold(&many(&k.word)) == fold(said);
+        let at = |is: &dyn Fn(&Kind) -> bool| self.kinds.iter().position(is);
+        let at = at(&|k| same(&k.name))
+            .or_else(|| at(&word))
+            .or_else(|| at(&first))?;
         u8::try_from(at).ok()
     }
 
@@ -674,6 +825,20 @@ impl Schema {
             return Some("string.Name");
         }
         (k.pointer("/fields/name")?.as_str() == Some("text")).then_some("name")
+    }
+
+    /// The types called `word` of things that have names of their own: of which kind, the field
+    /// that says it, the words of that field's values, and the value.
+    pub fn sorts<'a>(
+        &'a self,
+        word: &'a str,
+    ) -> impl Iterator<Item = (u8, &'a str, &'a Enum, i64)> + 'a {
+        // What is written like a number is one.
+        let all = self.sorts.iter().filter(|_| number(word).is_none());
+        all.filter_map(|(kind, field, of)| {
+            let of = self.meaning.named(of)?;
+            Some((*kind, field.as_str(), of, of.value(word)?))
+        })
     }
 
     /// For a kind whose things are each one of another kind's (a placement is one of its class):
@@ -722,9 +887,11 @@ impl Schema {
         self.noted.contains(name)
     }
 
-    /// What tells this vocabulary from another.
-    pub(crate) fn text(&self) -> &str {
-        &self.text
+    /// What tells this vocabulary from any under which the same rows would read otherwise: the
+    /// kinds in their order, what a row of each is of, and the tables that fold key by key. What
+    /// fields mean and are called isn't kept with the rows.
+    pub(crate) fn reads(&self) -> &str {
+        &self.reads
     }
 
     /// The item a row of `kind` sets.
@@ -795,7 +962,7 @@ impl RowKinds for Schema {
     fn item(&self, kind: &str, row: &toml::Table) -> Result<Item, String> {
         let k = self
             .kind(kind)
-            .ok_or_else(|| format!("no kind of row is called {kind}"))?;
+            .ok_or_else(|| format!("there's no kind of row called {kind}"))?;
         let item = Item::new(self.name(k, row)?);
         Ok(match self.landblock(k, row) {
             Some(lb) => item.in_landblock(lb),
@@ -817,6 +984,6 @@ impl RowKinds for Schema {
             .filter(first)
             .chain(self.kinds.iter().filter(|k| !first(k)))
             .find_map(|k| records::item_in_form(&k.item, text))
-            .ok_or_else(|| format!("{text:?} names no item"))
+            .ok_or_else(|| format!("{text:?} isn't a valid item name"))
     }
 }

@@ -10,7 +10,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use dereth_pack::lineage::LayerDef;
-use lyceum_annals::{Annals, ItemId, Read, Schema, Timeline, Work};
+use lyceum_annals::{Annals, ItemId, Lacks, Read, Schema, Timeline, Work};
 use rayon::prelude::*;
 
 fn main() -> Result<(), String> {
@@ -24,7 +24,7 @@ fn main() -> Result<(), String> {
         let p = Path::new(snapshots).join(&l.id);
         p.is_dir()
             .then_some(p)
-            .ok_or_else(|| "its rows aren't at hand".to_owned())
+            .ok_or_else(|| Lacks::missing("its rows aren't at hand"))
     };
     let open = || {
         let t = Instant::now();

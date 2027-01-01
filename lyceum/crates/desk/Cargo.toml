@@ -1,0 +1,83 @@
+[package]
+name = "lyceum-desk"
+description = "The world editor's workspace: a world opened at any of its months, its things in lists and forms a person types into, and their changes."
+version = "0.3.10" # Lyceum's own version, shared by its crates (not the workspace's)
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+autotests = false
+
+[features]
+# Tier switch only: no code is gated on it. It selects the `gpu` test binary, which draws the retail
+# data files' land on a graphics card.
+retail-dats = []
+
+[dependencies]
+# The world: any thing as it stands in any month, and a person's changes over it.
+lyceum-annals.workspace = true
+# Tables, lists, forms and the look they share.
+lyceum-widgets.workspace = true
+# The world as the map shows it.
+lyceum-stage.workspace = true
+# Where things stand in it, and how they are turned.
+dereth-primitives.workspace = true
+# The land it is drawn over: the data files of each month, and what the month changed in them.
+lyceum-dats.workspace = true
+# What the launcher's Library calls the sets of data files.
+dereth-datfetch.workspace = true
+# A thing as it looks, drawn beside the window by the client's own renderer: on the systems whoever
+# builds the window chooses.
+lyceum-looks.workspace = true
+# The rows of a look of the world's own.
+lyceum-foundry.workspace = true
+# A month played in the real game as it is being changed.
+lyceum-play.workspace = true
+# What a player does in a talk that is tried, and what comes of it.
+dereth-progression.workspace = true
+# The textures, models and looks a world brings of its own.
+dereth-artwork.workspace = true
+# Where in its files something of that is wrong.
+dereth-pack.workspace = true
+# What a world calls the points its characters start at, and the tables of its files.
+dereth-assets.workspace = true
+# Which pictures the game makes the icon of a thing or a spell of, and what it knows of either.
+dereth-presentation.workspace = true
+dereth-client-contract.workspace = true
+dereth-rules.workspace = true
+glam.workspace = true
+# The window it is a program of.
+lyceum-window.workspace = true
+egui.workspace = true
+# What a frame's drawing is recorded with, which the window hands its program.
+wgpu = "31"
+# A list of a whole world's things put in order, on every core.
+rayon.workspace = true
+# Where a person left off, kept between starts.
+serde.workspace = true
+serde_json.workspace = true
+# The values a person types, as a world's files hold them.
+toml.workspace = true
+
+[dev-dependencies]
+# With something to draw with, for the example and the tests on a graphics card.
+lyceum-looks = { workspace = true, features = ["vulkan"] }
+# Opens a real world for the example, on the land of real data files.
+# `dereth_dat::testing`: where the tests find the retail data files.
+dereth-dat = { workspace = true, features = ["test-support"] }
+# The captures a test's months are made from.
+dereth-datfetch = { workspace = true, features = ["files"] }
+sha2.workspace = true
+
+[lints]
+workspace = true
+
+[[test]]
+name = "cpu"
+path = "tests/cpu/main.rs"
+
+# Requires the `retail-dats` feature.
+[[test]]
+name = "gpu"
+path = "tests/gpu/main.rs"
+required-features = ["retail-dats"]

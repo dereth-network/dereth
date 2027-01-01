@@ -12,8 +12,10 @@
 //! - `rows`: each kind of row a world repository holds, the file it lives in, the item it sets,
 //!   and its fields, maps and lists with what each is written as; `rules`: the eras' own rules, the
 //!   systems and what a rule chooses among ([`empyrean_world_db::schema`]).
+//! - `spell_pages`: the chance of a spell whose page has nothing over 2
+//!   ([`empyrean_world_db::meaning::spell_pages`]).
 //! - `meanings`, `titles`, `words`, `called`, `noted`, `about`, `exists`, `given`, `made`, `echoes`,
-//!   `scores`, `stands`, `places`: what the values in the rows say, which name what, and what a person calls them
+//!   `talks`, `odds`, `rolls`, `scores`, `stands`, `places`: what the values in the rows say, which name what, and what a person calls them
 //!   ([`empyrean_world_db::meaning`]).
 //!
 //! The names are the server's own, so a form names what the server reads. An enum's aliases are
@@ -111,8 +113,14 @@ pub fn schema() -> serde_json::Value {
         .filter(|(_, e)| e.is_flags())
         .map(|(name, _)| *name)
         .collect();
-    let mut enums: BTreeMap<&str, _> = enums.iter().map(|(name, e)| (*name, names(e))).collect();
-    for (of, all) in meaning::choices() {
+    let mut enums: BTreeMap<&str, serde_json::Value> = enums
+        .iter()
+        .map(|(name, e)| (*name, serde_json::json!(names(e))))
+        .collect();
+    let choices = meaning::choices().into_iter();
+    let choices = choices.map(|(of, all)| (of, serde_json::json!(all)));
+    let numbers = meaning::numbers().into_iter();
+    for (of, all) in choices.chain(numbers.map(|(of, all)| (of, serde_json::json!(all)))) {
         let there = enums.insert(of, all);
         debug_assert!(there.is_none(), "two enums are called {of}");
     }
@@ -126,15 +134,26 @@ pub fn schema() -> serde_json::Value {
         "titles": meaning::titles(),
         "words": meaning::words(),
         "called": meaning::called(),
+        "kinds": meaning::kinds(),
         "noted": meaning::noted(),
         "about": meaning::about(),
         "exists": meaning::exists(),
+        "kept": meaning::kept(),
         "given": meaning::given(),
+        "bodies": meaning::bodies(),
+        "needs": meaning::needs(),
+        "own_names": meaning::own_names(),
+        "characters": meaning::characters(),
         "made": meaning::made(),
         "echoes": meaning::echoes(),
+        "talks": meaning::talks(),
+        "odds": meaning::odds(),
+        "rolls": meaning::rolled(),
         "scores": meaning::scores(),
         "stands": meaning::stands(),
         "places": meaning::places(),
+        "crafts": meaning::crafts(),
+        "spell_pages": meaning::spell_pages(),
     })
 }
 
@@ -198,6 +217,25 @@ mod tests {
             .as_array()
             .is_some_and(|f| f.iter().any(|n| n == "vitae")));
         assert_eq!(s["rows"]["weenie"]["maps"]["int"]["key"]["property"], "int");
+    }
+
+    #[test]
+    fn the_weenies_characters_are_made_from_and_the_fields_that_give_powers_are_named() {
+        let s = schema();
+        let of = &s["characters"]["weenie"];
+        assert!(s["own_names"]["weenie"].is_string());
+        let names = |part: &str| -> Vec<&str> {
+            let all = of[part].as_array().unwrap().iter();
+            all.map(|n| n.as_str().unwrap()).collect()
+        };
+        assert!(names("players").contains(&"human") && names("staff").contains(&"admin"));
+        let known = s["properties"]["bool"].as_object().unwrap();
+        let powers = names("powers");
+        assert!(powers.contains(&"bool.IsAdmin"));
+        for power in powers {
+            let name = power.strip_prefix("bool.").unwrap();
+            assert!(known.values().any(|k| k == name), "{power}");
+        }
     }
 
     /// Each member called `name` anywhere in `v`.

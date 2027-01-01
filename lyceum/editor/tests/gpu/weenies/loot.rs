@@ -167,6 +167,13 @@ fn a_servers_death_table_is_changed_in_this_world_and_put_back_and_a_new_one_mad
     keep(&mut ed, "loot", "03-death-changed.png");
     ed.edit(&Edit::Undo).unwrap();
     assert_eq!(ed.session.treasure(4).unwrap().magic.0, 100);
+    // What it is drawn from is a number to type while the server's words for them aren't read.
+    ed.frame();
+    let mix = "item_Treasure_Type_Selection_Chances";
+    let field = ed.loot.field(mix).expect("the pack's to edit");
+    type_in(&mut ed, field, "3", true);
+    assert_eq!(ed.session.treasure(4).unwrap().kinds.0, 3);
+    ed.edit(&Edit::Undo).unwrap();
     ed.frame();
     press(&mut ed, "put_back");
     assert_eq!(whose(&ed, LootKind::Death, 4), Some(Whose::Server));
@@ -294,6 +301,7 @@ fn a_generators_treasure_entry_shows_as_the_loot_table_it_names_and_opens_it_in_
         sql: true,
         rows: false,
         tables: false,
+        clothing: std::collections::BTreeSet::new(),
         tiles: std::collections::BTreeSet::new(),
     })
     .unwrap();

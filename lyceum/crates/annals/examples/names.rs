@@ -272,7 +272,7 @@ fn survey(a: &Annals, refs: &Refs, words: &Words, at: usize) {
     let mut by: BTreeMap<String, Vec<&Fault>> = BTreeMap::new();
     for f in &faults {
         let what = match &f.wrong {
-            Wrong::NotThere { name } => {
+            Wrong::NotThere { name, .. } => {
                 format!("no such {}", name.split(' ').next().unwrap_or(""))
             }
             Wrong::NotInGame { of, value } => {
@@ -284,6 +284,8 @@ fn survey(a: &Annals, refs: &Refs, words: &Words, at: usize) {
             Wrong::Twice { .. } => "twice".to_owned(),
             Wrong::NotInFiles { .. } => "not in the files".to_owned(),
             Wrong::Ungiven => "ungiven".to_owned(),
+            Wrong::NoModel => "no model".to_owned(),
+            Wrong::Unfinished { need } => format!("lacks {need}"),
         };
         let kind = &a.schema.kinds[usize::from(a.kind_of(f.item))].name;
         let field = f.field.map_or("", |n| a.name(n));

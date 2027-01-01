@@ -1954,8 +1954,7 @@ fn a_spawn_is_drawn_and_clicked_at_its_classs_size_in_its_clothing_and_a_change_
     )
     .unwrap();
     let mut ed = editor_with(&world, &["--weenies", sql.to_str().unwrap()]);
-    let wears_all = crate::weenies::appearance::wears_all;
-    ed.dress_with(Arc::new(Dresser::standing_in(wears_all)));
+    ed.dress_with(Arc::new(Dresser::wearing_all()));
     ed.look_at(HOLTBURG, Vec3::new(60.0, 60.0, z + 1.2), 7.0, 180.0, -10.0);
     for _ in 0..3 {
         ed.frame();
@@ -2501,28 +2500,32 @@ fn plays_menu_is_an_arrow_drawn_beside_play_in_the_bars_icon_color() {
 }
 
 #[test]
-fn the_world_data_menu_is_on_the_top_bar_only_while_its_switch_is_on() {
+fn the_world_data_menu_is_on_the_top_bar_of_any_world_and_opens_its_tables() {
     let _gpu = gpu_lock();
-    let (_dir, world) = sample("editor-world-data-switch");
+    let (_dir, world) = sample("editor-world-data-menu");
     let mut ed = editor(&world);
-    // Off, as it starts without the environment variable.
-    ed.show_world_data = false;
-    for _ in 0..2 {
-        ed.frame();
-    }
-    assert!(ed.world_data_button.is_none(), "no World data menu");
-    ed.show_world_data = true;
+    ed.show_rows = false;
     for _ in 0..2 {
         ed.frame();
     }
     let menu = ed.world_data_button.expect("the World data menu");
     let settings = ed.settings_button.expect("Settings");
     assert!(menu.min.x > settings.max.x, "{menu:?} after {settings:?}");
-    ed.show_world_data = false;
-    for _ in 0..2 {
+    let s = ed.ui_scale();
+    click(&mut ed, (menu.center().x * s, menu.center().y * s));
+    for _ in 0..20 {
         ed.frame();
     }
-    assert!(ed.world_data_button.is_none(), "hidden again");
+    ed.capture(&shots("world-data").join("01-menu.png"))
+        .unwrap();
+    // Its second line, below Starting Areas.
+    click(&mut ed, ((menu.min.x + 20.0) * s, (menu.max.y + 36.0) * s));
+    for _ in 0..3 {
+        ed.frame();
+    }
+    ed.capture(&shots("world-data").join("02-tables.png"))
+        .unwrap();
+    assert!(ed.tab_in_front(lyceum_editor::app::Tab::Tables));
 }
 
 #[test]
@@ -2812,6 +2815,7 @@ fn a_selected_generator_shows_where_it_makes_things_and_its_ring_moves_with_it()
         sql: true,
         rows: false,
         tables: false,
+        clothing: std::collections::BTreeSet::new(),
         tiles: std::collections::BTreeSet::new(),
     })
     .unwrap();
@@ -3605,7 +3609,12 @@ fn each_new_kind_writes_its_kind_of_weenie_whose_sql_passes_the_checks_and_one_i
     let (dir, world) = sample("editor-flows");
     let sql = dir.path().join("server.sql");
     std::fs::write(&sql, SERVER_BLANKS).unwrap();
-    let mut ed = editor_with(&world, &["--weenies", sql.to_str().unwrap()]);
+    // At the size its window opens in.
+    let size = ["--size", "1920x1080"];
+    let mut ed = editor_with(
+        &world,
+        &["--weenies", sql.to_str().unwrap(), size[0], size[1]],
+    );
     stone_west(&mut ed);
     for (n, kind) in NewKind::ALL.into_iter().enumerate() {
         let name = format!("Test {}", kind.key().replace('_', " "));
@@ -3660,7 +3669,7 @@ fn each_new_kind_writes_its_kind_of_weenie_whose_sql_passes_the_checks_and_one_i
         // The form by what it is for draws, and one is set down in the world.
         ed.frame();
         // What an NPC and a quest giver say is on their Emotes page, a line each: the greeting;
-        // the ask after the quest, the thanks, the stamp and what it asks.
+        // the ask after the quest, the thanks, the stamp and what it asks. None needs a scroll.
         let lines: &[&str] = match kind {
             NewKind::Talker => &["action:0:0"],
             NewKind::QuestGiver => &["action:0:0", "action:1:0", "action:2:0", "action:2:1"],
@@ -3672,9 +3681,13 @@ fn each_new_kind_writes_its_kind_of_weenie_whose_sql_passes_the_checks_and_one_i
                 ed.frame();
             }
             for k in lines {
+                let row = ed.editor.row_buttons.iter().find(|(r, _)| r == k);
+                let (_, row) = row.unwrap_or_else(|| panic!("{kind:?}: {k}"));
+                let view = ed.editor.page_view.unwrap();
+                // A row is as long as its words: it is seen without scrolling when its height is.
                 assert!(
-                    ed.editor.row_buttons.iter().any(|(r, _)| r == k),
-                    "{kind:?}: {k}"
+                    view.y_range().contains(row.top()) && view.y_range().contains(row.bottom()),
+                    "{kind:?}: {k} at {row:?}, not in {view:?}"
                 );
             }
             capture(&mut ed, dir.path());
@@ -4696,8 +4709,16 @@ fn a_weenies_lists_take_chances_shares_and_spells_by_name_and_are_put_back_as_th
     assert_eq!(vitals.len(), 2);
     assert_eq!(vitals[1].get("type"), Some("3"));
     assert_eq!(vitals[1].get("current_Level"), Some("80"));
+    // Its health typed as what it comes to: half its endurance of 40 isn't its own.
+    type_into(&mut ed, "vital:1:total", "100");
+    let vitals = rows_of(&mut ed, &drudge, "weenie_properties_attribute_2nd");
+    assert_eq!(vitals[0].get("init_Level"), Some("80"));
     shoot(&mut ed, "attributes.png");
     page(&mut ed, Section::Skills);
+    // It has neither quickness nor coordination to add to its defense.
+    type_into(&mut ed, "skill:6:total", "90");
+    let skills = rows_of(&mut ed, &drudge, "weenie_properties_skill");
+    assert_eq!(skills[0].get("init_Level"), Some("90"));
     shoot(&mut ed, "skills.png");
     page(&mut ed, Section::BodyParts);
     type_into(&mut ed, "part:0:d_Val", "20");

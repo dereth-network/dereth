@@ -14,6 +14,8 @@ use empyrean_content::WorldContent;
 use empyrean_world_db::closure::Dats;
 use empyrean_world_db::layers::{Folding, Restored};
 
+use dereth_artwork::own::Own;
+
 use super::restores::{self, Scratch};
 
 /// The pack's name in a month's folder.
@@ -85,6 +87,8 @@ pub(super) struct Stage {
     key: String,
     previous: Option<PathBuf>,
     shard: Option<PathBuf>,
+    /// What the world brings of its own.
+    own: Own,
 }
 
 impl Stage {
@@ -93,6 +97,7 @@ impl Stage {
         key: String,
         previous: Option<PathBuf>,
         shard: Option<PathBuf>,
+        own: Own,
     ) -> Result<Self, String> {
         if key.trim().is_empty() {
             return Err("--world-key needs a name".into());
@@ -102,6 +107,7 @@ impl Stage {
             key,
             previous,
             shard,
+            own,
         })
     }
 
@@ -130,6 +136,7 @@ impl Stage {
             Some(&dats),
             Some(captures),
             &scratch.0,
+            &self.own,
         );
         built.insert(layer.to_owned(), overlay);
         super::checked(f.with_restored(built, Arc::new(scratch)).with_dats(dats))
@@ -150,7 +157,7 @@ impl Stage {
     ) -> Result<(WorldContent, EraFeatures), String> {
         let (f, mut recipes) = self.open(world, layer, dumps)?;
         let own = recipes.pop_if(|(id, _)| id == layer);
-        let mut built = restores::build(&recipes, catalogue, None, None, Path::new(""));
+        let mut built = restores::build(&recipes, catalogue, None, None, Path::new(""), &self.own);
         if let Some((_, restore)) = own {
             let overlay = self.restore(layer, &restore, catalogue, &dats, capture)?;
             built.insert(layer.to_owned(), overlay);
@@ -175,6 +182,7 @@ impl Stage {
         if self.previous.is_some() {
             f.restore_unchanged_pair();
         }
+        super::own::restore_portals(&mut f, &self.own);
         let own = f.restores().pop().filter(|(id, _)| id == layer);
         // The files and the rows have nothing to do with each other.
         let (files, month) = std::thread::scope(|s| {
@@ -211,6 +219,7 @@ impl Stage {
         if self.previous.is_some() {
             f.restore_unchanged_pair();
         }
+        super::own::restore_portals(&mut f, &self.own);
         let recipes = f.restores();
         Ok((f, recipes))
     }
@@ -235,6 +244,7 @@ impl Stage {
             &recipe,
             dats,
             capture,
+            &|made| super::own::lay(&self.own, layer, restore, dats, made, &self.key),
             self.previous.as_deref(),
             &overlay,
             &self.key,

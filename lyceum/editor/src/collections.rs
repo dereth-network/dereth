@@ -17,8 +17,18 @@
 use std::rc::Rc;
 
 use dereth_primitives::DataId;
+use dereth_rules::creature::casting_likelihood;
 use egui::containers::menu::{MenuButton, MenuConfig};
-use lyceum_foundry::content::{self, SqlDoc};
+pub use lyceum_annals::odds::decimal;
+pub use lyceum_annals::odds::draws::{
+    add_draw, draws, percents, remove_draw, set_always, set_share, set_shares, swap_draws, totals,
+    Draw, JoinsSets,
+};
+pub use lyceum_annals::odds::sets::{
+    add_set, add_to_set, may_swap, remove_from, reorder, set_chance, set_totals, sets, Row,
+};
+use lyceum_annals::schema::Pages;
+use lyceum_foundry::content::{self, Schema, SqlDoc};
 use lyceum_foundry::edit::Weenie;
 
 use super::definition::Drill;
@@ -177,18 +187,6 @@ pub fn splice(
     out
 }
 
-/// A decimal as the SQL writes it: at most six places, no trailing zeros.
-#[must_use]
-pub fn decimal(v: f64) -> String {
-    let s = format!("{v:.6}");
-    let s = s.trim_end_matches('0').trim_end_matches('.');
-    if s == "-0" {
-        "0".to_owned()
-    } else {
-        s.to_owned()
-    }
-}
-
 // -----------------------------------------------------------------------------------------------
 // what it holds, wields and sells
 // -----------------------------------------------------------------------------------------------
@@ -310,320 +308,46 @@ pub fn shades(r: &TableRow) -> bool {
     r.bits("destination_Type") & dest::TREASURE == 0
 }
 
-/// A row's chance, 0 to 1: its shade.
-fn chance(r: &TableRow) -> f64 {
-    r.number("shade").unwrap_or(0.0)
-}
-
-/// The set each row of `list` is drawn in, as the server draws them (`None` for a row made
-/// always): a set closes once its chances reach 100%, counted as the server counts them.
-#[must_use]
-pub fn sets(list: &[TableRow]) -> Vec<Option<usize>> {
-    let mut total = 0.0f32;
-    let mut set = 0usize;
-    let mut out = Vec::with_capacity(list.len());
-    for r in list {
-        if !rolls(r) {
-            out.push(None);
-            continue;
-        }
-        if total >= 1.0 {
-            total = 0.0;
-            set += 1;
-        }
-        #[allow(clippy::cast_possible_truncation)] // the server's own single precision
-        {
-            total += chance(r) as f32;
-        }
-        out.push(Some(set));
+/// A create list's row: its shade is how likely it is.
+impl Row for TableRow {
+    fn is_drawn(&self) -> bool {
+        rolls(self)
     }
-    out
-}
 
-/// Each set's chances together, 0 to 1, in order.
-#[must_use]
-pub fn set_totals(list: &[TableRow]) -> Vec<f64> {
-    let mut out: Vec<f64> = Vec::new();
-    for (r, s) in list.iter().zip(sets(list)) {
-        if let Some(s) = s {
-            if out.len() <= s {
-                out.resize(s + 1, 0.0);
-            }
-            out[s] += chance(r);
-        }
+    fn chance(&self) -> f64 {
+        self.number("shade").unwrap_or(0.0)
     }
-    out
-}
 
-/// A chance that cannot be had: the most the entry can have, in percent.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TooLikely {
-    pub most: f64,
-}
-
-/// Which rows of `list` set `s` has, by place.
-fn members(list: &[TableRow], s: usize) -> Vec<bool> {
-    sets(list).iter().map(|x| *x == Some(s)).collect()
-}
-
-/// Whether set `s` is the last of `list`.
-fn is_last(list: &[TableRow], s: usize) -> bool {
-    sets(list).iter().flatten().max().copied() == Some(s)
-}
-
-/// A row that makes nothing, at chance `c`, as a row `like` of the same list is written.
-fn nothing_like(like: &TableRow, c: f64) -> TableRow {
-    TableRow::of(&[
-        (
-            "destination_Type",
-            like.bits("destination_Type").to_string(),
-        ),
-        ("weenie_Class_Id", "0".into()),
-        ("stack_Size", "1".into()),
-        ("palette", "0".into()),
-        ("shade", decimal(c)),
-        ("try_To_Bond", "False".into()),
-    ])
-}
-
-/// The set of the rows `mine` marks filled to 100% with nothing: its row of nothing (the first,
-/// any other taken away) made what is left, or a row of nothing added after its last when it has
-/// none, unless it is the last set (`last`), whose rest makes nothing as it is. Nothing at 0% is
-/// taken away. A set before another then closes where it did, counted as the server counts it.
-fn fill(list: &mut Vec<TableRow>, mut mine: Vec<bool>, last: bool) {
-    let Some(end) = mine.iter().rposition(|m| *m) else {
-        return;
-    };
-    let like = list[end].clone();
-    let made: f64 = (0..list.len())
-        .filter(|j| mine[*j] && !is_nothing(&list[*j]))
-        .map(|j| chance(&list[j]))
-        .sum();
-    let rest = (1.0 - made).max(0.0);
-    let nothings: Vec<usize> = (0..list.len())
-        .filter(|j| mine[*j] && is_nothing(&list[*j]))
-        .collect();
-    for j in nothings.iter().skip(1).rev() {
-        list.remove(*j);
-        mine.remove(*j);
+    fn set_chance(&mut self, chance: f64) {
+        self.set("shade", decimal(chance));
     }
-    match nothings.first() {
-        Some(&j) if rest > 1e-7 => list[j].set("shade", decimal(rest)),
-        Some(&j) => {
-            list.remove(j);
-            mine.remove(j);
-        }
-        None if rest > 1e-7 && !last => {
-            let at = mine.iter().rposition(|m| *m).map_or(list.len(), |e| e + 1);
-            list.insert(at, nothing_like(&like, rest));
-            mine.insert(at, true);
-        }
-        None => {}
-    }
-    if !last {
-        close(list, &mine);
-    }
-}
 
-/// The set of the rows `mine` marks closing at its last row as the server adds its chances up, in
-/// its own single precision: its last row made the millionths more likely it may need.
-fn close(list: &mut [TableRow], mine: &[bool]) {
-    let Some(end) = mine.iter().rposition(|m| *m) else {
-        return;
-    };
-    for _ in 0..10_000 {
-        #[allow(clippy::cast_possible_truncation)] // the server's own single precision
-        let total = (0..=end)
-            .filter(|j| mine[*j] && rolls(&list[*j]))
-            .fold(0.0f32, |t, j| t + chance(&list[j]) as f32);
-        if total >= 1.0 {
-            break;
-        }
-        let c = chance(&list[end]) + 1e-6;
-        list[end].set("shade", decimal(c));
+    fn set_always(&mut self) {
+        self.set("shade", "0".into());
     }
-}
 
-/// Row `i` of `list` (one drawn by chance) set to chance `percent`; what its set makes nothing at
-/// takes the difference, so its sets stay as they are. A chance of 0 changes nothing: the server
-/// makes a treasure row of no chance always.
-///
-/// # Errors
-/// More than its set has room for besides its others: the most it can have.
-pub fn set_chance(list: &mut Vec<TableRow>, i: usize, percent: f64) -> Result<(), TooLikely> {
-    let Some(s) = sets(list).get(i).copied().flatten() else {
-        return Ok(());
-    };
-    let mine = members(list, s);
-    let last = is_last(list, s);
-    let others: f64 = (0..list.len())
-        .filter(|j| *j != i && mine[*j] && !is_nothing(&list[*j]))
-        .map(|j| chance(&list[j]))
-        .sum();
-    let want = percent / 100.0;
-    if others + want > 1.0 + 1e-9 {
-        return Err(TooLikely {
-            most: ((1.0 - others) * 100.0).max(0.0),
-        });
+    fn is_nothing(&self) -> bool {
+        is_nothing(self)
     }
-    if want <= 0.0 {
-        return Ok(());
-    }
-    list[i].set("shade", decimal(want));
-    fill(list, mine, last);
-    Ok(())
-}
 
-/// Row `i` of `list` taken away: one drawn by chance leaves its chance to nothing, so its set
-/// stays as it is, and a set left making only nothing goes.
-pub fn remove_from(list: &mut Vec<TableRow>, i: usize) {
-    if i >= list.len() {
-        return;
+    fn nothing(&self, c: f64) -> Self {
+        Self::of(&[
+            (
+                "destination_Type",
+                self.bits("destination_Type").to_string(),
+            ),
+            ("weenie_Class_Id", "0".into()),
+            ("stack_Size", "1".into()),
+            ("palette", "0".into()),
+            ("shade", decimal(c)),
+            ("try_To_Bond", "False".into()),
+        ])
     }
-    let Some(s) = sets(list)[i] else {
-        list.remove(i);
-        return;
-    };
-    let mut mine = members(list, s);
-    let last = is_last(list, s);
-    list.remove(i);
-    mine.remove(i);
-    let left: Vec<usize> = (0..list.len()).filter(|j| mine[*j]).collect();
-    if left.iter().all(|j| is_nothing(&list[*j])) {
-        for j in left.iter().rev() {
-            list.remove(*j);
-        }
-        return;
-    }
-    fill(list, mine, last);
-}
-
-/// `row` added to set `s` of `list`, after its last entry: it takes what the set makes nothing
-/// at, or when it makes nothing at nothing, an even share, the set's other entries made less
-/// likely to give it room.
-pub fn add_to_set(list: &mut Vec<TableRow>, s: usize, mut row: TableRow) {
-    let mut mine = members(list, s);
-    let last = is_last(list, s);
-    let made: Vec<usize> = (0..list.len())
-        .filter(|j| mine[*j] && !is_nothing(&list[*j]))
-        .collect();
-    let sum: f64 = made.iter().map(|j| chance(&list[*j])).sum();
-    let c = if 1.0 - sum > 1e-6 {
-        1.0 - sum
-    } else {
-        #[allow(clippy::cast_precision_loss)] // a set's few entries
-        let n = made.len() as f64;
-        for j in &made {
-            let scaled = chance(&list[*j]) * n / (n + 1.0);
-            list[*j].set("shade", decimal(scaled));
-        }
-        1.0 / (n + 1.0)
-    };
-    row.set("shade", decimal(c));
-    let at = made.last().map_or_else(
-        || mine.iter().rposition(|m| *m).map_or(list.len(), |e| e + 1),
-        |j| j + 1,
-    );
-    list.insert(at, row);
-    mine.insert(at, true);
-    fill(list, mine, last);
-}
-
-/// `row` added as a set of its own after the others, made always (100%); the last set before it
-/// is filled with nothing first, so it does not take the new one in.
-pub fn add_set(list: &mut Vec<TableRow>, mut row: TableRow) {
-    if let Some(s) = sets(list).iter().flatten().max().copied() {
-        let mine = members(list, s);
-        fill(list, mine, false);
-    }
-    row.set("shade", "1".into());
-    list.push(row);
-}
-
-/// Whether rows `a` and `b` of `list` may change places: both made always, or both of one set.
-#[must_use]
-pub fn may_swap(list: &[TableRow], a: usize, b: usize) -> bool {
-    let s = sets(list);
-    a < list.len() && b < list.len() && s[a] == s[b]
 }
 
 // -----------------------------------------------------------------------------------------------
 // what it spawns
 // -----------------------------------------------------------------------------------------------
-
-/// A generator entry's chance: always, or a step of the draw in a set.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Draw {
-    Always,
-    Chance { set: usize, step: f64 },
-}
-
-/// The draw a generator's running totals write, as the server reads them: each entry's step is
-/// its total less the one before it, a lower total starting a new set, -1 always.
-#[must_use]
-pub fn draws(totals: &[f64]) -> Vec<Draw> {
-    let mut last = 0.0f64;
-    let mut set = 0usize;
-    let mut seen = false;
-    totals
-        .iter()
-        .map(|t| {
-            if *t < 0.0 {
-                return Draw::Always;
-            }
-            if seen && *t < last {
-                last = 0.0;
-                set += 1;
-            }
-            seen = true;
-            let step = t - last;
-            last = *t;
-            Draw::Chance { set, step }
-        })
-        .collect()
-}
-
-/// The running totals that write `d`: each set's steps added up in turn, -1 always.
-#[must_use]
-pub fn totals(d: &[Draw]) -> Vec<f64> {
-    let mut sum = 0.0;
-    let mut set = None;
-    d.iter()
-        .map(|x| match x {
-            Draw::Always => -1.0,
-            Draw::Chance { set: s, step } => {
-                if set != Some(*s) {
-                    sum = 0.0;
-                    set = Some(*s);
-                }
-                sum += step;
-                sum
-            }
-        })
-        .collect()
-}
-
-/// Each entry's share of the draw, in percent (`None` for always).
-#[must_use]
-pub fn percents(d: &[Draw]) -> Vec<Option<f64>> {
-    let total: f64 = d
-        .iter()
-        .map(|x| match x {
-            Draw::Chance { step, .. } => *step,
-            Draw::Always => 0.0,
-        })
-        .sum();
-    d.iter()
-        .map(|x| match x {
-            Draw::Always => None,
-            Draw::Chance { step, .. } => Some(if total > 0.0 {
-                step / total * 100.0
-            } else {
-                0.0
-            }),
-        })
-        .collect()
-}
 
 /// When a generator's entry is made again: once what it made is gone (destroyed or picked up,
 /// which the server takes alike, as it does a row that says neither), or when it dies; else a
@@ -669,239 +393,26 @@ impl Again {
     }
 }
 
-/// A change of a generator's draw that is not made: one of its sets would read back as part of
-/// the set before it (its first entry as likely as all of that set), and the server would draw
-/// the two as one, at other shares than those set.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct JoinsSets {
-    /// The set that would join the one before it, and that one, counted from 1.
-    pub set: usize,
-    pub before: usize,
-}
-
-/// `d`'s sets numbered from 0 in the order they come, one left empty gone.
-fn compact(d: &mut [Draw]) {
-    let mut seen: Vec<usize> = Vec::new();
-    for x in d.iter_mut() {
-        if let Draw::Chance { set, .. } = x {
-            let at = seen.iter().position(|s| s == set).unwrap_or_else(|| {
-                seen.push(*set);
-                seen.len() - 1
-            });
-            *set = at;
-        }
-    }
-}
-
-/// Whether `d` (its sets numbered in order) reads back as written: each set's first step below
-/// what the set before it adds up to.
-///
-/// # Errors
-/// The first set that would read back as part of the one before it.
-fn readable(d: &[Draw]) -> Result<(), JoinsSets> {
-    let mut sums: Vec<f64> = Vec::new();
-    let mut firsts: Vec<f64> = Vec::new();
-    for x in d {
-        if let Draw::Chance { set, step } = x {
-            if sums.len() <= *set {
-                sums.resize(set + 1, 0.0);
-                firsts.resize(set + 1, *step);
-            }
-            sums[*set] += step;
-        }
-    }
-    match (1..sums.len()).find(|s| firsts[*s] >= sums[s - 1] - 1e-6) {
-        Some(s) => Err(JoinsSets {
-            set: s + 1,
-            before: s,
-        }),
-        None => Ok(()),
-    }
-}
-
-/// `next` written over `d` when it reads back as written, its sets numbered in order.
-///
-/// # Errors
-/// A set of `next` that would read back as part of the one before it; `d` is as it was.
-fn commit(d: &mut Vec<Draw>, mut next: Vec<Draw>) -> Result<(), JoinsSets> {
-    compact(&mut next);
-    readable(&next)?;
-    *d = next;
-    Ok(())
-}
-
-/// The total of `d`'s steps, or 1 for none: what new steps add up to.
-fn scale_of(d: &[Draw]) -> f64 {
-    let t: f64 = d
-        .iter()
-        .map(|x| match x {
-            Draw::Chance { step, .. } => *step,
-            Draw::Always => 0.0,
-        })
-        .sum();
-    if t > 0.0 {
-        t
-    } else {
-        1.0
-    }
-}
-
-/// Entry `i` of `d` given share `percent` of the draw; the others keep their shares among them
-/// in the rest. An entry made always joins the set of the entry before it.
-///
-/// # Errors
-/// A set that would then read back as part of the one before it; nothing is changed.
-pub fn set_share(d: &mut Vec<Draw>, i: usize, percent: f64) -> Result<(), JoinsSets> {
-    if i >= d.len() {
-        return Ok(());
-    }
-    let mut next = d.clone();
-    let p = percent.clamp(0.0, 100.0);
-    let scale = scale_of(&next);
-    let shares = percents(&next);
-    let old = shares[i].unwrap_or(0.0);
-    let others: Vec<usize> = (0..next.len())
-        .filter(|j| *j != i && shares[*j].is_some())
-        .collect();
-    let set = match next[i] {
-        Draw::Chance { set, .. } => set,
-        Draw::Always => (0..i)
-            .rev()
-            .find_map(|j| match next[j] {
-                Draw::Chance { set, .. } => Some(set),
-                Draw::Always => None,
-            })
-            .or_else(|| {
-                (i + 1..next.len()).find_map(|j| match next[j] {
-                    Draw::Chance { set, .. } => Some(set),
-                    Draw::Always => None,
-                })
-            })
-            .unwrap_or(0),
-    };
-    #[allow(clippy::cast_precision_loss)] // a generator's few entries
-    let n = others.len() as f64;
-    for j in &others {
-        let q = shares[*j].unwrap_or(0.0);
-        let new = if old < 100.0 - 1e-9 {
-            q * (100.0 - p) / (100.0 - old)
-        } else {
-            (100.0 - p) / n
-        };
-        if let Draw::Chance { step, .. } = &mut next[*j] {
-            *step = new / 100.0 * scale;
-        }
-    }
-    next[i] = Draw::Chance {
-        set,
-        step: p / 100.0 * scale,
-    };
-    commit(d, next)
-}
-
-/// Entry `i` of `d` made always; the others' shares grow to fill the draw.
-///
-/// # Errors
-/// As [`set_share`].
-pub fn set_always(d: &mut Vec<Draw>, i: usize) -> Result<(), JoinsSets> {
-    let mut next = d.clone();
-    if let Some(x) = next.get_mut(i) {
-        *x = Draw::Always;
-    }
-    commit(d, next)
-}
-
-/// A new entry at the end of `d`: the whole draw when it has no other by chance, else an even
-/// share, in the last set.
-///
-/// # Errors
-/// As [`set_share`].
-pub fn add_draw(d: &mut Vec<Draw>) -> Result<(), JoinsSets> {
-    let chances = d
-        .iter()
-        .filter(|x| matches!(x, Draw::Chance { .. }))
-        .count();
-    let set = d
-        .iter()
-        .rev()
-        .find_map(|x| match x {
-            Draw::Chance { set, .. } => Some(*set),
-            Draw::Always => None,
-        })
-        .unwrap_or(0);
-    let mut next = d.clone();
-    next.push(Draw::Chance {
-        set,
-        step: if chances == 0 { 1.0 } else { 0.0 },
-    });
-    if chances > 0 {
-        #[allow(clippy::cast_precision_loss)] // a generator's few entries
-        let even = 100.0 / (chances as f64 + 1.0);
-        let i = next.len() - 1;
-        set_share(&mut next, i, even)?;
-    }
-    commit(d, next)
-}
-
-/// Entry `i` of `d` taken away; the others' shares grow to fill the draw.
-///
-/// # Errors
-/// As [`set_share`].
-pub fn remove_draw(d: &mut Vec<Draw>, i: usize) -> Result<(), JoinsSets> {
-    let mut next = d.clone();
-    if i < next.len() {
-        next.remove(i);
-    }
-    commit(d, next)
-}
-
-/// Entries `a` and `b` of `d` changed places.
-///
-/// # Errors
-/// As [`set_share`].
-pub fn swap_draws(d: &mut Vec<Draw>, a: usize, b: usize) -> Result<(), JoinsSets> {
-    let mut next = d.clone();
-    if a < next.len() && b < next.len() {
-        next.swap(a, b);
-    }
-    commit(d, next)
-}
-
-/// Which set each entry of `d` is drawn in, counted from 0 (`None`: made always), and each set's
-/// share of the draw in all, in percent.
-#[must_use]
-pub fn set_shares(d: &[Draw]) -> (Vec<Option<usize>>, Vec<f64>) {
-    let shares = percents(d);
-    let mut totals: Vec<f64> = Vec::new();
-    let of: Vec<Option<usize>> = d
-        .iter()
-        .zip(&shares)
-        .map(|(x, p)| match x {
-            Draw::Chance { set, .. } => {
-                if totals.len() <= *set {
-                    totals.resize(set + 1, 0.0);
-                }
-                totals[*set] += p.unwrap_or(0.0);
-                Some(*set)
-            }
-            Draw::Always => None,
-        })
-        .collect();
-    (of, totals)
-}
-
 // -----------------------------------------------------------------------------------------------
 // spells
 // -----------------------------------------------------------------------------------------------
 
-/// The chance, in percent, a creature casts a spell its book writes at `probability`.
+/// The chance, in percent, a creature casts a spell its book writes at `probability`: what it has
+/// over 2, else what the server says of such a page in `schema`; `None` where that says nothing.
 #[must_use]
-pub fn cast_chance(probability: f64) -> f64 {
-    if probability > 2.0 {
-        (probability - 2.0) * 100.0
+pub fn cast_chance(probability: f64, schema: Option<&Schema>) -> Option<f64> {
+    let chance = if probability > 2.0 {
+        casting_likelihood(probability)
     } else {
-        probability
-    }
+        Pages::read(&schema?.spell_pages).map(|p| p.chance(probability))
+    };
+    chance.map(|p| p * 100.0)
+}
+
+/// Whether a creature's spell book writes `probability` in an old form.
+#[must_use]
+pub fn is_old_form(probability: f64) -> bool {
+    probability < 2.0
 }
 
 /// What a creature's spell book writes for a chance of `percent` to cast.
@@ -940,6 +451,18 @@ pub fn percent_typed(typed: &str) -> Option<f64> {
 /// What was typed as a whole number, as it is written.
 fn whole_typed(typed: &str) -> Option<String> {
     typed.trim().parse::<i64>().ok().map(|n| n.to_string())
+}
+
+/// What a number starts at when what it comes to was typed, a whole number, as it is written; why
+/// not, when more is added to it already.
+fn start_typed(
+    sum: &super::sums::Sum,
+    typed: &str,
+    t: &crate::text::Table,
+) -> Result<String, String> {
+    let start = typed.parse().ok().and_then(|total| sum.start(total));
+    let less = || t.fill("collections.total_less", &[("added", &sum.added())]);
+    start.map(|n| n.to_string()).ok_or_else(less)
 }
 
 /// What was typed as a decimal, as it is written.
@@ -1098,10 +621,22 @@ pub fn attribute_words(doc: &SqlDoc, t: &crate::text::Table) -> String {
     levels_words(doc, ATTRIBUTES, ATTRIBUTE_NAMES, t)
 }
 
-/// The words of `doc`'s vitals: each one's name and starting most.
+/// The words of `doc`'s vitals: each one's name and most, with what of it is its own where `sums`
+/// says that its attributes add to it.
 #[must_use]
-pub fn vital_words(doc: &SqlDoc, t: &crate::text::Table) -> String {
-    levels_words(doc, VITALS, VITAL_NAMES, t)
+pub fn vital_words(doc: &SqlDoc, sums: &super::sums::Sums, t: &crate::text::Table) -> String {
+    let rows = rows_of(doc, VITALS);
+    let words = VITAL_NAMES.iter().filter_map(|(ty, key)| {
+        let r = rows
+            .iter()
+            .find(|r| r.number("type") == Some(f64::from(*ty)))?;
+        let most = match sums.vital(*ty, Some(r)) {
+            Some(sum) => sum.words(t),
+            None => content::bare(r.get("init_Level")?),
+        };
+        Some(format!("{} {most}", t.get(&format!("fields.{key}"))))
+    });
+    words.collect::<Vec<_>>().join(", ")
 }
 
 /// How tall a picker's row of a weenie stands: its picture's height.
@@ -1152,22 +687,6 @@ fn create_row(list: Drill, treasure: bool, written: &str) -> TableRow {
         ("shade", "0".into()),
         ("try_To_Bond", "False".into()),
     ])
-}
-
-/// Rows `a` and `b` of `list` changed places (both made always, or of one set), the set closing
-/// where it did.
-pub fn reorder(list: &mut [TableRow], a: usize, b: usize) {
-    if !may_swap(list, a, b) {
-        return;
-    }
-    let s = sets(list)[a];
-    list.swap(a, b);
-    if let Some(s) = s {
-        if !is_last(list, s) {
-            let mine = members(list, s);
-            close(list, &mine);
-        }
-    }
 }
 
 /// A picker's popout: it stays open while its search is clicked into and typed in, and closes on
@@ -1486,7 +1005,7 @@ impl EditorApp {
                         }
                         match set_of[i] {
                             Some(_) => {
-                                let now = percent_words(chance(r) * 100.0);
+                                let now = percent_words(r.chance() * 100.0);
                                 let (list, write, refused, tt) =
                                     (Rc::clone(&list), write.clone(), refused.clone(), t.clone());
                                 ui.horizontal(|ui| {
@@ -2082,8 +1601,9 @@ impl EditorApp {
                         ui.weak(id.map(|n| n.to_string()).unwrap_or_default());
                     });
                     if creature {
-                        let now =
-                            percent_words(cast_chance(r.number("probability").unwrap_or(2.0)));
+                        let written = r.number("probability").unwrap_or(2.0);
+                        let chance = cast_chance(written, self.schema.as_ref());
+                        let now = percent_words(chance.unwrap_or(written));
                         let (rows, refused) = (Rc::clone(&rows), refused.clone());
                         ui.horizontal(|ui| {
                             self.field(
@@ -2098,7 +1618,13 @@ impl EditorApp {
                                 },
                                 out,
                             );
-                            ui.weak("%");
+                            if chance.is_some() {
+                                ui.weak("%");
+                            }
+                            if is_old_form(written) {
+                                ui.weak(t.get("collections.old_form"))
+                                    .on_hover_text(t.get("collections.old_form_tip"));
+                            }
                         });
                     } else {
                         ui.label("");
@@ -2217,8 +1743,8 @@ impl EditorApp {
             });
     }
 
-    /// Weenie `w`'s vitals: each one's starting most and what it has now, a row added for one it
-    /// has none of (starting full).
+    /// Weenie `w`'s vitals: what each one's most starts at and comes to with what the attributes
+    /// add, either typed, and what it has now. A row is added for one it has none of.
     pub(super) fn vitals_editor(
         &mut self,
         ui: &mut egui::Ui,
@@ -2229,12 +1755,16 @@ impl EditorApp {
         let t = self.text.table();
         let rows = Rc::new(rows_of(doc, VITALS));
         let refused = t.get("messages.not_a_value").to_owned();
+        let sums = self.sums(doc);
         egui::Grid::new(("vitals", w.clone()))
-            .num_columns(3)
+            .num_columns(4)
             .spacing([10.0, 4.0])
             .show(ui, |ui| {
                 ui.label("");
-                ui.weak(t.get("collections.vital_most"));
+                ui.weak(t.get("collections.start"))
+                    .on_hover_text(t.get("collections.start_tip"));
+                ui.weak(t.get("collections.vital_most"))
+                    .on_hover_text(t.get("collections.total_tip"));
                 ui.weak(t.get("collections.vital_now"));
                 ui.end_row();
                 for (ty, key) in VITAL_NAMES {
@@ -2242,11 +1772,25 @@ impl EditorApp {
                         .iter()
                         .position(|r| r.number("type") == Some(f64::from(*ty)));
                     ui.label(t.get(&format!("fields.{key}")));
-                    for (column, part) in [("init_Level", "base"), ("current_Level", "now")] {
-                        let now = at
-                            .and_then(|i| rows[i].get(column))
-                            .map(content::bare)
-                            .unwrap_or_default();
+                    let sum = sums.vital(*ty, at.map(|i| &rows[i]));
+                    for (column, part) in [
+                        ("init_Level", "base"),
+                        ("init_Level", "total"),
+                        ("current_Level", "now"),
+                    ] {
+                        let sum = sum.filter(|_| part == "total");
+                        if part == "total" && sum.is_none() {
+                            ui.label("");
+                            continue;
+                        }
+                        let now = match sum {
+                            Some(sum) => sum.total.to_string(),
+                            None => at
+                                .and_then(|i| rows[i].get(column))
+                                .map(content::bare)
+                                .unwrap_or_default(),
+                        };
+                        let t = t.clone();
                         let (rows, refused) = (Rc::clone(&rows), refused.clone());
                         let comment = self.row_name("Vital", *ty);
                         let ty = *ty;
@@ -2257,8 +1801,13 @@ impl EditorApp {
                             &now,
                             60.0,
                             move |v| {
-                                let Some(n) = whole_typed(&v) else {
+                                let Some(typed) = whole_typed(&v) else {
                                     return FormEdit::Refused(refused);
+                                };
+                                let n = match sum.map(|s| start_typed(&s, &typed, &t)) {
+                                    Some(Ok(start)) => start,
+                                    Some(Err(why)) => return FormEdit::Refused(why),
+                                    None => typed.clone(),
                                 };
                                 let mut new = rows.to_vec();
                                 match at {
@@ -2266,10 +1815,10 @@ impl EditorApp {
                                     None => {
                                         let mut row = TableRow::of(&[
                                             ("type", ty.to_string()),
-                                            ("init_Level", n.clone()),
+                                            ("init_Level", n),
                                             ("level_From_C_P", "0".into()),
                                             ("c_P_Spent", "0".into()),
-                                            ("current_Level", n),
+                                            ("current_Level", typed),
                                         ]);
                                         row.comment = comment;
                                         let place = new
@@ -2294,8 +1843,8 @@ impl EditorApp {
             });
     }
 
-    /// Weenie `w`'s skills: each by name, how trained and its level; taken away, and added from
-    /// the skills it lacks.
+    /// Weenie `w`'s skills: each by name, how trained, what it starts at and what it comes to with
+    /// what the attributes add, either typed; taken away, and added from the skills it lacks.
     #[allow(clippy::too_many_lines)]
     pub(super) fn skills_editor(
         &mut self,
@@ -2317,13 +1866,17 @@ impl EditorApp {
         // The names in a column as wide as the longest a skill usually has, whatever skills
         // the weenie has.
         let name_width = super::seen::widest(ui, [super::seen::LONGEST_SKILL]);
+        let sums = self.sums(doc);
         egui::Grid::new(("skills", w.clone()))
-            .num_columns(4)
+            .num_columns(5)
             .spacing([10.0, 4.0])
             .show(ui, |ui| {
                 ui.weak(t.get("collections.skill"));
                 ui.weak(t.get("collections.training"));
-                ui.weak(t.get("collections.level"));
+                ui.weak(t.get("collections.start"))
+                    .on_hover_text(t.get("collections.start_tip"));
+                ui.weak(t.get("collections.total"))
+                    .on_hover_text(t.get("collections.total_tip"));
                 ui.label("");
                 ui.end_row();
                 for (i, r) in rows.iter().enumerate() {
@@ -2382,6 +1935,30 @@ impl EditorApp {
                         },
                         out,
                     );
+                    if let Some(sum) = sums.skill(ty, r) {
+                        let (rows, refused, t) = (Rc::clone(&rows), refused.clone(), t.clone());
+                        self.field(
+                            ui,
+                            w,
+                            &format!("skill:{ty}:total"),
+                            &sum.total.to_string(),
+                            50.0,
+                            move |v| {
+                                let Some(typed) = whole_typed(&v) else {
+                                    return FormEdit::Refused(refused);
+                                };
+                                match start_typed(&sum, &typed, &t) {
+                                    Ok(start) => {
+                                        cell_edit(SKILLS, &rows, i, "init_Level", Some(start), "")
+                                    }
+                                    Err(why) => FormEdit::Refused(why),
+                                }
+                            },
+                            out,
+                        );
+                    } else {
+                        ui.label("");
+                    }
                     let x = ui.small_button("×");
                     self.editor
                         .row_buttons
@@ -2740,6 +2317,8 @@ impl EditorApp {
 #[cfg(test)]
 mod tests {
     //! Behaviour: none (tooling: the world editor's lists of a weenie's rows)
+    use lyceum_annals::odds::sets::TooLikely;
+
     use super::*;
 
     fn row(d: u32, class: u32, shade: f64) -> TableRow {
@@ -2767,7 +2346,12 @@ mod tests {
 
     fn chances(list: &[TableRow]) -> Vec<(u32, f64)> {
         list.iter()
-            .map(|r| (r.bits("weenie_Class_Id"), (chance(r) * 1e4).round() / 100.0))
+            .map(|r| {
+                (
+                    r.bits("weenie_Class_Id"),
+                    (r.chance() * 1e4).round() / 100.0,
+                )
+            })
             .collect()
     }
 
@@ -3094,10 +2678,21 @@ mod tests {
 
     #[test]
     fn a_creatures_spell_chance_is_read_and_written_as_the_server_reads_it() {
-        assert!((cast_chance(2.05) - 5.0).abs() < 1e-9);
-        assert!((cast_chance(2.0) - 2.0).abs() < 1e-9);
+        let says = r#"{ "spell_pages": { "two": 0.02, "below": 0.01 } }"#;
+        let says = Schema::read(says).unwrap();
+        let percent = |written| cast_chance(written, Some(&says)).unwrap();
+        for (written, shall) in [(2.05, 5.0), (2.0, 2.0), (1.06, 1.06), (0.0, 0.0)] {
+            assert!((percent(written) - shall).abs() < 1e-9, "{written}");
+        }
+        assert!(is_old_form(1.06) && !is_old_form(2.0));
+        // A server that doesn't say what it makes of a page has only those over 2 told.
+        for schema in [None, Some(&Schema::default())] {
+            assert!((cast_chance(2.05, schema).unwrap() - 5.0).abs() < 1e-9);
+            assert_eq!(cast_chance(2.0, schema), None);
+            assert_eq!(cast_chance(1.06, schema), None);
+        }
         assert!((cast_probability(5.0) - 2.05).abs() < 1e-9);
-        assert!((cast_chance(cast_probability(30.0)) - 30.0).abs() < 1e-9);
+        assert!((percent(cast_probability(30.0)) - 30.0).abs() < 1e-9);
         assert_eq!(cast_probability(0.0), 0.0);
         assert_eq!(decimal(2.05), "2.05");
         assert_eq!(decimal(1.0), "1");

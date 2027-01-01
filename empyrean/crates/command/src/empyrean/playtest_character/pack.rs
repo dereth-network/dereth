@@ -22,7 +22,7 @@ use super::gear::Worn;
 const MISSILE_WEAPON: u32 = 0x0040_0000;
 
 /// One of class `class` made, `count` of it in stacks where it stacks: each stack an object.
-fn made(w: &mut World, class: u32, count: u32) -> Result<Vec<WorldObject>, String> {
+pub(crate) fn made(w: &mut World, class: u32, count: u32) -> Result<Vec<WorldObject>, String> {
     let weenie = w
         .content
         .get_cached_weenie(class)

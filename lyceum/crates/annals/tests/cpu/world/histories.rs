@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use lyceum_annals::repository::lineage;
+use lyceum_annals::timeline::Seen;
 use lyceum_annals::work::{Act, What};
 use lyceum_annals::{Annals, Ask, Draft, NameId, Read, Reason, Schema, Sure, Timeline, View, Work};
 
@@ -102,9 +103,79 @@ fn world(s: &Scratch) -> Annals {
 fn open(s: &Scratch, schema: &str) -> Annals {
     let lineage = lineage(&s.path().join("world.toml")).unwrap();
     let schema = Schema::of_text(schema).unwrap();
-    let a = Annals::open(&lineage, schema, None, &|_| Err("not kept".to_owned())).unwrap();
+    let a = Annals::open(&lineage, schema, None, &|_| Err("not kept".into())).unwrap();
     assert!(a.problems.is_empty(), "{:?}", a.problems);
     a
+}
+
+/// Two months, each with these rows.
+fn months(s: &Scratch, rows: [&str; 2], schema: &str) -> Annals {
+    drop(world(s));
+    s.put("base/rows.toml", rows[0]);
+    s.put("patches/2001-01-next/packs/own/rows.toml", rows[1]);
+    open(s, schema)
+}
+
+#[test]
+fn what_the_game_notes_for_itself_in_a_table_is_no_change_of_it() {
+    const NOTES: &str = r#"{ "rows": { "thing": { "item": "thing {id}", "file": "thing/{id:03}.toml",
+        "key": ["id"], "fields": { "id": "int" }, "maps": { "skill": { "key": "text",
+        "value": { "fields": { "own": "int", "used": "float" } } } } } }, "noted": ["used"] }"#;
+    let s = Scratch::new("notes");
+    let was = "[[thing]]\nid = 1\nskill.Run = { own = 5, used = 7.5 }\nskill.Jump = { own = 6, used = 7.5 }\n\
+               [[thing]]\nid = 2\nskill.Run = { own = 5, used = 7.5 }\n";
+    let now = "[[thing]]\nid = 1\nskill.Run = { own = 5 }\nskill.Jump = { own = 8 }\n\
+               [[thing]]\nid = 2\nskill.Run = { own = 5, used = 9.5 }\n";
+    let a = months(&s, [was, now], NOTES);
+    let life = |item: &str| Timeline::of(&a, a.item(item).unwrap(), 1);
+    // Only what was learnt is told of, and where nothing was the thing is as it was.
+    let (one, jump) = (life("thing 1"), a.name_id("skill.Jump").unwrap());
+    let names: Vec<_> = one.changed(1).iter().map(|c| c.0).collect();
+    assert_eq!(names, [jump]);
+    let moments = one.moments(None);
+    assert_eq!(
+        moments[1].turns.iter().map(|t| t.0).collect::<Vec<_>>(),
+        [jump]
+    );
+    let (two, item) = (life("thing 2"), a.item("thing 2").unwrap());
+    assert_eq!(two.standing(1), Seen::Earlier(0));
+    assert_eq!(Seen::of(&a, item, 1), Seen::Earlier(0));
+    assert_eq!(two.moments(None).len(), 1);
+    // The rows say it still.
+    let run = two.at(a.name_id("skill.Run").unwrap(), 1).unwrap();
+    let says = a.value(run.value.unwrap()).to_toml().to_string();
+    assert!(says.contains("9.5"), "{says}");
+}
+
+#[test]
+fn a_world_is_read_again_when_rows_read_otherwise_and_not_when_words_do() {
+    let s = Scratch::new("reads");
+    drop(world(&s));
+    let cache = s.path().join("kept");
+    let opened = |schema: &str| {
+        let lineage = lineage(&s.path().join("world.toml")).unwrap();
+        let schema = Schema::of_text(schema).unwrap();
+        let none = |_: &_| Err("not kept".into());
+        let a = Annals::open(&lineage, schema, Some(&cache), &none).unwrap();
+        assert!(a.problems.is_empty(), "{:?}", a.problems);
+        (a.opening.compiled, a.layers.len())
+    };
+    let (read, layers) = opened(SCHEMA);
+    assert!(read >= layers);
+    assert_eq!(opened(SCHEMA).0, 0);
+    // What a kind is called, and what its fields are.
+    let words = SCHEMA.replacen(
+        "{ \"rows\"",
+        "{ \"kinds\": { \"thing\": \"odd thing\" }, \"rows\"",
+        1,
+    );
+    let words = words.replacen("\"b\": \"int\"", "\"b\": \"float\", \"c\": \"text\"", 1);
+    assert_ne!(words, SCHEMA);
+    assert_eq!(opened(&words).0, 0);
+    // A table of theirs that folds key by key.
+    let folds = SCHEMA.replacen("\"key\": [", "\"maps\": { \"m\": {} }, \"key\": [", 1);
+    assert_ne!(folds, SCHEMA);
+    assert_eq!(opened(&folds).0, read);
 }
 
 #[test]
@@ -181,6 +252,7 @@ fn things_are_found_by_the_reason_a_month_gives_for_them() {
         ..Act::default()
     };
     work.act_on(&a, act).unwrap();
+    assert_eq!(found(&work, "is:removed why:letter", 1), ["thing 2"]);
     assert_eq!(found(&work, "is:out why:letter", 1), ["thing 2"]);
     assert_eq!(found(&work, "why:letter", 0), none);
 }

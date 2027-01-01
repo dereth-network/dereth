@@ -1,0 +1,38 @@
+[package]
+name = "lyceum-looks"
+description = "How a weenie looks and moves, for whatever shows one: what it is drawn as, what it can wear and do, and pictures of it drawn off screen by the client's own renderer."
+version = "0.3.10" # Lyceum's own version, shared by its crates (not the workspace's)
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+autotests = false
+
+# The device backends, forwarded as the editor forwards them. Without one the crate still builds, and
+# says that it can't draw.
+[features]
+vulkan = ["dereth-render/vulkan", "dereth-scene/vulkan"]
+wgpu = ["dereth-render/wgpu", "dereth-scene/wgpu"]
+d3d12 = ["dereth-render/d3d12", "dereth-scene/d3d12"]
+
+[dependencies]
+# The tables of a look, read from the data files.
+lyceum-foundry.workspace = true
+dereth-dat.workspace = true
+dereth-assets.workspace = true
+dereth-primitives.workspace = true
+# What a look is made from, and a description description on the parts of a body that moves.
+dereth-rules.workspace = true
+dereth-animation.workspace = true
+dereth-client-runtime.workspace = true
+dereth-world-data.workspace = true
+# The client's own previews, the light they have, and the device under them.
+dereth-scene.workspace = true
+# A body's skin, hair and face, as they are while a character is made.
+dereth-chargen.workspace = true
+dereth-world-render.workspace = true
+dereth-render.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

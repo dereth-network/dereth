@@ -236,7 +236,14 @@ pub const GATES: &[Gate] = &[
             "dereth-art",
             "dereth-ac2-convert",
             "lyceum-annals",
+            "lyceum-dats",
+            "lyceum-desk",
             "lyceum-foundry",
+            "lyceum-looks",
+            "lyceum-play",
+            "lyceum-stage",
+            "lyceum-widgets",
+            "lyceum-window",
             "lyceum-cli",
         ],
         harnesses: &[],
@@ -378,12 +385,17 @@ fn tier_features(krate: &str) -> &'static [&'static str] {
         // Look's are built only with `remaster`.
         "dereth-scene" => &["retail-dats", "vulkan", "remaster"],
         "dereth-client-shell" => &["retail-dats", "vulkan"],
+        // What draws a look is built only with a backend.
+        "lyceum-looks" => &["vulkan"],
         // dereth-physics's trace recorder and the tests of it are built with `trace`.
         "dereth-physics" => &["retail-dats", "trace"],
         "dereth-animation"
         | "dereth-art"
         | "dereth-ac2-convert"
+        | "lyceum-desk"
         | "lyceum-foundry"
+        | "lyceum-stage"
+        | "lyceum-window"
         | "dereth-assets"
         | "dereth-scenery"
         | "dereth-audio"
@@ -415,7 +427,7 @@ fn tier_features(krate: &str) -> &'static [&'static str] {
     }
 }
 
-/// **The two crates whose `gpu` test binary must not run in parallel with itself**, and their test
+/// **The crates whose `gpu` test binary must not run in parallel with itself**, and their test
 /// targets split so the gate can hand that one binary `--test-threads=1`.
 ///
 /// A `gpu` module stands up a real Vulkan device. All of a crate's `gpu` tests share one binary,
@@ -444,6 +456,8 @@ fn serialised_gpu_split(krate: &str) -> Option<(&'static [&'static str], &'stati
         "dereth-client" => Some((&["--lib", "--bins"], &["cpu", "dat", "gpu"])),
         "lyceum-editor" => Some((&["--lib", "--bins"], &["cpu", "gpu"])),
         "dereth-render" => Some((&["--lib", "--examples"], &["cpu", "gpu"])),
+        "lyceum-desk" => Some((&["--lib", "--examples"], &["cpu", "gpu"])),
+        "lyceum-stage" => Some((&["--lib", "--examples"], &["cpu", "dat", "gpu"])),
         _ => None,
     }
 }
@@ -1167,6 +1181,10 @@ mod tests {
                 "{krate}'s gpu binary is gated on `vulkan`, so the gate must pass it"
             );
         }
+        for krate in ["lyceum-desk", "lyceum-stage"] {
+            let (_, binaries) = serialised_gpu_split(krate).expect("a crate with a gpu binary");
+            assert_eq!(declared_test_binaries(krate), binaries);
+        }
         // Negative control: no other crate is split, so every other gate runs exactly the one
         // command it always ran.
         for krate in ["dereth-ui", "dereth-physics", "dereth-dat", "xtask"] {
@@ -1425,6 +1443,8 @@ mod tests {
             device(Threads::Serial),
             vec![
                 "test --profile test-release -p dereth-render --features retail-dats,vulkan --test gpu -- --test-threads=1",
+                "test --profile test-release -p lyceum-desk --features retail-dats --test gpu -- --test-threads=1",
+                "test --profile test-release -p lyceum-stage --features retail-dats --test gpu -- --test-threads=1",
                 "test --profile test-release -p dereth-client --features retail-dats,vulkan --test gpu -- --test-threads=1",
                 "test --profile test-release -p lyceum-editor --features retail-dats,vulkan --test gpu -- --test-threads=1",
             ]
@@ -1433,6 +1453,8 @@ mod tests {
             device(Threads::Sharded),
             vec![
                 "test --profile test-release -p dereth-render --features retail-dats,vulkan --test gpu -- --test-threads=1",
+                "test --profile test-release -p lyceum-desk --features retail-dats --test gpu -- --test-threads=1",
+                "test --profile test-release -p lyceum-stage --features retail-dats --test gpu -- --test-threads=1",
                 "xtask sweep --shard-binary dereth-client:gpu",
                 "test --profile test-release -p lyceum-editor --features retail-dats,vulkan --test gpu -- --test-threads=1",
             ],

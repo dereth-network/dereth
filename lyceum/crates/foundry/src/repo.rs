@@ -91,8 +91,9 @@ impl Dialect for Repository {
     const GAME: &'static str = dereth_pack::DEFAULT_GAME;
     const PRODUCT: &'static str = "Lyceum";
     const BUILD_COMMAND: &'static str = "empyrean-import world build";
-    const ITEM_FORMS: &'static str = "an item as the world's rows name it";
+    const ITEM_FORMS: &'static str = "<kind> <name>, such as weenie 654";
     const NAMES_LINEAGE: bool = true;
+    const READS_RESTORES: bool = false;
     type Kind = RepoKind;
     type Era = EraId;
 

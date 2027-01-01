@@ -1,6 +1,7 @@
 //! The editor's window: its world view, its tools and their handles, brushes and browsers, its
 //! panels and their layout, the weenie form, and playtests drawn in the world view.
 
+mod content;
 mod window;
 
 pub(crate) use window::{

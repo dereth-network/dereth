@@ -32,7 +32,10 @@ use crate::error::AssetError;
 use crate::geometry::{Animation, CellStruct, Environment, GfxObj, Setup};
 use crate::hook::{AnimHook, HookData};
 use crate::material::{pre_tod_image_format, PFID_CUSTOM_B8G8R8, PFID_INDEX16, PFID_P8};
-use crate::motion::{GfxObjDegradeInfo, MotionData, MotionTable, PhysicsScript};
+use crate::motion::{
+    ClothingTable, GfxObjDegradeInfo, MotionData, MotionTable, MotionTableOrder, PhysicsScript,
+    CLASSIC_PALETTE_SCALE,
+};
 use crate::region::{
     GameTime, LandDefs, LandSurf, Region, RegionMisc, SkyInfo, LAND_HEIGHT_TABLE_LEN,
 };
@@ -44,7 +47,7 @@ use crate::world::{
     BuildInfo, BuildingPortal, CellLandblock, CellPortal, EnvCell, LandblockInfo, ObjectEntry,
     ParticleEmitterInfo, LANDBLOCK_BYTES,
 };
-use crate::{RenderSurface, SoundTable, Surface, SurfaceTexture, Wave};
+use crate::{Palette, PaletteSet, RenderSurface, SoundTable, Surface, SurfaceTexture, Wave};
 
 /// A record being written, little-endian, as the files are.
 #[derive(Default)]
@@ -120,6 +123,20 @@ impl Out {
     }
     fn id(&mut self, v: DataId) {
         self.u32(v.raw());
+    }
+    /// A table's header: how many entries it has, and the buckets a reader sorts them into.
+    fn table_header(&mut self, count: usize, buckets: u32) -> Result<(), AssetError> {
+        let half = |n: usize| u16::try_from(n).ok();
+        let buckets = usize::try_from(buckets).ok().and_then(half);
+        let (Some(n), Some(buckets)) = (half(count), buckets) else {
+            return Err(AssetError::Unsupported {
+                what: "table of more than 65,535 entries",
+                value: u32::try_from(count).unwrap_or(u32::MAX),
+            });
+        };
+        self.u16(n);
+        self.u16(if n > 0 { buckets.max(1) } else { buckets });
+        Ok(())
     }
     /// A count the format stores in 32 bits.
     fn count(&mut self, n: usize) {
@@ -421,6 +438,123 @@ impl Surface {
             EraId::Eor | EraId::NewDereth => Ok(self.encode()),
         }
     }
+}
+
+impl Palette {
+    /// The `0x04` record: the id, then the count and the colors.
+    #[must_use]
+    pub fn encode(&self) -> Vec<u8> {
+        let mut o = Out(Vec::with_capacity(8 + self.colors_argb.len() * 4));
+        o.id(self.id);
+        o.count(self.colors_argb.len());
+        for c in &self.colors_argb {
+            o.u32(*c);
+        }
+        o.0
+    }
+}
+
+impl PaletteSet {
+    /// The `0x0F` record: the id, then the count and the palettes, in the order a shade runs
+    /// through them.
+    #[must_use]
+    pub fn encode(&self) -> Vec<u8> {
+        let mut o = Out(Vec::with_capacity(8 + self.palette_ids.len() * 4));
+        o.id(self.id);
+        o.count(self.palette_ids.len());
+        for p in &self.palette_ids {
+            o.id(*p);
+        }
+        o.0
+    }
+}
+
+impl ClothingTable {
+    /// The `0x10` record. The files list the entries of a table by the bucket each falls in (its
+    /// key by the bucket count), and those of one bucket in no order a reader can tell; here they
+    /// are by key.
+    ///
+    /// # Errors
+    /// [`AssetError::Unsupported`] for more bodies or color schemes than the header counts.
+    pub fn encode(&self) -> Result<Vec<u8>, AssetError> {
+        self.encode_scaled(1)
+    }
+
+    /// The record in the layout of the files of `era`. Before Throne of Destiny a range counts the
+    /// colors of a palette of 256, an eighth of what it counts here.
+    ///
+    /// # Errors
+    /// [`AssetError::Unsupported`] as [`Self::encode`], for Launch's files, and for a range the
+    /// older files cannot say.
+    pub fn encode_for(&self, era: EraId) -> Result<Vec<u8>, AssetError> {
+        match era {
+            EraId::Launch => Err(AssetError::Unsupported {
+                what: "Launch asset encoding",
+                value: 0,
+            }),
+            EraId::Infiltration => self.encode_scaled(CLASSIC_PALETTE_SCALE),
+            EraId::Eor | EraId::NewDereth => self.encode(),
+        }
+    }
+
+    fn encode_scaled(&self, scale: u32) -> Result<Vec<u8>, AssetError> {
+        let mut o = Out::default();
+        o.id(self.id);
+        o.table_header(self.clothing_bases.len(), self.clothing_base_buckets)?;
+        for (setup, effects) in by_bucket(&self.clothing_bases, self.clothing_base_buckets, |id| {
+            id.raw()
+        }) {
+            o.id(*setup);
+            o.count(effects.len());
+            for e in effects {
+                o.u32(e.part_num);
+                o.id(e.object_id);
+                o.count(e.texture_effects.len());
+                for t in &e.texture_effects {
+                    o.id(t.old_texture);
+                    o.id(t.new_texture);
+                }
+            }
+        }
+        o.table_header(self.palette_templates.len(), self.palette_template_buckets)?;
+        for (key, template) in by_bucket(
+            &self.palette_templates,
+            self.palette_template_buckets,
+            |k| *k,
+        ) {
+            o.u32(*key);
+            o.id(template.icon);
+            o.count(template.subpalette_effects.len());
+            for e in &template.subpalette_effects {
+                o.count(e.ranges.len());
+                for r in &e.ranges {
+                    for v in [r.offset, r.length] {
+                        if v % scale != 0 {
+                            return Err(AssetError::Unsupported {
+                                what: "palette range that is not a multiple of eight, in files \
+                                       whose palettes hold 256 colors",
+                                value: v,
+                            });
+                        }
+                        o.u32(v / scale);
+                    }
+                }
+                o.id(e.palette_set);
+            }
+        }
+        Ok(o.0)
+    }
+}
+
+/// A table's entries in the order of the buckets their keys fall in, by key in each.
+fn by_bucket<K, V>(
+    entries: &std::collections::BTreeMap<K, V>,
+    buckets: u32,
+    key: impl Fn(&K) -> u32,
+) -> Vec<(&K, &V)> {
+    let mut all: Vec<_> = entries.iter().collect();
+    all.sort_by_key(|(k, _)| key(k) % buckets.max(1));
+    all
 }
 
 impl SurfaceTexture {
@@ -905,17 +1039,16 @@ impl Animation {
         o.0
     }
 
-    /// The record in the layout of the files of `era`: the same in every era there is.
+    /// The record in the layout of the files of `era`: the same in every era there is, Launch's
+    /// included.
     ///
     /// # Errors
     /// None today; an era whose animations are laid out otherwise may refuse one.
     pub fn encode_for(&self, era: EraId) -> Result<Vec<u8>, AssetError> {
         match era {
-            EraId::Launch => Err(AssetError::Unsupported {
-                what: "Launch asset encoding",
-                value: 0,
-            }),
-            EraId::Infiltration | EraId::Eor | EraId::NewDereth => Ok(self.encode()),
+            EraId::Launch | EraId::Infiltration | EraId::Eor | EraId::NewDereth => {
+                Ok(self.encode())
+            }
         }
     }
 }
@@ -1174,18 +1307,26 @@ fn motion_data(o: &mut Out, m: &MotionData) {
 impl MotionTable {
     /// The `0x09` record: the id, the default style, each style's default motion, the cycles, the
     /// modifiers, then each link table (its key, then its entries). The two keyed tables are
-    /// written in key order: a retail record holds them in its hash table's order, which a reader
-    /// does not depend on, so a retail table written again reads back the same but need not be
-    /// the same bytes.
+    /// written in key order: a retail record holds them in its author's, which a reader does not
+    /// depend on, so a retail table written again reads back the same but need not be the same
+    /// bytes. [`Self::encode_in_order`] gives those.
     #[must_use]
     pub fn encode(&self) -> Vec<u8> {
+        self.encode_in_order(&MotionTableOrder::default())
+    }
+
+    /// The `0x09` record with its keyed entries listed in `order` ([`MotionTable::order`]), those it
+    /// doesn't name after them by key. A retail table in its own record's order is that record,
+    /// byte for byte.
+    #[must_use]
+    pub fn encode_in_order(&self, order: &MotionTableOrder) -> Vec<u8> {
         let mut o = Out::default();
         o.id(self.id);
         o.u32(self.default_style);
         o.count(self.style_defaults.len());
-        for (k, v) in &self.style_defaults {
-            o.u32(*k);
-            o.u32(*v);
+        for k in stored_order(&self.style_defaults, &order.styles) {
+            o.u32(k);
+            o.u32(self.style_defaults[&k]);
         }
         o.count(self.cycles.len());
         for m in &self.cycles {
@@ -1196,14 +1337,37 @@ impl MotionTable {
             motion_data(&mut o, m);
         }
         o.count(self.links.len());
-        for (k, entries) in &self.links {
-            o.u32(*k);
+        for k in stored_order(&self.links, &order.links) {
+            let entries = &self.links[&k];
+            o.u32(k);
             o.count(entries.len());
             for m in entries {
                 motion_data(&mut o, m);
             }
         }
         o.0
+    }
+
+    /// The record in the layout of the files of `era`, in `order` as [`Self::encode_in_order`]: the
+    /// layout is the same in every era there is, Launch's included. The motion commands are
+    /// written as they are: the files of another day may number them otherwise.
+    ///
+    /// # Errors
+    /// A motion of more than 255 animations, which the record has no room to count.
+    pub fn encode_for(&self, era: EraId, order: &MotionTableOrder) -> Result<Vec<u8>, AssetError> {
+        let lists = self.links.values().chain([&self.cycles, &self.modifiers]);
+        let most = lists.flatten().map(|m| m.anims.len()).max().unwrap_or(0);
+        if most > usize::from(u8::MAX) {
+            return Err(AssetError::Unsupported {
+                what: "motion of more than 255 animations",
+                value: u32::try_from(most).unwrap_or(u32::MAX),
+            });
+        }
+        match era {
+            EraId::Launch | EraId::Infiltration | EraId::Eor | EraId::NewDereth => {
+                Ok(self.encode_in_order(order))
+            }
+        }
     }
 }
 

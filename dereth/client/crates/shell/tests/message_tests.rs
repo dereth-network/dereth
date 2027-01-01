@@ -540,6 +540,27 @@ fn skipped_intro_movies_finish_without_an_extra_click() {
     c.finish();
 }
 
+/// Behaviour: none (a world builder's playtest goes straight to the character list).
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail layouts and key maps"
+)]
+fn a_playtest_passes_over_the_opening_films() {
+    use dereth_ui::framework::mode;
+    for (playtest, then) in [(true, mode::CHARACTER_MANAGEMENT), (false, mode::INTRO)] {
+        let mut c = Client::new();
+        c.app.cfg.enter_world = true;
+        c.app.cfg.hosted_entry = playtest;
+        c.ui().queue(mode::INTRO);
+        for _ in 0..4 {
+            assert!(c.app.frame(&mut c.shell));
+        }
+        assert_eq!(c.ui().flow.current_mode(), Some(then));
+        c.finish();
+    }
+}
+
 /// Behaviour: none (the first physical panel click after interface transitions).
 #[test]
 #[cfg_attr(

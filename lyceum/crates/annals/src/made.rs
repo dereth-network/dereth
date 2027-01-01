@@ -137,6 +137,13 @@ impl Made {
             .collect()
     }
 
+    /// Whether it is something that stands in the world by itself, which nothing gives.
+    #[must_use]
+    pub fn stands(&self, view: &View<'_>) -> bool {
+        let kind = view.kind_of(self.item());
+        view.annals.schema.stands(kind).is_some()
+    }
+
     /// Where it is had from, by name: *Old Chest (thing 7)*; empty, from nowhere yet.
     #[must_use]
     pub fn had_from(&self, say: &Sayer<'_>) -> String {

@@ -22,6 +22,7 @@ use lyceum_foundry::edit::Weenie;
 use lyceum_foundry::quests::{QuestUser, Renamed, Whose, WorldQuest};
 use lyceum_foundry::sql_ids::QuestDoes;
 
+use super::rows_edit::Removable;
 use super::{EditorApp, Selection, UiAction};
 
 /// Whether a tab of the server's own rows (its quests, its loot) says its world database is still
@@ -366,6 +367,10 @@ impl EditorApp {
                 self.apply(&op, false)?;
                 self.quests.open = None;
                 Ok(())
+            }
+            // The list is hidden: Edit Content has it.
+            QuestAction::Open(Some(name)) if self.content.hides() => {
+                self.thing_in_content(&Removable::Quest(name))
             }
             QuestAction::Open(name) => {
                 if name.is_some() {

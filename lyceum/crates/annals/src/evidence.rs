@@ -47,10 +47,24 @@ const WITHIN: [(&str, Sure); 7] = [
     ("reconstructed", Sure::Guess),
 ];
 
+/// How a reason begins for a value that is only there because there has to be one: nobody knows the
+/// real one.
+const STAND_IN: &str = "stand-in:";
+
 impl Sure {
     /// In a word or two.
     #[must_use]
     pub const fn word(self) -> &'static str {
+        match self {
+            Self::Dated => "documented",
+            Self::ByNumber => "by ID",
+            Self::Guess => "guess",
+            Self::Weak => "weak guess",
+        }
+    }
+
+    /// What it was called before, which a question may still ask for.
+    const fn before(self) -> &'static str {
         match self {
             Self::Dated => "dated",
             Self::ByNumber => "by its number",
@@ -63,14 +77,15 @@ impl Sure {
     #[must_use]
     pub const fn means(self) -> &'static str {
         match self {
-            Self::Dated => "A page or a file of the time says it came this month.",
+            Self::Dated => "A web page or file from that time confirms this month.",
             Self::ByNumber => {
-                "Its number is between two whose months are known: almost always right."
+                "Its ID is between two IDs whose months are known. Almost always right."
             }
             Self::Guess => {
-                "It goes with what uses it or stands with it: mostly right, and worth a look."
+                "Guessed from the content that uses it or is placed near it. Usually right, but \
+                 worth checking."
             }
-            Self::Weak => "Little says it came this month: worth a look.",
+            Self::Weak => "There's little evidence for this month. Worth checking.",
         }
     }
 
@@ -128,7 +143,8 @@ impl Evidence {
         let has = |t: &str| t.to_lowercase().contains(word);
         let sure = self.sure.is_some_and(|s| {
             let mut begins = BEGINS.iter().chain(&WITHIN).filter(|b| b.1 == s);
-            s.word().contains(word) || begins.any(|b| b.0.contains(word))
+            let called = [s.word(), s.before()].iter().any(|c| c.contains(word));
+            called || begins.any(|b| b.0.contains(word))
         });
         let mut says = self.says.iter();
         let says = says.any(|p| has(&p.text) || p.to.as_deref().is_some_and(has));
@@ -205,14 +221,14 @@ fn from(prov: &Provenance) -> String {
     let some = |all: &[Option<&str>]| all.iter().flatten().copied().collect::<Vec<_>>().join(" ");
     match prov.source {
         Source::Snapshot => some(&[prov.origin.as_deref(), prov.revision.as_deref()]),
-        Source::Dat => "The game's own files".to_owned(),
+        Source::Dat => "The game's DAT files".to_owned(),
         Source::Capture => match prov.confidence {
-            Some(c) => format!("Measured in recorded play, {} confidence", c.word()),
-            None => "Measured in recorded play".to_owned(),
+            Some(c) => format!("Measured in recorded gameplay, {} confidence", c.word()),
+            None => "Measured in recorded gameplay".to_owned(),
         },
         Source::Derived => match &prov.rule {
-            Some(rule) => format!("Worked out by the rule {rule}"),
-            None => "Worked out by a rule".to_owned(),
+            Some(rule) => format!("Calculated by the rule {rule}"),
+            None => "Calculated by a rule".to_owned(),
         },
         Source::Authored => prov.by.clone().unwrap_or_default(),
     }
@@ -227,7 +243,7 @@ impl View<'_> {
         // The base's known world is a pack like others, whose rows say where they are from.
         if let Some(known) = layer.known.as_ref().filter(|_| r.does == Does::Snapshot) {
             return Evidence {
-                says: vec![Phrase::plain("The world on file has it so")],
+                says: vec![Phrase::plain("From the reference world")],
                 from: known.clone(),
                 ..Evidence::default()
             };
@@ -235,11 +251,25 @@ impl View<'_> {
         self.said_by(r.prov, r.pack, field)
     }
 
+    /// Whether the row named `row` has only a stand-in in its field `field`, by its own word.
+    pub(crate) fn is_stand_in(&self, row: RowId, field: NameId) -> bool {
+        self.prov_of(self.row(row).0.prov).is_some_and(|p| {
+            let of = p.fields.get(self.name(field)).unwrap_or(&p);
+            let note = of.note.as_deref().unwrap_or_default();
+            note.trim_start().starts_with(STAND_IN)
+        })
+    }
+
+    /// What a row says itself of where it is from, by its `prov`.
+    fn prov_of(&self, prov: u32) -> Option<Provenance> {
+        let own = (prov != NONE).then(|| self.value(ValueId(prov)).to_toml())?;
+        own.try_into().ok()
+    }
+
     /// What the `prov` of a row of `pack` says of it, or of its field `field`.
     fn said_by(&self, prov: u32, pack: u16, field: Option<NameId>) -> Evidence {
         let pack = self.pack(pack);
-        let own = (prov != NONE).then(|| self.value(ValueId(prov)).to_toml());
-        let own = own.and_then(|p| p.try_into::<Provenance>().ok());
+        let own = self.prov_of(prov);
         let theirs = pack.prov();
         let about = pack.header.get("description").and_then(|d| d.as_str());
         let pack = theirs.note.as_deref().or(about).unwrap_or_default();
@@ -331,6 +361,11 @@ mod tests {
         assert_eq!(note("inferred, weak: by its room").sure, Some(Sure::Weak));
         assert_eq!(note("inferred: with it").sure, Some(Sure::Guess));
         assert_eq!(note("by id: between two").sure, Some(Sure::ByNumber));
+        // A question finds it by what it is called, and by what it was called before.
+        for word in ["by id", "number", "between"] {
+            assert!(note("by id: between two").has(word), "{word}");
+            assert!(!note("dated: the page").has(word), "{word}");
+        }
         assert_eq!(note("set again as the skill comes").sure, None);
         assert_eq!(note("datedness").sure, None, "a word that only begins so");
         // Where it says so later on, all of it is told.
@@ -358,7 +393,7 @@ mod tests {
         assert!(read("prov = { from = \"authored\", by = \"Someone\" }").has("someone"));
         assert_eq!(
             read("prov = { from = \"dat\", record = 5 }").from,
-            "The game's own files"
+            "The game's DAT files"
         );
     }
 }

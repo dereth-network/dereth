@@ -31,6 +31,9 @@ pub(super) fn month(world: &Path, layer: &str, rows: &Path) -> Result<WorldConte
 pub(super) enum Stop {
     /// The rows name things the month doesn't have, and did before the change.
     NewNames(String),
+    /// Files it is made from aren't here: which, and the bytes a download brings when it can bring
+    /// them all.
+    Lacks(String, Option<u64>),
     Why(String),
 }
 

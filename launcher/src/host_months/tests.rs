@@ -15,29 +15,43 @@ const APRIL_2005: &str = "2005-04-a-month-after-infiltration";
 /// A capture the archive offers, and one of its pair before Throne of Destiny.
 const CAPTURE: &str = "cell-2001-03-26";
 
-/// The releases of the repository, the newest alone: its manifest.
+/// The releases of the repository: the newest's manifest. An older one asked for by its tag is
+/// [`manifest`]'s, its June `d1`.
 struct Published(RefCell<String>);
 
+impl Published {
+    fn of(&self, tag: &str) -> String {
+        let newest = self.0.borrow().clone();
+        let is = newest.contains(&format!("\"release\":\"{tag}\",\"version\""));
+        if is {
+            newest
+        } else {
+            manifest(tag, "d1")
+        }
+    }
+}
+
 impl Releases for Published {
-    fn release(&self, repository: &str, _tag: Option<&str>) -> Result<String, String> {
+    fn release(&self, repository: &str, asked: Option<&str>) -> Result<String, String> {
         assert_eq!(repository, "dereth-network/empyrean-world");
-        let manifest = self.0.borrow();
-        let release: serde_json::Value = serde_json::from_str(&manifest).unwrap();
-        let tag = release["release"].as_str().unwrap();
+        let newest: serde_json::Value = serde_json::from_str(&self.0.borrow()).unwrap();
+        let tag = asked.unwrap_or(newest["release"].as_str().unwrap());
+        let manifest = self.of(tag);
         Ok(serde_json::json!({
             "tag_name": tag,
             "body": format!("- The changes of {tag}."),
             "assets": [{
                 "name": "manifest.json",
-                "browser_download_url": "https://github.com/dereth-network/empyrean-world/releases/download/manifest.json",
+                "browser_download_url": format!("https://github.com/dereth-network/empyrean-world/releases/download/{tag}/manifest.json"),
                 "digest": format!("sha256:{}", host_world::sha256_hex(manifest.as_bytes())),
             }],
         })
         .to_string())
     }
 
-    fn bytes(&self, _url: &str, _limit: u64) -> Result<Vec<u8>, String> {
-        Ok(self.0.borrow().clone().into_bytes())
+    fn bytes(&self, url: &str, _limit: u64) -> Result<Vec<u8>, String> {
+        let tag = url.rsplit('/').nth(1).unwrap();
+        Ok(self.of(tag).into_bytes())
     }
 }
 
@@ -141,6 +155,9 @@ struct Stage {
     /// What the import tool fails with.
     fails: Cell<Option<&'static str>>,
     stopped: Cell<bool>,
+    /// What Lyceum says of a month of the host's own world, and what it was asked for.
+    yours: RefCell<Result<Yours, String>>,
+    read: RefCell<Vec<(PathBuf, String)>>,
 }
 
 impl Stage {
@@ -161,6 +178,8 @@ impl Stage {
             got: RefCell::default(),
             fails: Cell::default(),
             stopped: Cell::default(),
+            yours: RefCell::new(Ok(Yours::default())),
+            read: RefCell::default(),
         }
     }
 
@@ -213,6 +232,35 @@ impl Stage {
         doc["dat_overlay"]["path"] = toml_edit::value(overlay);
         std::fs::write(dir.join("empyrean.toml"), doc.to_string()).unwrap();
         Ok(())
+    }
+
+    fn rows(&self, world: &Path, month: &str, into: &Path) -> Result<Yours, String> {
+        self.read.borrow_mut().push((world.into(), month.into()));
+        assert!(!into.exists(), "a new folder");
+        std::fs::create_dir_all(into.join("weenie")).unwrap();
+        self.yours.borrow().clone()
+    }
+
+    /// The host's own world, copied from release `from`, which this world is made of from now on.
+    fn own(&self, from: &str) -> PathBuf {
+        let dir = self.temp.path().join("my-dereth");
+        std::fs::create_dir_all(&dir).unwrap();
+        let world = dir.join("world.toml");
+        let text = "key = \"my-dereth\"\ntitle = \"My Dereth\"\nlineage = \"lineage.toml\"\n";
+        std::fs::write(&world, text).unwrap();
+        let made = world_repos::MadeFrom {
+            world: "empyrean-world".into(),
+            version: from.into(),
+            ..Default::default()
+        };
+        let made = toml::to_string(&made).unwrap();
+        std::fs::write(dir.join(world_repos::MADE_FROM), made).unwrap();
+        let record = host_world::Record {
+            made_of: Some(made_of(world.clone()).unwrap()),
+            ..host_world::record(&self.dir())
+        };
+        host_runtime::write_json(&self.dir().join(host_world::RECORD), &record).unwrap();
+        world
     }
 
     /// The data files of the restore `restore`, built over the pair in `pair`.
@@ -274,6 +322,7 @@ impl Stage {
             remote: &self.repository,
             data_set: &|set, _| panic!("{} is in the Library", set.id),
             import: &|args, line| self.import(args, line),
+            rows: &|world, month, into| self.rows(world, month, into),
             month_files: &|restore, pair, tell| self.files(restore, pair, tell),
             database: &|tell| self.database(tell),
             tell: &|step| held(told).push(step),
@@ -342,7 +391,7 @@ fn a_month_says_what_it_needs_downloaded_until_it_is_here() {
         ..Here::default()
     };
     let kinds = |n: &Needs| n.downloads.iter().map(|d| d.kind).collect::<Vec<_>>();
-    let need = |here: &Here, month| needs(here, catalogue, &parsed(), month, true, None);
+    let need = |here: &Here, month| needs(here, catalogue, &parsed(), month, From::Release, None);
     let june = need(&empty, JUNE).unwrap();
     assert_eq!(kinds(&june), ["data-files", "months", "capture"]);
     let known: u64 = june.downloads.iter().filter_map(|d| d.bytes).sum();
@@ -370,7 +419,15 @@ fn a_month_from_2005_on_needs_aces_world_database_once() {
         ..stage.here()
     };
     let wanted = |month: &str| {
-        let need = needs(&here, backend::catalogue(), &parsed(), month, false, None).unwrap();
+        let need = needs(
+            &here,
+            backend::catalogue(),
+            &parsed(),
+            month,
+            From::Repository,
+            None,
+        )
+        .unwrap();
         need.downloads
             .iter()
             .filter(|d| d.kind == "database")
@@ -389,20 +446,20 @@ fn a_month_from_2005_on_needs_aces_world_database_once() {
 #[test]
 fn a_new_world_on_an_eras_own_month_needs_its_built_world_alone() {
     let stage = Stage::new();
-    let kinds = |new| {
+    let kinds = |from| {
         let need = needs(
             &stage.here(),
             backend::catalogue(),
             &parsed(),
             "base",
-            new,
+            from,
             None,
         );
         let need = need.unwrap();
         need.downloads.iter().map(|d| d.kind).collect::<Vec<_>>()
     };
-    assert_eq!(kinds(true), ["world", "capture"]);
-    assert_eq!(kinds(false), ["months", "capture"]);
+    assert_eq!(kinds(From::Release), ["world", "capture"]);
+    assert_eq!(kinds(From::Repository), ["months", "capture"]);
     let manifest = parsed();
     let own = |id: &str| own_line(manifest.layer(id).unwrap()).map(|l| l.era);
     assert_eq!(own("base"), Some("launch"));
@@ -415,7 +472,15 @@ fn a_new_world_on_an_eras_own_month_needs_its_built_world_alone() {
 fn a_month_says_which_data_files_it_is_made_over_and_where_they_are() {
     let stage = Stage::new();
     let need = |here: &Here, month| {
-        let need = needs(here, backend::catalogue(), &parsed(), month, true, None).unwrap();
+        let need = needs(
+            here,
+            backend::catalogue(),
+            &parsed(),
+            month,
+            From::Release,
+            None,
+        )
+        .unwrap();
         (need.data_files, need.dats)
     };
     let here = stage.here();
@@ -746,7 +811,7 @@ fn a_months_downloads_are_told_as_one() {
         backend::catalogue(),
         &parsed(),
         JUNE,
-        false,
+        From::Repository,
         None,
     )
     .unwrap();
@@ -1040,7 +1105,7 @@ fn a_new_world_on_an_eras_own_month_leaves_the_next_check_nothing_to_get() {
         backend::catalogue(),
         &parsed(),
         "base",
-        true,
+        From::Release,
         None,
     )
     .unwrap();
@@ -1094,4 +1159,343 @@ fn an_eras_own_world_is_made_while_the_releases_cant_be_read() {
     assert_eq!(said, "The world database is ready.");
     assert_eq!(*stage.got.borrow(), ["database"]);
     assert!(host_publication::prepared(&stage.dir()));
+}
+
+/// A month of the host's own world is made from that world and the release it was copied from, with
+/// what they haven't written into it, and a newer release doesn't touch it.
+#[test]
+fn a_month_of_ones_own_world_is_made_from_it_and_follows_no_release() {
+    let stage = Stage::new();
+    let world = stage.own("v0.3.0");
+    *stage.published.0.borrow_mut() = manifest("v0.4.0", "changed");
+    *stage.yours.borrow_mut() = Ok(Yours {
+        changes: 3,
+        title: "Tougher drudges".into(),
+        sent: true,
+        others: vec!["New town".into(), "2 changes".into()],
+    });
+    let said = stage.host(JUNE).unwrap();
+    assert_eq!(
+        said,
+        "This world plays Chains of Command (June 2001) of My Dereth. The 3 changes, “Tougher \
+         drudges”, you haven't written into it yet are in it too. The changes somebody sent you \
+         aren't. Not included: New town, 2 changes."
+    );
+    assert_eq!(*stage.read.borrow(), [(world.clone(), JUNE.to_owned())]);
+    let slashes = |p: &Path| p.to_string_lossy().replace('\\', "/");
+    assert_eq!(stage.option("--world"), slashes(&world));
+    let rows = stage.dir().join(ROWS);
+    assert_eq!(stage.option("--rows"), slashes(&rows));
+    assert!(!rows.exists(), "it was only for the making");
+
+    let record = host_world::record(&stage.dir());
+    let served = record.served.as_ref().unwrap();
+    assert_eq!(
+        (served.release.as_str(), served.layer.as_str()),
+        ("v0.3.0", JUNE)
+    );
+    let own = record.made_of.as_ref().unwrap();
+    assert_eq!((&own.world, own.title.as_str()), (&world, "My Dereth"));
+
+    // The newest release has another June, which is not this world's.
+    host_world::check(
+        &stage.dir(),
+        &stage.published,
+        &NoFetch,
+        true,
+        None,
+        1_800_000_000,
+    )
+    .unwrap();
+    assert_eq!(host_world::record(&stage.dir()).offer, None);
+
+    // It goes on to a later month of the same world, and is still made of it.
+    stage.host(JULY).unwrap();
+    assert_eq!(stage.option("--world"), slashes(&world));
+    assert_eq!(host_world::record(&stage.dir()).made_of, record.made_of);
+}
+
+/// A world of the host's own that begins at `month` of the Dereth of release `from`, with two
+/// finished updates and one that isn't; its file.
+fn begun_at(stage: &Stage, from: &str, month: &str) -> PathBuf {
+    let dereth = stage.temp.path().join("dereth");
+    let world = stage.temp.path().join("winter-event/world.toml");
+    let put = |path: &Path, text: String| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    put(
+        &dereth.join("world.toml"),
+        "key = \"empyrean-world\"\n".into(),
+    );
+    let fetched = world_repos::Fetched {
+        release: Some(from.into()),
+        ..Default::default()
+    };
+    let fetched = serde_json::to_string(&fetched).unwrap();
+    put(&dereth.join(world_repos::MARKER), fetched);
+    put(
+        &world,
+        format!(
+            "key = \"winter-event\"\ntitle = \"Winter Event\"\nlineage = [\"{FIRST}\", \"{SECOND}\", \"2001-09-third\"]\n[from]\nworld = \"../dereth/world.toml\"\nkey = \"empyrean-world\"\ntitle = \"Dereth\"\nmonth = \"{month}\"\n"
+        ),
+    );
+    for (id, title, status) in [
+        (FIRST, "First Update", "written"),
+        (SECOND, "Snow", "written"),
+        ("2001-09-third", "Later", "draft"),
+    ] {
+        let patch = format!(
+            "id = \"{id}\"\ntitle = \"{title}\"\ndate = \"{}-01\"\nstatus = \"{status}\"\n",
+            &id[..7]
+        );
+        put(
+            &world.with_file_name("patches").join(id).join("patch.toml"),
+            patch,
+        );
+    }
+    world
+}
+
+const FIRST: &str = "2001-07-first-update";
+const SECOND: &str = "2001-08-snow";
+
+/// A world that begins at a month of another has the months up to that one and then its own updates,
+/// in the era they follow, and is hosted at the last of its own unless Lyceum is at another of them.
+#[test]
+fn a_world_that_begins_at_a_month_is_hosted_at_its_own_update() {
+    let stage = Stage::new();
+    let world = begun_at(&stage, "v0.3.0", JUNE);
+    // A newer release is out, and it isn't the one the world reads.
+    *stage.published.0.borrow_mut() = manifest("v0.4.0", "changed");
+    let months = || {
+        let release = stage.newest.of(&stage.published, Some(&world)).unwrap();
+        Months::of(&release.manifest)
+    };
+    let read = months();
+    assert_eq!(read.release, "v0.3.0");
+    assert_eq!(
+        ids(&read.months),
+        ["base", JUNE, FIRST, SECOND, "2001-09-third"]
+    );
+    assert_eq!(read.eras.len(), 1);
+    assert_eq!(read.eras[0].months, ["base", JUNE, FIRST, SECOND]);
+    for (left, at) in [
+        (None, SECOND),
+        (Some(FIRST), FIRST),
+        // A month of the other world, or an update that isn't finished.
+        (Some(JUNE), SECOND),
+        (Some("2001-09-third"), SECOND),
+    ] {
+        let opened = months().opened(left.map(str::to_owned), &world);
+        assert_eq!(opened.open.as_deref(), Some(at), "{left:?}");
+    }
+
+    let record = host_world::Record {
+        made_of: Some(made_of(world.clone()).unwrap()),
+        ..Default::default()
+    };
+    host_runtime::write_json(&stage.dir().join(host_world::RECORD), &record).unwrap();
+    assert_eq!(
+        stage.host(FIRST).unwrap(),
+        "This world plays First Update (July 2001) of Winter Event."
+    );
+    assert_eq!(*stage.read.borrow(), [(world.clone(), FIRST.to_owned())]);
+    let slashes = |p: &Path| p.to_string_lossy().replace('\\', "/");
+    assert_eq!(stage.option("--world"), slashes(&world));
+    // It is played on the data files of the month it begins at.
+    let release = stage.newest.of(&stage.published, Some(&world)).unwrap();
+    let need = |month| {
+        let (here, all) = (stage.here(), backend::catalogue());
+        needs(&here, all, &release.manifest, month, From::Own, None).unwrap()
+    };
+    let what = |n: Needs| (n.data_files, n.downloads);
+    assert_eq!(what(need(FIRST)), what(need(JUNE)));
+
+    // It goes on to its next update, and to none of the other world's later months.
+    let to = moves(&stage.dir(), &release.manifest).unwrap().to;
+    assert_eq!(ids(&to)[ids(&to).len() - 1], SECOND);
+    assert!(!ids(&to).contains(&JULY));
+    let why = stage.host("2001-09-third").unwrap_err();
+    assert!(why.contains("isn't finished yet"), "{why}");
+}
+
+/// A world whose other world is gone, or hasn't the month, says so and is not hosted.
+#[test]
+fn a_world_that_begins_at_a_month_needs_the_world_it_begins_in() {
+    let stage = Stage::new();
+    let of = |world: &Path| {
+        let read = stage.newest.of(&stage.published, Some(world));
+        read.unwrap_err()
+    };
+    let world = begun_at(&stage, "v0.3.0", "2003-06-heart-of-woe");
+    assert_eq!(
+        of(&world),
+        "This world starts from June 2003, which Dereth v0.3.0 doesn't have."
+    );
+    let dereth = stage.temp.path().join("dereth");
+    std::fs::remove_dir_all(&dereth).unwrap();
+    assert_eq!(
+        of(&world),
+        format!(
+            "This world starts from Dereth, which isn't in {}.",
+            dereth.display()
+        )
+    );
+    // One that names itself is no way round.
+    let text = std::fs::read_to_string(&world).unwrap();
+    std::fs::write(&world, text.replace("../dereth/", "")).unwrap();
+    assert_eq!(of(&world), "Too many worlds, each started from the next.");
+}
+
+/// Changes that can't be done over the world stop the making: it isn't hosted without them. So does
+/// a world that is no longer there.
+#[test]
+fn a_month_of_ones_own_world_is_not_made_without_the_changes_or_the_world() {
+    let stage = Stage::new();
+    let world = stage.own("v0.3.0");
+    let before = config(&stage.dir());
+    *stage.yours.borrow_mut() = Err("“Drudge” is no longer there.".into());
+    assert_eq!(
+        stage.host(JUNE).unwrap_err(),
+        "“Drudge” is no longer there."
+    );
+    assert!(stage.ran.borrow().is_empty());
+    assert!(!stage.dir().join(ROWS).exists());
+    std::fs::remove_file(&world).unwrap();
+    let why = stage.host(JUNE).unwrap_err();
+    assert!(why.starts_with("My Dereth isn't at "), "{why}");
+    assert_eq!(config(&stage.dir()), before);
+}
+
+/// Nothing of the repository is downloaded for a month of one's own world, whichever month it is.
+#[test]
+fn a_month_of_ones_own_world_needs_only_its_data_files() {
+    let stage = Stage::new();
+    for month in ["base", JUNE] {
+        let need = needs(
+            &stage.here(),
+            backend::catalogue(),
+            &parsed(),
+            month,
+            From::Own,
+            None,
+        );
+        let kinds: Vec<_> = need.unwrap().downloads.iter().map(|d| d.kind).collect();
+        assert_eq!(kinds, ["capture"], "{month}");
+    }
+}
+
+/// From February 2005 on a month is made from ACE's world database too, the host's own as well.
+#[test]
+fn a_late_month_of_ones_own_world_needs_aces_database() {
+    let stage = Stage::new();
+    let need = needs(
+        &stage.here(),
+        backend::catalogue(),
+        &parsed(),
+        APRIL_2005,
+        From::Own,
+        None,
+    );
+    let need = need.unwrap();
+    assert!(need.downloads.iter().any(|d| d.kind == "database"));
+    assert!(need.downloads.iter().all(|d| d.kind != "months"));
+}
+
+/// What stopped Lyceum is told, without what else it said.
+#[test]
+fn only_why_lyceum_stopped_is_told() {
+    let both =
+        "lyceum: base/a.toml: no such row\nlyceum: act 2: “Drudge” is not here\nin June 2001";
+    assert_eq!(said_last(both), "act 2: “Drudge” is not here\nin June 2001");
+    assert_eq!(said_last("lyceum: no such month"), "no such month");
+}
+
+/// Making a month again brings in what the host changed in their world since, over the same
+/// characters.
+#[test]
+fn a_month_of_ones_own_world_is_made_again_over_its_characters() {
+    let stage = Stage::new();
+    let world = stage.own("v0.3.0");
+    stage.host(JUNE).unwrap();
+    stage.played();
+    let yours = Yours {
+        changes: 1,
+        ..Yours::default()
+    };
+    *stage.yours.borrow_mut() = Ok(yours);
+    let said = stage.host(JUNE).unwrap();
+    assert!(said.contains("The change you haven't written into it yet is in it too."));
+    assert!(said.ends_with("Its characters as they were are in its backups folder."));
+    assert_eq!(
+        stage.read.borrow().len(),
+        2,
+        "{} is read again",
+        world.display()
+    );
+    assert_eq!(stage.ran.borrow().len(), 2);
+    let kept = std::fs::read(stage.dir().join("shard.db")).unwrap();
+    assert_eq!(kept, b"the characters");
+}
+
+/// The months a world of one's own can begin at are read from the files of the Dereth here, each by
+/// its name and month, in the eras players know; one not written yet is not offered.
+#[test]
+fn the_months_to_begin_at_are_read_from_the_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let world = temp.path().join("world.toml");
+    let text = "era = \"launch\"\nlineage = [\"2001-06-chains\", \"2001-10-dark-majesty\", \"2001-11-storm\", \"2014-05-may-patch\"]\n";
+    std::fs::write(&world, text).unwrap();
+    let patch = |id: &str, text: &str| {
+        let dir = temp.path().join("patches").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("patch.toml"), text).unwrap();
+    };
+    patch(
+        "2001-06-chains",
+        "title = \"Chains of Command\"\ndate = \"2001-06-19\"\nstatus = \"written\"\n",
+    );
+    patch("2001-10-dark-majesty", "status = \"written\"\n");
+    assert!(
+        Months::in_files(&world).is_err(),
+        "a month without its file"
+    );
+    patch("2001-11-storm", "title = \"The Gathering Storm\"\n");
+    patch("2014-05-may-patch", "date = \"2014-05-08\"\n");
+    let whole = temp
+        .path()
+        .join("patches/2014-05-may-patch/checkpoint.toml");
+    std::fs::write(whole, "world = \"patches\"\n").unwrap();
+    // What isn't called as an update is none: a path out of the folder isn't followed.
+    let more = text.replace(
+        "lineage = [",
+        "lineage = [\"../../elsewhere\", \"//far/share\", ",
+    );
+    std::fs::write(&world, more).unwrap();
+    let months = Months::in_files(&world).unwrap();
+    let named: Vec<_> = months.months.iter().map(Month::name).collect();
+    assert_eq!(
+        named,
+        [
+            "Launch (November 1999)",
+            "Chains of Command (June 2001)",
+            "October 2001",
+            "The Gathering Storm (November 2001)",
+            "May 2014"
+        ]
+    );
+    let eras: Vec<_> = months
+        .eras
+        .iter()
+        .map(|e| (e.name, e.months.join(" ")))
+        .collect();
+    assert_eq!(
+        eras,
+        [
+            ("Launch", "base 2001-06-chains".to_owned()),
+            ("Dark Majesty", "2001-10-dark-majesty".to_owned()),
+            ("End of Retail", "2014-05-may-patch".to_owned())
+        ]
+    );
 }

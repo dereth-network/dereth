@@ -1713,3 +1713,53 @@ fn a_snapshot_refuses_an_item_given_twice_and_keeps_the_first() {
         toml::Value::from("stone")
     );
 }
+
+#[test]
+fn a_month_says_which_data_files_it_is_played_on_by_its_restore_its_patch_or_the_worlds_land() {
+    use dereth_dat::PairIterations;
+    use dereth_pack::lineage::pair_of;
+    let store = MemoryStore::default();
+    let put = |path: &str, text: &str| {
+        store.write(Path::new(path), text.as_bytes()).unwrap();
+    };
+    put(
+        "w/world.toml",
+        "[land]\nportal_iteration = 12\ncell_iteration = 11\nportal_sha256 = \"a\"\n",
+    );
+    put(
+        "w/built/restore.toml",
+        "[portal]\nbase = 40\n[cell]\nbase = 30\n[local]\nbase = 9\n",
+    );
+    // Its own numbers are those it is told apart by, not those it is built over.
+    put(
+        "w/built/patch.toml",
+        "portal_iteration = 35\ncell_iteration = 25\n",
+    );
+    put("w/part/restore.toml", "[portal]\nbase = 40\n");
+    put(
+        "w/part/patch.toml",
+        "portal_iteration = 35\ncell_iteration = 30\n",
+    );
+    put(
+        "w/plain/patch.toml",
+        "portal_iteration = 40\ncell_iteration = 30\nlocal_English_iteration = 9\n",
+    );
+    put("w/silent/patch.toml", "title = \"Says nothing\"\n");
+    let of = |files: &str| pair_of(&store, Path::new(files), Path::new("w/world.toml")).unwrap();
+    let pair = |portal, cell, local| {
+        Some(PairIterations {
+            portal,
+            cell,
+            local,
+        })
+    };
+    assert_eq!(of("w"), pair(12, 11, None));
+    assert_eq!(of("w/built"), pair(40, 30, Some(9)));
+    assert_eq!(of("w/part"), pair(40, 30, None));
+    assert_eq!(of("w/plain"), pair(40, 30, Some(9)));
+    assert_eq!(
+        of("w/silent"),
+        None,
+        "a patch never takes the first month's"
+    );
+}

@@ -7,8 +7,22 @@ impl<S: Shell> App<S> {
     ///
     /// Returns the number of frames drawn.
     pub fn run(&mut self, shell: &mut S) -> u64 {
+        self.run_until(shell, || false)
+    }
+
+    /// Run the main loop until it ends, or until `over` says the game is to be left: it is then
+    /// left as its own Exit Game leaves it, with the character logged off and its settings saved.
+    ///
+    /// Returns the number of frames drawn.
+    pub fn run_until(&mut self, shell: &mut S, over: impl Fn() -> bool) -> u64 {
         self.state = AppState::Running;
-        while self.frame(shell) {}
+        let mut leaving = false;
+        while self.frame(shell) {
+            if !leaving && over() {
+                leaving = true;
+                self.quit_game();
+            }
+        }
         if let Some(effect) = self.resolution.cancel() {
             self.apply_resolution_effect(effect);
         }

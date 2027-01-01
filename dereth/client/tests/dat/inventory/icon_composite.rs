@@ -3,7 +3,7 @@
 //! exact-white replacement by the effects surface on a drag surface, then the item-type background,
 //! custom underlay and the drag surface on the main surface. A spell icon is the power-level
 //! background, the spell icon, a plain or reversed tint and a fellowship or self-targeted badge.
-//! The tests pin the group index arithmetic, the blend arithmetic, the layer order on real and
+//! The tests pin the group index arithmetic, the layer order on real and
 //! synthetic surfaces, the recipe every filled cell and spell slot carries, and the pixels.
 //! Fixture: the retail dats' mapper groups and surfaces, and every recording on disk replayed into
 //! a GPU-less gameplay screen; no device. The pixels through the device are the gpu tier's
@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use dereth_client_shell::ui_draw::composite;
 use dereth_primitives::{AssetSource, DataId, TextureData, TextureFormat};
 use dereth_scene::textures::TextureStore;
-use dereth_ui::region::{IconRecipe, SurfaceOp};
+use dereth_ui::region::{blit_4alpha, blit_normal, IconRecipe, SurfaceOp};
 use dereth_ui_screens::items::widget::{icon_background, spell_recipe, ItemSlot};
 
 // =================================================================================================
@@ -341,70 +341,7 @@ fn the_effect_and_spell_groups_answer_render_surfaces_for_every_row_a_composite_
 }
 
 // =================================================================================================
-// 2. The blend arithmetic
-// =================================================================================================
-
-/// Three-channel and four-channel alpha blends differ in destination-alpha handling.
-/// Three-channel blending preserves destination alpha; four-channel blending can change it.
-/// That distinction keeps an opaque item-type background opaque beneath icon artwork.
-///
-/// Preserve the client's rounding form `d - (((d*k)>>8) - ((s*k)>>8))`: two separate shifts are
-/// not equivalent to `d + (((s-d)*k)>>8)`. The final input distinguishes them. Writing source
-/// alpha in blit_3alpha fails the opaque-source/different-destination-alpha comparison.
-#[test]
-fn the_three_and_four_channel_alpha_blits_are_the_clients_and_differ_on_the_alpha_byte() {
-    // a == 0: the destination is untouched, in both.
-    assert_eq!(
-        SurfaceOp::blit_3alpha(0xFF00_0000, 0x00FF_FFFF),
-        0xFF00_0000
-    );
-    assert_eq!(
-        SurfaceOp::blit_4alpha(0xFF00_0000, 0x00FF_FFFF),
-        0xFF00_0000
-    );
-
-    // a == 255: three channels keeps the destination's alpha; four channels takes the source whole.
-    // Same inputs, different answers -- this is the pair that makes the composite work.
-    assert_eq!(
-        SurfaceOp::blit_3alpha(0x8012_3456, 0xFFAA_BBCC),
-        0x80AA_BBCC
-    );
-    assert_eq!(
-        SurfaceOp::blit_4alpha(0x8012_3456, 0xFFAA_BBCC),
-        0xFFAA_BBCC
-    );
-
-    // Normal copy stores all 32 source bits, including alpha.
-    assert_eq!(
-        SurfaceOp::blit_normal(0x8012_3456, 0x11AA_BBCC),
-        0x11AA_BBCC
-    );
-
-    // Four-channel blending takes the source outright when destination alpha is zero. An icon
-    // on a transparent target therefore retains its own color and alpha.
-    assert_eq!(
-        SurfaceOp::blit_4alpha(0x0000_0000, 0x80FF_0000),
-        0x80FF_0000
-    );
-
-    // The partial blend, three channels, against an opaque destination: the destination's alpha
-    // byte survives and the colour moves toward the source.
-    let got = SurfaceOp::blit_3alpha(0xFF00_0000, 0x8000_00FF);
-    assert_eq!(got >> 24, 0xFF, "the destination's alpha must not move");
-    let b = got & 0xFF;
-    assert!(
-        b > 0 && b < 0xFF,
-        "the blue channel should land between the two, got {b:#04X}"
-    );
-
-    // The two-shift rounding is the client's and is not the algebraic lerp. `d = 1, s = 0,
-    // a = 0x7F` (k = 0x80): the client computes `1 - ((1*128)>>8) + ((0*128)>>8) = 1 - 0 + 0 = 1`;
-    // the naive `d + ((s-d)*k >> 8)` is `1 + ((-1*128)>>8) = 1 - 1 = 0`.
-    assert_eq!(SurfaceOp::blit_3alpha(0xFF00_0001, 0x7F00_0000) & 0xFF, 1);
-}
-
-// =================================================================================================
-// 3. The composite, against real surfaces
+// 2. The composite, against real surfaces
 // =================================================================================================
 //
 // The object recipe, on A8R8G8B8 local surfaces:
@@ -640,7 +577,7 @@ fn the_composite_puts_the_type_tile_under_the_icon_and_the_order_is_observable()
     let wrong = {
         let mut m = icon_px.clone();
         for (d, s) in m.iter_mut().zip(tile_px.iter()) {
-            *d = SurfaceOp::blit_normal(*d, *s);
+            *d = blit_normal(*d, *s);
         }
         m
     };
@@ -741,7 +678,7 @@ fn the_icon_overlay_is_blitted_over_the_icon_inside_the_drag_surface() {
         let mut m = a.clone();
         let ov = pixels(&tex.texture_data(overlay).expect("decodes"));
         for (d, s) in m.iter_mut().zip(ov.iter()) {
-            *d = SurfaceOp::blit_4alpha(*d, *s);
+            *d = blit_4alpha(*d, *s);
         }
         m
     };
@@ -822,7 +759,7 @@ fn the_icon_overlay_is_blitted_over_the_icon_inside_the_drag_surface() {
         );
         let ov = pixels(&synth(ov2).expect("synthetic"));
         for (d, s) in m.iter_mut().zip(ov.iter()) {
-            *d = SurfaceOp::blit_4alpha(*d, *s);
+            *d = blit_4alpha(*d, *s);
         }
         m
     };

@@ -1,9 +1,12 @@
 mod bake;
+mod begin;
 mod build;
 mod buildings;
 mod classic;
+pub mod clothing;
 mod conflicts;
 mod dungeon_looks;
+pub mod dyes;
 mod format;
 mod import;
 mod layer_rows;
@@ -17,4 +20,5 @@ mod repo_world;
 mod revise;
 mod row_sql;
 mod rules;
+mod shared;
 mod validate;

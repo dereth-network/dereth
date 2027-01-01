@@ -4,7 +4,7 @@
 //! **Depends on** `empyrean-common` and the content crate (`empyrean-content`), whose importer it
 //! runs, for `dat-overlay` on the data-file container (`dereth-dat`, `dereth-primitives`), for
 //! `restore` on a month's restore writer (`dereth-restore`), for `world` restores on the archive's
-//! list of captures (`dereth-datfetch`), the
+//! list of captures (`dereth-datfetch`) and what a world brings of its own (`dereth-artwork`), the
 //! spell table's records (`dereth-assets`) and the Launch spell fixes (`empyrean-dat`), for
 //! `looks` on what a weenie's look is made from (`dereth-rules`), for
 //! `spawns` on the entity enums (`empyrean-entity`), for `schema` on the treasure enums a

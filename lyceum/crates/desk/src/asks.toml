@@ -1,0 +1,48 @@
+# What can be asked of a world, by examples: how it is written, and what it finds. A press on one
+# asks it.
+
+[[ask]]
+text = "drudge prowler"
+finds = "Name contains these words"
+[[ask]]
+text = "7"
+finds = "ID is 7, or the name contains 7"
+[[ask]]
+text = "weenie 7, 273, spell 12"
+finds = "Any of these IDs"
+[[ask]]
+text = "Weapon skill = Axe, Sword"
+finds = "Field is any of these values"
+[[ask]]
+text = "Level >= 100"
+finds = "Field is at least this number. Also:  >  <  <="
+[[ask]]
+text = "Level = 50..60"
+finds = "Field is in this range"
+[[ask]]
+text = "type = creature not drudge"
+finds = "Creatures without “drudge” in the name"
+[[ask]]
+text = "is:added kind:spell"
+finds = "Spells added this month"
+[[ask]]
+text = "is:changed Damage > 20"
+finds = "Changed this month, with damage over 20. For other options, type  is:"
+[[ask]]
+text = "has:Icon overlay no:Damage"
+finds = "Has the first field but not the second"
+[[ask]]
+text = "uses:Axe"
+finds = "Uses or mentions Axe"
+[[ask]]
+text = "says:\"old friend\""
+finds = "Text contains this phrase"
+[[ask]]
+text = "is:added why:guess"
+finds = "Added this month, but the month is a guess"
+[[ask]]
+text = "in:A9B4"
+finds = "Placed in this landblock"
+[[ask]]
+text = "in:A9B4 vendor"
+finds = "Vendors placed in this landblock"

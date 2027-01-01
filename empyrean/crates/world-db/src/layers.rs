@@ -585,8 +585,9 @@ pub struct Layers {
     /// Whether the world has layers beyond these, left out.
     pub cut: bool,
     /// The classes a weenie the base doesn't have may take, inclusive: the world's own. A weenie
-    /// another world's row brings (`from = "source"`) keeps its source's class.
-    pub authored_classes: Option<(u32, u32)>,
+    /// another world's row brings (`from = "source"`) keeps its source's class. A world that begins
+    /// in another has that one's range and then its own; none when no world file says.
+    pub authored_classes: Vec<(u32, u32)>,
     /// What keying the next checkpoint read reads: the placements and keys so far.
     pub keying: crate::world::Keying,
     /// The iterations of the data files the base serves, by file (`portal`, `cell`, ...): a file
@@ -767,7 +768,7 @@ pub struct Folding {
     kinds: Kinds,
     /// The classes each layer's snapshot has (none for a delta).
     snapshot_classes: Vec<BTreeSet<u32>>,
-    authored_classes: Option<(u32, u32)>,
+    authored_classes: Vec<(u32, u32)>,
     /// The era each layer's world is in: the base's, until a layer changes it.
     eras: Vec<EraId>,
     /// The systems each layer's world has by the patches' dates ([`Folding::features`]): every
@@ -995,6 +996,19 @@ fn check_migrations(
     out
 }
 
+/// The base file of iteration `base`, restored to what it is.
+fn unchanged(base: u32) -> RestoreFile {
+    RestoreFile {
+        base,
+        // Take every entry in the file, even if its own iteration exceeds the iteration the file is
+        // known by.
+        steps: vec![RestoreStep::UpTo {
+            iteration: u32::MAX,
+            held: Vec::new(),
+        }],
+    }
+}
+
 impl Folding {
     /// `layers`, read and merged.
     ///
@@ -1127,20 +1141,26 @@ impl Folding {
             let Some(&base) = iterations.get(name) else {
                 return;
             };
-            restore.files.insert(
-                name.to_owned(),
-                RestoreFile {
-                    base,
-                    // Take every entry in the file, even if its own iteration
-                    // exceeds the iteration the file is known by.
-                    steps: vec![RestoreStep::UpTo {
-                        iteration: u32::MAX,
-                        held: Vec::new(),
-                    }],
-                },
-            );
+            restore.files.insert(name.to_owned(), unchanged(base));
         }
         *slot = Some(restore);
+    }
+
+    /// Have the layer `id` restore its portal file, if only to what it is, so that records can be
+    /// laid over it: nothing changes for one that does, or that has no such file.
+    pub fn restore_unchanged_portal(&mut self, id: &str) {
+        let Some(n) = self.ids.iter().position(|i| i == id) else {
+            return;
+        };
+        let base = self.iterations.get(n).and_then(|i| i.get("portal"));
+        let (Some(slot), Some(&base)) = (self.restores.get_mut(n), base) else {
+            return;
+        };
+        let restore = slot.get_or_insert_with(Restore::default);
+        let files = &mut restore.files;
+        files
+            .entry("portal".to_owned())
+            .or_insert_with(|| unchanged(base));
     }
 
     /// Each layer with a restore, by id, with its restore, lowest first.
@@ -1240,7 +1260,7 @@ impl Folding {
             c
         });
         let mut problems = Vec::new();
-        if let (Ok(c), Some((first, last))) = (&content, self.authored_classes) {
+        if let (Ok(c), Some((first, last))) = (&content, self.authored_classes.last()) {
             let classes = read.classes.borrow();
             let known = |class: &u32| classes[..=n].iter().any(|s| s.contains(class));
             let sourced = |class: u32| {
@@ -1252,7 +1272,8 @@ impl Folding {
             };
             for w in &c.weenies {
                 if !known(&w.class_id)
-                    && !(first..=last).contains(&w.class_id)
+                    && !(self.authored_classes.iter())
+                        .any(|(first, last)| (first..=last).contains(&&w.class_id))
                     && !sourced(w.class_id)
                 {
                     problems.push(format!(

@@ -12,6 +12,7 @@ section, dated, and opens a new empty one in the same commit as the version.
 
 - Retail is no longer offered for months the retail client can't join.
 - The Accounts page is now Sessions: see who is playing, watch or open their window, and send commands.
+- Make a world of your own from any month of Dereth on the Lyceum page, change it and host it.
 - Fixed New Dereth worlds not opening in Lyceum, and not publishing from it.
 - Fixed changed land not reaching returning players when a New Dereth world was published again.
 

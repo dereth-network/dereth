@@ -353,12 +353,16 @@ impl<D: Dialect> World<D> {
             file.packs.iter().chain(&file.imports).chain(&file.out),
         )?;
         let dir = path.parent().unwrap_or(Path::new("."));
+        let local = |p: &String| {
+            let p = crate::begun::local(dir, p);
+            p.map_err(|why| Error::source(&Loc::new(path, 0), why))
+        };
         Ok(Self {
             path: path.to_path_buf(),
             key: file.key,
             era,
-            packs: file.packs.iter().map(|p| dir.join(p)).collect(),
-            imports: file.imports.iter().map(|p| dir.join(p)).collect(),
+            packs: file.packs.iter().map(local).collect::<Result<_, _>>()?,
+            imports: file.imports.iter().map(local).collect::<Result<_, _>>()?,
             out: dir.join(file.out.as_deref().unwrap_or("build")),
             ids,
             overrides,

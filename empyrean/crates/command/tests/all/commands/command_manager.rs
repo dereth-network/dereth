@@ -137,6 +137,10 @@ fn a_console_line_is_parsed_on_the_console_thread_and_run_on_the_world_thread() 
             "Empyrean command prompt disabled - console input stream was closed"
         ]
     );
+    // Who asks what is done once the input has ended when it already has is told at once.
+    let (tell, told) = std::sync::mpsc::channel();
+    command_manager::at_input_end(move || tell.send(()).unwrap());
+    assert_eq!(told.try_recv(), Ok(()));
     assert_eq!(command_manager::PROMPT, "empyrean>> ");
 
     // nothing ran yet: the lookups and invokes wait for the world thread

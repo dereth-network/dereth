@@ -617,6 +617,16 @@ impl SceneDraw {
         self.land.bake_epoch += 1;
     }
 
+    /// The colors of `palettes` changed: a surface in one of them is colored again in every block
+    /// built from here on. A tool that has changed the records asks for this, and for the blocks
+    /// that show them ([`Self::reread_blocks`]).
+    pub fn forget_palettes(&mut self, palettes: &BTreeSet<DataId>) {
+        self.land.bake.forget_palettes(palettes);
+        if let Some(look) = self.land.objects.as_mut() {
+            look.cache.forget_palettes(palettes);
+        }
+    }
+
     /// Release the merged terrain surfaces for one block: one reference released
     /// per cell, and the device slot handed back for
     /// every surface whose last cell that was.

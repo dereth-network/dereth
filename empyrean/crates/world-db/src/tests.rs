@@ -457,7 +457,7 @@ fn a_patch_that_removes_what_no_layer_has_or_names_no_item_is_refused() {
             checkpoint: None,
             ..Default::default()
         }],
-        authored_classes: Some((1_000_000, 1_999_999)),
+        authored_classes: vec![(1_000_000, 1_999_999)],
         ..Default::default()
     };
     let e = fold_layers(
@@ -511,7 +511,7 @@ fn a_new_weenie_from_another_world_keeps_its_source_class_and_an_authored_one_ta
                 ..Default::default()
             })
             .collect(),
-        authored_classes: Some((1_000_000, 1_999_999)),
+        authored_classes: vec![(1_000_000, 1_999_999)],
         ..Default::default()
     };
     let fold = |patches: &[&str]| fold_layers(layers(patches), Default::default(), default_stamp());
@@ -2764,4 +2764,39 @@ fn the_schema_calls_a_map_what_folds_key_by_key_and_nothing_else() {
         mapped += usize::from(!folds.is_empty());
     }
     assert_eq!(mapped, 3, "the weenies, the rules and the loot policy");
+}
+
+/// How likely things are is said by parts the rows have.
+#[test]
+fn chances_and_rolls_are_of_fields_there_are() {
+    let rows = crate::schema::rows();
+    let odds = crate::meaning::odds();
+    let mut lists = 0;
+    for (kind, all) in odds.as_object().unwrap() {
+        for (list, says) in all.as_object().unwrap() {
+            let has = &rows[kind]["lists"][list]["fields"];
+            let one = ["in", "starts", "holds", "goes_on", "makes"].map(|k| says[k].as_str());
+            let with = says["with"].as_array().into_iter().flatten();
+            let when = says["when"].as_array().into_iter().flatten();
+            let parts = one.into_iter().flatten();
+            let parts = parts.chain(with.filter_map(|p| p.as_str()));
+            for part in parts.chain(when.filter_map(|t| t["field"].as_str())) {
+                assert!(has.get(part).is_some(), "{kind}.{list} has no {part}");
+            }
+            lists += 1;
+        }
+    }
+    assert_eq!(lists, 7);
+    let rolls = crate::meaning::rolled();
+    for (kind, says) in rolls.as_object().unwrap() {
+        for one in says["gives"].as_array().into_iter().flatten() {
+            for part in ["chance", "least", "most"].map(|k| one[k].as_str().unwrap()) {
+                let has = rows[kind]["fields"].get(part).is_some();
+                assert!(has, "{kind} has no {part}");
+            }
+        }
+        if let Some(after) = says["after"].as_str() {
+            assert!(rolls.get(after).is_some() && rows.get(after).is_some());
+        }
+    }
 }

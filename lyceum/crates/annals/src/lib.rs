@@ -2,8 +2,9 @@
 //! memory, so any item reads as it stood in any month, with its history, and a change is tried
 //! without writing a file.
 //!
-//! **Depends on** the pack format (`dereth-pack`), whose rules of folding it keeps to. **Used by**
-//! the world editor, its command line and its window.
+//! **Depends on** the pack format (`dereth-pack`), whose rules of folding it keeps to, and
+//! the shared maths (`dereth-primitives`). **Used by** the world editor, its command line and its
+//! window.
 //!
 //! **Must never** name a game's kinds of row, fields or values: what there is comes from the
 //! server's tools at run time ([`schema::Schema`]), and so does what it says ([`meaning`]).
@@ -22,16 +23,20 @@
 //!   world is every item folded side by side on all cores, in milliseconds.
 
 pub mod along;
+mod already;
 pub mod amend;
 pub mod answer;
 mod apart;
 pub mod ask;
 pub mod asking;
 pub mod atlas;
+pub mod brought;
 pub mod change;
+pub mod characters;
 pub mod check;
 mod columns;
 mod compile;
+pub mod crafts;
 pub mod draft;
 pub mod edit;
 pub mod entries;
@@ -47,14 +52,22 @@ pub mod lists;
 pub mod lost;
 pub mod made;
 pub mod meaning;
+pub mod merges;
 pub mod months;
+pub mod nothing;
+pub mod odds;
 pub mod ops;
+pub mod outcome;
+pub mod own;
 pub mod parcel;
 pub mod patterns;
+pub mod pieces;
 pub mod records;
 pub mod refs;
 pub mod related;
+pub mod reply;
 pub mod repository;
+pub mod rounds;
 pub mod rows;
 pub mod rule;
 pub mod run;
@@ -64,14 +77,18 @@ pub mod schema;
 pub mod scores;
 pub mod script;
 pub mod shapes;
+pub mod shifts;
 pub mod stands;
+mod stood;
 pub mod store;
 pub mod sum;
 mod systems;
+pub mod taken;
 pub mod tell;
 pub mod timeline;
 mod track;
 pub mod typing;
+pub mod untie;
 pub mod value;
 pub mod verdict;
 pub mod whole;
@@ -84,9 +101,10 @@ pub use amend::Amended;
 pub use answer::Answer;
 pub use ask::{Ask, When};
 pub use asking::Asking;
-pub use atlas::{Atlas, Site};
+pub use atlas::{Atlas, Passage, Site};
 pub use change::Change;
 pub use compile::Does;
+pub use crafts::Crafts;
 pub use draft::{Draft, Hand, How, Question, Reason, Spot, View, Why};
 pub use entries::Entries;
 pub use evidence::{Evidence, Phrase, Sure};
@@ -99,12 +117,17 @@ pub use lines::Lines;
 pub use meaning::Meaning;
 pub use months::Months;
 pub use ops::{Outlook, Until};
+pub use outcome::Outcome;
+pub use own::Own;
 pub use records::Record;
 pub use refs::{Named, Refs, Use};
+pub use reply::Reply;
 pub use rule::{Deed, Fate, Plan, Rule, Would};
 pub use run::{By, Event, Read, Settles, Standing, State};
 pub use schema::{FieldOf, Schema, Type};
-pub use store::{Annals, ItemId, Layer, NameId, Opening, Pack, Row, RowId, Stopped, ValueId};
+pub use store::{
+    Annals, ItemId, Lacks, Layer, NameId, Opening, Pack, Row, RowId, Stopped, ValueId,
+};
 pub use sum::{End, Holds, Open, Sum};
 pub use timeline::{Ripple, Timeline};
 pub use value::Val;

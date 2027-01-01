@@ -11,21 +11,26 @@
 //! ([`crate::parcel`]), as doing it does ([`Change::over`]).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use rayon::prelude::*;
 
 use crate::draft::View;
 use crate::lists::{difference, entries};
 use crate::ops::{Outlook, Until};
+use crate::outcome::Outcome;
 use crate::parcel;
 use crate::patterns::Changed;
+use crate::reply::Reply;
 use crate::repository::Home;
-use crate::run::Read;
+use crate::rule::letters;
+use crate::run::{Read, State};
+use crate::stood::Stood;
 use crate::store::{layer_place, Annals, ItemId, NameId, ValueId};
 use crate::tell::number;
 use crate::value::{encode, Val};
 use crate::words::Words;
-use crate::work::{Moved, Work};
+use crate::work::{acts_of, Act, Moved, Work, FORMAT};
 
 /// The file's one text.
 const TEXT: &str = "change.toml";
@@ -37,11 +42,18 @@ const MOST: usize = 200_000;
 const ACTS: usize = 20_000;
 const RULES: usize = 300;
 
+/// Nor one with a rule of more text than this, or with a longer list: each is gone through for every
+/// thing the rule is about.
+const RULE_TEXT: usize = 1_000_000;
+const RULE_LIST: usize = 5_000;
+
 /// The longest title or name, reason and link of one, in letters, and how many links a reason has.
 const TITLE: usize = 300;
 const REASON: usize = 20_000;
 const LINK: usize = 2_000;
 const LINKS: usize = 50;
+/// How many questions it answers.
+const REPLIES: usize = 2_000;
 
 /// Who and what a change is of.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -61,6 +73,8 @@ pub struct About {
     pub credit: String,
     pub account: String,
     pub terms: Option<Terms>,
+    /// What the person says to what was asked of it when it was sent before.
+    pub replies: Vec<Reply>,
 }
 
 impl About {
@@ -140,11 +154,11 @@ impl Terms {
             license: license.map_or_else(String::new, |l| l.id.clone()),
             text: match license {
                 Some(l) => format!(
-                    "I may contribute this change, and I contribute it under this world's \
-                     license, {}.",
+                    "I have the right to contribute these changes, and I license them under this \
+                     world's license, {}.",
                     l.name
                 ),
-                None => "I may contribute this change to this world.".to_owned(),
+                None => "I have the right to contribute these changes to this world.".to_owned(),
             },
             agreed: today(),
         }
@@ -153,8 +167,14 @@ impl Terms {
 
 /// The day, `YYYY-MM-DD`, where the sun is over Greenwich.
 fn today() -> String {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-    let days = now.map_or(0, |d| d.as_secs() / 86_400);
+    day(std::time::SystemTime::now())
+}
+
+/// The day it was at `when`, in the same way.
+#[must_use]
+pub fn day(when: std::time::SystemTime) -> String {
+    let since = when.duration_since(std::time::UNIX_EPOCH);
+    let days = since.map_or(0, |d| d.as_secs() / 86_400);
     let (year, month, day) = date(days);
     format!("{year:04}-{month:02}-{day:02}")
 }
@@ -183,6 +203,8 @@ pub struct Came {
     pub name: String,
     /// The act that did it, by its place.
     pub act: Option<usize>,
+    /// The act that did what is said of a field, where that is another.
+    pub by: BTreeMap<String, usize>,
     /// Whether it is there before and after.
     pub there: (bool, bool),
     /// The fields that read otherwise, as they were and as they are; all of a new thing's, and of
@@ -201,14 +223,13 @@ pub struct Came {
 
 impl Came {
     /// Whether the world of `annals` says by itself what this says came of the thing.
-    fn landed(&self, annals: &Annals) -> bool {
+    pub(crate) fn landed(&self, annals: &Annals) -> bool {
         self.stands(annals, annals.item(&self.item))
     }
 
     /// Whether `item`, the thing it is of, stands in the world of `read` as this says it came out.
     fn stands<R: Read>(&self, read: &R, item: Option<ItemId>) -> bool {
-        let annals = read.annals();
-        let Some(at) = annals.layer(&self.month) else {
+        let Some(at) = read.annals().layer(&self.month) else {
             return false;
         };
         let Some(item) = item else {
@@ -218,38 +239,96 @@ impl Came {
         if !state.present || !self.there.1 {
             return state.present == self.there.1;
         }
-        let kind = read.kind_of(item);
-        let reads = |field: &str| {
-            let value = state.get(read.find_name(field)?)?.value;
-            Some(read.value(value))
-        };
-        let same = |v: &toml::Value, b: Val<'_>| {
+        let mut fields = self.fields(read, read.kind_of(item));
+        fields.all(|f| self.reads(read, &state, f))
+    }
+
+    /// The act that did what it says of `field`.
+    pub(crate) fn behind(&self, field: &str) -> Option<usize> {
+        self.by.get(field).copied().or(self.act)
+    }
+
+    /// Whether it says anything of any field.
+    pub(crate) fn says_any(&self) -> bool {
+        let mut all = [&self.now, &self.was, &self.put, &self.took].into_iter();
+        all.any(|t| !t.is_empty())
+    }
+
+    /// Says nothing any more of the fields that `keep` doesn't want.
+    pub(crate) fn keep(&mut self, keep: impl Fn(&Self, &str) -> bool) {
+        let tables = [&self.now, &self.was, &self.put, &self.took];
+        let all: BTreeSet<&String> = tables.into_iter().flat_map(toml::Table::keys).collect();
+        let gone: Vec<String> = all
+            .into_iter()
+            .filter(|f| !keep(self, f))
+            .cloned()
+            .collect();
+        for f in &gone {
+            for t in [&mut self.now, &mut self.was, &mut self.put, &mut self.took] {
+                t.remove(f);
+            }
+        }
+    }
+
+    /// Whether a thing that reads as it says of `field` must be one it was done to: not when the
+    /// entries of a list only changed places, for they are there either way.
+    pub(crate) fn tells_of(&self, field: &str) -> bool {
+        let list = |t: &toml::Table| t.get(field).and_then(toml::Value::as_array).cloned();
+        match (list(&self.put), list(&self.took)) {
+            (Some(put), Some(took)) => {
+                put.iter().any(|e| !took.contains(e)) || took.iter().any(|e| !put.contains(e))
+            }
+            _ => self.says(field),
+        }
+    }
+
+    /// Whether it says anything of `field`.
+    pub(crate) fn says(&self, field: &str) -> bool {
+        let mut all = [&self.now, &self.was, &self.put, &self.took].into_iter();
+        all.any(|t| t.contains_key(field))
+    }
+
+    /// The fields of a thing of the kind `kind` it says something of. When a row was written is
+    /// nothing about the thing.
+    pub(crate) fn fields<'a, R: Read>(
+        &'a self,
+        read: &'a R,
+        kind: u8,
+    ) -> impl Iterator<Item = &'a str> {
+        let schema = &read.annals().schema;
+        let all = [&self.now, &self.was, &self.put, &self.took].into_iter();
+        let all: BTreeSet<&str> = all.flat_map(|t| t.keys().map(String::as_str)).collect();
+        all.into_iter().filter(move |f| !schema.is_stamp(kind, f))
+    }
+
+    /// Whether `field`, of which it says something, reads as this says it came out, of the thing
+    /// that is as `state` has it in the world of `read`.
+    pub(crate) fn reads<R: Read>(&self, read: &R, state: &State, field: &str) -> bool {
+        let value = || Some(read.value(state.get(read.find_name(field)?)?.value));
+        let kept = |v: &toml::Value| {
             let mut out = Vec::new();
             encode(v, &mut out);
-            Val::read(&out).same(b)
+            out
         };
-        // When it was written is nothing about the thing.
-        let mut now = (self.now.iter()).filter(|(k, _)| !annals.schema.is_stamp(kind, k));
-        let mut unset = self.was.keys().filter(|k| !self.now.contains_key(*k));
-        let has = |field: &str, e: &toml::Value| {
-            let list = reads(field).map(entries).unwrap_or_default();
-            list.iter().any(|h| same(e, Val::read(h)))
+        if let Some(now) = self.now.get(field) {
+            let now = kept(now);
+            return value().is_some_and(|v| Val::read(&now).same(v));
+        }
+        if self.was.contains_key(field) {
+            return value().is_none();
+        }
+        let there = value().map(entries).unwrap_or_default();
+        let has = |e: &toml::Value| {
+            let e = kept(e);
+            there.iter().any(|h| Val::read(&e).same(Val::read(h)))
         };
-        let each = |all: &toml::Table, is: &dyn Fn(&str, &toml::Value) -> bool| {
-            all.iter().all(|(field, list)| {
-                let mut list = list.as_array().into_iter().flatten();
-                list.all(|e| is(field, e))
-            })
+        let list = |t: &'_ toml::Table| -> Vec<toml::Value> {
+            let list = t.get(field).and_then(toml::Value::as_array);
+            list.cloned().unwrap_or_default()
         };
+        let (put, took) = (list(&self.put), list(&self.took));
         // What only moved in its list was taken out of it and put into it.
-        let moved = |field: &str, e: &toml::Value| {
-            let put = self.put.get(field).and_then(toml::Value::as_array);
-            put.is_some_and(|all| all.contains(e))
-        };
-        now.all(|(k, v)| reads(k).is_some_and(|r| same(v, r)))
-            && unset.all(|k| reads(k).is_none())
-            && each(&self.put, &has)
-            && each(&self.took, &|field, e| moved(field, e) || !has(field, e))
+        put.iter().all(has) && took.iter().all(|e| put.contains(e) || !has(e))
     }
 }
 
@@ -260,6 +339,9 @@ pub struct Change {
     /// The acts, as [`Work::table`] says them.
     pub work: toml::Table,
     pub came: Vec<Came>,
+    /// What one of its acts made of a thing where a later one made something else of that: whoever
+    /// takes the one and leaves the other has it so. What was as before the change is no part of it.
+    pub passed: Vec<Came>,
 }
 
 /// Something that came out otherwise here than it did for the sender. What the world says by itself
@@ -292,10 +374,14 @@ impl Change {
         } else {
             table.insert("by".into(), about.credit.as_str().into());
         }
+        let mut came = came(annals, work);
+        let stood = Stood::of(annals, work);
+        stood.tell(&work.over(annals), &mut came);
         Self {
             about,
             work: table,
-            came: came(annals, work),
+            came,
+            passed: stood.passed,
         }
     }
 
@@ -311,17 +397,58 @@ impl Change {
         self
     }
 
+    /// Its acts, up to one that can't be read, with what was said of each.
+    #[must_use]
+    pub fn each(&self) -> Vec<Act> {
+        acts_of(&self.work)
+    }
+
+    /// How many of its acts it says itself are left or asked about, in all or in part.
+    #[must_use]
+    pub fn judged(&self) -> usize {
+        let not_taken =
+            |v: &toml::Value| v.get("say").and_then(toml::Value::as_str) != Some("taken");
+        let judged = |a: &&toml::Value| {
+            let all = a.get("verdict").and_then(toml::Value::as_array);
+            all.is_some_and(|all| all.iter().any(not_taken))
+        };
+        let acts = self.work.get("act").and_then(toml::Value::as_array);
+        acts.into_iter().flatten().filter(judged).count()
+    }
+
+    /// Whether it is the piece of work that `came`, which someone sent, became for whoever keeps
+    /// the world.
+    #[must_use]
+    pub fn is_of(&self, came: &Self) -> bool {
+        let received = self.work.get("received").and_then(toml::Value::as_integer);
+        let received = received.and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
+        let about = |c: &Self| (c.about.id.clone(), c.about.revision);
+        received > 0 && received == came.acts() && about(self) == about(came)
+    }
+
     /// It as a piece of work of whoever keeps the world, who hasn't said anything of it yet
     /// ([`Work::receive`]).
     #[must_use]
     pub fn received(self) -> Self {
         let mut out = self.as_sent();
-        let acts = out.work.get("act").and_then(toml::Value::as_array);
-        let n = acts.map_or(0, Vec::len);
-        let n = i64::try_from(n).unwrap_or(i64::MAX);
+        let n = i64::try_from(out.acts()).unwrap_or(i64::MAX);
         out.work.insert("received".into(), n.into());
         out.came.clear();
+        out.passed.clear();
         out
+    }
+
+    /// How many acts it has.
+    #[must_use]
+    pub fn acts(&self) -> usize {
+        let acts = self.work.get("act").and_then(toml::Value::as_array);
+        acts.map_or(0, Vec::len)
+    }
+
+    /// What came of it, held against the world of `annals`.
+    #[must_use]
+    pub fn outcome(&self, annals: &Annals) -> Outcome {
+        Outcome::of(annals, self.came.clone(), self.passed.clone())
     }
 
     /// The change done over the world of `annals`, and what is otherwise there.
@@ -329,7 +456,16 @@ impl Change {
     /// # Errors
     /// Acts that don't read, or that change more here than anyone looks at.
     pub fn over(&self, annals: &Annals) -> Result<Over, String> {
-        let (work, moved) = Work::within(annals, &self.work, MOST)?;
+        self.over_all(annals, &Arc::new(self.outcome(annals)))
+    }
+
+    /// [`Change::over`], when it is known what of what `came` of it the world has already.
+    ///
+    /// # Errors
+    /// As [`Change::over`].
+    pub fn over_all(&self, annals: &Annals, outcome: &Arc<Outcome>) -> Result<Over, String> {
+        let sent = (outcome, self.acts());
+        let (work, moved) = Work::within(annals, &self.work, sent, MOST)?;
         let key = |c: &Came| (c.item.clone(), c.month.clone());
         let mut here: BTreeMap<_, Came> = came(annals, &work)
             .into_iter()
@@ -382,7 +518,9 @@ impl Change {
     pub fn text(&self) -> String {
         let mut out = toml::Table::new();
         let a = &self.about;
-        out.insert("format".into(), toml::Value::Integer(1));
+        // It is as new as the work in it.
+        let format = self.work.get("format").and_then(toml::Value::as_integer);
+        out.insert("format".into(), format.unwrap_or(1).into());
         text_to(&mut out, "id", &a.id);
         out.insert("revision".into(), toml::Value::Integer(a.revision.into()));
         text_to(&mut out, "title", &a.title);
@@ -411,10 +549,16 @@ impl Change {
                 &[("id", &t.license), ("text", &t.text), ("agreed", &t.agreed)],
             );
         }
+        if !a.replies.is_empty() {
+            let all = a.replies.iter().map(|r| r.table().into()).collect();
+            out.insert("reply".into(), toml::Value::Array(all));
+        }
         out.insert("work".into(), self.work.clone().into());
-        if !self.came.is_empty() {
-            let came = self.came.iter().map(|c| came_to(c).into()).collect();
-            out.insert("came".into(), toml::Value::Array(came));
+        for (name, all) in [("came", &self.came), ("passed", &self.passed)] {
+            if !all.is_empty() {
+                let all = all.iter().map(|c| came_to(c).into()).collect();
+                out.insert(name.into(), toml::Value::Array(all));
+            }
         }
         out.to_string()
     }
@@ -434,13 +578,17 @@ impl Change {
             });
         }
         match t.get("format").and_then(toml::Value::as_integer) {
-            Some(1) => {}
-            Some(n) if n > 1 => return Err("it was made by a newer Lyceum".to_owned()),
-            _ => return Err("it isn't a change of a world".to_owned()),
+            Some(1..=FORMAT) => {}
+            Some(n) if n > FORMAT => {
+                return Err("it was made by a newer version of Lyceum".to_owned())
+            }
+            _ => return Err("it isn't a change file".to_owned()),
         }
         let none = toml::Table::new();
         let table = |k: &str| t.get(k).and_then(toml::Value::as_table).unwrap_or(&none);
         let (world, credit) = (table("world"), table("credit"));
+        let replies = t.get("reply").and_then(toml::Value::as_array);
+        let replies = replies.into_iter().flatten();
         let about = About {
             id: text_of(&t, "id"),
             revision: t
@@ -463,17 +611,20 @@ impl Change {
                     text: text_of(l, "text"),
                     agreed: text_of(l, "agreed"),
                 }),
+            replies: replies.filter_map(|r| Reply::read(r.as_table()?)).collect(),
         };
-        let came = t.get("came").and_then(toml::Value::as_array);
-        let came = came.map_or(&[][..], Vec::as_slice);
+        let came = |k: &str| {
+            let all = t.get(k).and_then(toml::Value::as_array);
+            let all = all.map_or(&[][..], Vec::as_slice).iter();
+            all.filter_map(toml::Value::as_table)
+                .map(read_came)
+                .collect()
+        };
         Ok(Self {
             about,
             work: table("work").clone(),
-            came: came
-                .iter()
-                .filter_map(toml::Value::as_table)
-                .map(read_came)
-                .collect(),
+            came: came("came"),
+            passed: came("passed"),
         })
     }
 
@@ -485,45 +636,53 @@ impl Change {
         let within = |what: &str, text: &str, most: usize| {
             if text.chars().nth(most).is_some() {
                 let most = number(most);
-                return Err(format!("{what} is longer than {most} letters"));
+                return Err(format!("{what} is longer than {most} characters"));
             }
             Ok(())
         };
-        if self.came.len() > MOST {
-            return Err(format!("it changes more than {} things", number(MOST)));
+        if self.came.len().max(self.passed.len()) > MOST {
+            return Err(format!("it changes more than {} entries", number(MOST)));
         }
         let a = &self.about;
         for (what, text) in [
-            ("its name", &a.id),
-            ("its title", &a.title),
-            ("what made it", &a.made_with),
-            ("the name of its world", &a.world),
-            ("the release it was made on", &a.release),
-            ("the commit it was made on", &a.commit),
-            ("who made it", &a.credit),
-            ("the account of who made it", &a.account),
+            ("its ID", &a.id),
+            ("its name", &a.title),
+            ("the name of the program that made it", &a.made_with),
+            ("its world's name", &a.world),
+            ("the name of the release it's based on", &a.release),
+            ("the ID of the commit it's based on", &a.commit),
+            ("its author's name", &a.credit),
+            ("the author's account name", &a.account),
         ] {
             within(what, text, TITLE)?;
         }
         if let Some(t) = &a.terms {
-            within("its terms", &t.text, REASON)?;
+            within("the text of its contribution terms", &t.text, REASON)?;
+        }
+        if a.replies.len() > REPLIES {
+            let most = number(REPLIES);
+            return Err(format!("it answers more than {most} questions"));
+        }
+        for r in &a.replies {
+            within("a question in it", &r.asked, REASON)?;
+            within("an answer in it", &r.text, REASON)?;
         }
         let because = |of: &str, t: &toml::Table| {
-            within(&format!("the title of {of}"), &text_of(t, "title"), TITLE)?;
-            within(&format!("the reason of {of}"), &text_of(t, "why"), REASON)?;
+            within(&format!("the name of {of}"), &text_of(t, "title"), TITLE)?;
+            within(&format!("the reason for {of}"), &text_of(t, "why"), REASON)?;
             let links = t.get("links").and_then(toml::Value::as_array);
             let links = links.map_or(&[][..], Vec::as_slice);
             if links.len() > LINKS {
                 return Err(format!("{of} has more than {LINKS} links"));
             }
             let mut links = links.iter().filter_map(toml::Value::as_str);
-            links.try_for_each(|l| within(&format!("a link of {of}"), l, LINK))
+            links.try_for_each(|l| within(&format!("a link in {of}"), l, LINK))
         };
-        because("the whole of it", &self.work)?;
+        because("the change set", &self.work)?;
         let acts = self.work.get("act").and_then(toml::Value::as_array);
         let acts = acts.map_or(&[][..], Vec::as_slice);
         if acts.len() > ACTS {
-            return Err(format!("it is more than {} changes", number(ACTS)));
+            return Err(format!("it contains more than {} changes", number(ACTS)));
         }
         let mut rules = 0;
         for (n, act) in acts.iter().enumerate() {
@@ -532,8 +691,16 @@ impl Change {
                 rules += rules_in(t);
             }
         }
+        let large = |act: &toml::Value| act.as_table().is_some_and(has_large_rule);
+        if acts.iter().any(large) {
+            return Err(format!(
+                "a bulk edit in it has more than {} letters or {} values to replace",
+                number(RULE_TEXT),
+                number(RULE_LIST)
+            ));
+        }
         if rules > RULES {
-            return Err(format!("it has more than {RULES} rules"));
+            return Err(format!("it has more than {RULES} bulk edits"));
         }
         Ok(())
     }
@@ -579,7 +746,10 @@ impl Change {
                 .into_iter()
                 .for_each(line);
         }
-        for c in &mut self.came {
+        for r in &mut self.about.replies {
+            (r.asked, r.text) = (parcel::prose(&r.asked), parcel::prose(&r.text));
+        }
+        for c in self.came.iter_mut().chain(&mut self.passed) {
             [&mut c.item, &mut c.month, &mut c.name]
                 .into_iter()
                 .for_each(line);
@@ -624,6 +794,24 @@ fn rules_in(t: &toml::Table) -> usize {
     usize::from(t.contains_key("rule")) + inside
 }
 
+/// Whether a rule in the act `t` is larger than what is read of a stranger's.
+fn has_large_rule(t: &toml::Table) -> bool {
+    fn longest(v: &toml::Value) -> usize {
+        match v {
+            toml::Value::Array(a) => a.iter().map(longest).fold(a.len(), usize::max),
+            toml::Value::Table(t) => {
+                let all = t.iter().map(|(_, v)| longest(v));
+                all.fold(t.len(), usize::max)
+            }
+            _ => 0,
+        }
+    }
+    let several = t.get("several").and_then(toml::Value::as_array);
+    let mut several = several.into_iter().flatten();
+    let large = |r: &toml::Value| letters(r) > RULE_TEXT || longest(r) > RULE_LIST;
+    t.get("rule").is_some_and(large) || several.any(|w| w.as_table().is_some_and(has_large_rule))
+}
+
 /// Whether two tables say the same.
 fn alike(a: &toml::Table, b: &toml::Table) -> bool {
     let kept = |t: &toml::Table| {
@@ -653,6 +841,13 @@ fn came_to(c: &Came) -> toml::Table {
     text_to(&mut t, "name", &c.name);
     if let Some(n) = c.act.and_then(|n| i64::try_from(n + 1).ok()) {
         t.insert("act".into(), n.into());
+    }
+    if !c.by.is_empty() {
+        let by = c.by.iter().filter_map(|(f, n)| {
+            let n = i64::try_from(n + 1).ok()?;
+            Some((f.clone(), n.into()))
+        });
+        t.insert("by".into(), toml::Table::from_iter(by).into());
     }
     match c.there {
         (false, true) => text_to(&mut t, "what", "new"),
@@ -685,14 +880,15 @@ fn read_came(t: &toml::Table) -> Came {
         t.cloned().unwrap_or_default()
     };
     let until = |k: &str, file| Some((t.get(k)?.as_str()?.to_owned(), file));
+    let act = |v: &toml::Value| usize::try_from(v.as_integer()?).ok()?.checked_sub(1);
+    let by = t.get("by").and_then(toml::Value::as_table);
+    let by = by.into_iter().flatten();
     Came {
         item: text_of(t, "item"),
         month: text_of(t, "month"),
         name: text_of(t, "name"),
-        act: t
-            .get("act")
-            .and_then(toml::Value::as_integer)
-            .and_then(|n| usize::try_from(n).ok()?.checked_sub(1)),
+        act: t.get("act").and_then(act),
+        by: by.filter_map(|(f, v)| Some((f.clone(), act(v)?))).collect(),
         there: match text_of(t, "what").as_str() {
             "new" => (false, true),
             "taken out" => (true, false),
@@ -849,46 +1045,59 @@ fn said(view: &View<'_>, words: &Words, work: &Work, d: &Did) -> Came {
         (false, true) => c.now = whole(&now),
         (true, false) => c.was = whole(&was),
         _ => {
-            for (name, was, now) in &d.changed.fields {
-                let name = view.name(*name).to_owned();
-                let list = |v: &Option<ValueId>| {
-                    v.map(|v| view.value(v))
-                        .filter(|v| matches!(v, Val::List(_)))
-                        .map(entries)
-                };
-                let (a, b) = (list(was), list(now));
-                if (a.is_some() || b.is_some()) && (a.is_some() || was.is_none()) {
-                    let (a, b) = (a.unwrap_or_default(), b.unwrap_or_default());
-                    let (mut put, mut took) = (Vec::new(), Vec::new());
-                    for h in difference(&a, &b) {
-                        took.extend(
-                            a[h.from..h.from + h.took]
-                                .iter()
-                                .map(|e| Val::read(e).to_toml()),
-                        );
-                        put.extend(
-                            b[h.to..h.to + h.gave]
-                                .iter()
-                                .map(|e| Val::read(e).to_toml()),
-                        );
-                    }
-                    for (to, all) in [(&mut c.put, put), (&mut c.took, took)] {
-                        if !all.is_empty() {
-                            to.insert(name.clone(), toml::Value::Array(all));
-                        }
-                    }
-                    continue;
-                }
-                if let Some(v) = was {
-                    c.was.insert(name.clone(), value(*v));
-                }
-                if let Some(v) = now {
-                    c.now.insert(name, value(*v));
+            for (id, ..) in &d.changed.fields {
+                let act = act_behind(view, work, &d.changed, Some(*id));
+                if let Some(act) = act.filter(|a| Some(*a) != c.act) {
+                    c.by.insert(view.name(*id).to_owned(), act);
                 }
             }
+            tell_fields(view, item, &d.changed.fields, &mut c);
         }
     }
     c
+}
+
+/// Says in `c` how each of `fields` of `item` reads, as it was and as it is: of a list, what was
+/// put in and taken out.
+pub(crate) fn tell_fields(
+    view: &View<'_>,
+    item: ItemId,
+    fields: &[(NameId, Option<ValueId>, Option<ValueId>)],
+    c: &mut Came,
+) {
+    let kind = view.kind_of(item);
+    let value = |v: &ValueId| view.value(*v).to_toml();
+    for (id, was, now) in fields {
+        let name = view.name(*id).to_owned();
+        let whole = view.annals.schema.is_one(kind, &name);
+        let list = |v: &Option<ValueId>| {
+            v.map(|v| view.value(v))
+                .filter(|v| matches!(v, Val::List(_)) && !whole)
+                .map(entries)
+        };
+        let (a, b) = (list(was), list(now));
+        if (a.is_some() || b.is_some()) && (a.is_some() || was.is_none()) {
+            let (a, b) = (a.unwrap_or_default(), b.unwrap_or_default());
+            let (mut put, mut took) = (Vec::new(), Vec::new());
+            for h in difference(&a, &b) {
+                let (gone, come) = (&a[h.from..h.from + h.took], &b[h.to..h.to + h.gave]);
+                took.extend(gone.iter().map(|e| Val::read(e).to_toml()));
+                put.extend(come.iter().map(|e| Val::read(e).to_toml()));
+            }
+            for (to, all) in [(&mut c.put, put), (&mut c.took, took)] {
+                if !all.is_empty() {
+                    to.insert(name.clone(), toml::Value::Array(all));
+                }
+            }
+            continue;
+        }
+        if let Some(v) = was {
+            c.was.insert(name.clone(), value(v));
+        }
+        if let Some(v) = now {
+            c.now.insert(name, value(v));
+        }
+    }
 }
 
 #[cfg(test)]

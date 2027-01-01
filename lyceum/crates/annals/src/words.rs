@@ -298,15 +298,16 @@ impl Words {
         Some(())
     }
 
-    /// The items of the kind at `kind` a person may mean by `text` in the month at `at`, the
-    /// likeliest first and at most `most`: the one of that number, those called so, those whose
-    /// title starts so, those with a word that does, and those that have it in them; of each,
-    /// those the world has that month before those it has in another, and the shortest title first.
+    /// The items of `kinds` a person may mean by `text` in the month at `at`, the
+    /// likeliest first and at most `most`: the one of that number; then those the world has that
+    /// month, and after them those it has in another. Of each those called so, those whose title
+    /// starts so, those with a word that does, and those that have it in them, the shortest title
+    /// first.
     #[must_use]
     pub fn find<R: Read>(
         &self,
         read: &R,
-        kind: u8,
+        kinds: &[u8],
         text: &str,
         at: usize,
         most: usize,
@@ -316,31 +317,35 @@ impl Words {
             return Vec::new();
         }
         let schema = &read.annals().schema;
-        let numbered = schema.kinds.get(usize::from(kind)).and_then(|k| {
+        let numbered = |kind: u8| {
+            let k = schema.kinds.get(usize::from(kind))?;
             let word = k.item.split(' ').next()?;
             let name = item_in_form(&k.item, &text)
                 .or_else(|| item_in_form(&k.item, &format!("{word} {text}")))?;
             read.find_item(kind, &name)
+        };
+        let numbered: Vec<ItemId> = kinds.iter().filter_map(|k| numbered(*k)).collect();
+        let of_kinds = kinds.par_iter().flat_map(|k| {
+            let all = read.annals().of_kind(*k).par_iter();
+            all.with_min_len(1024)
         });
-        let of_kind = read.annals().of_kind(kind);
         let new = self.columns.made().into_iter();
-        let new: Vec<ItemId> = new.filter(|i| read.kind_of(*i) == kind).collect();
-        let mut found: Vec<(u8, bool, usize, ItemId)> = of_kind
-            .par_iter()
-            .with_min_len(1024)
-            .chain(new.par_iter())
+        let new: Vec<ItemId> = new.filter(|i| kinds.contains(&read.kind_of(*i))).collect();
+        let mut found: Vec<(bool, u8, usize, ItemId)> = of_kinds
+            .chain(&new)
             .filter_map(|i| {
-                let there = self.columns.there(*i, kind, at)?;
+                let there = self.columns.there(*i, read.kind_of(*i), at)?;
                 let title = self.title(read, *i, at).to_lowercase();
+                let exact = numbered.contains(i);
                 let rank = match title.find(&text) {
-                    _ if numbered == Some(*i) => 0,
+                    _ if exact => 0,
                     Some(0) if title.len() == text.len() => 1,
                     Some(0) => 2,
                     Some(n) if title[..n].ends_with(|c: char| !c.is_alphanumeric()) => 3,
                     Some(_) => 4,
                     None => return None,
                 };
-                Some((rank, !there, title.len(), *i))
+                Some((!there && !exact, rank, title.len(), *i))
             })
             .collect();
         found.sort_unstable();
@@ -374,7 +379,8 @@ impl Words {
     }
 
     /// The item `v` names, when that is what `said` says of it: of several it may be, the first the
-    /// world has in the month at `at`, or ever has.
+    /// world has in the month at `at`, or ever has. Where it never has one, the word for what the
+    /// server has of its own in its place.
     pub(crate) fn named<R: Read>(
         &self,
         read: &R,
@@ -400,7 +406,11 @@ impl Words {
                 break;
             }
         }
-        let item = there.or(ever)?;
+        let Some(item) = there.or(ever) else {
+            let own = read.annals().schema.meaning.named(naming.own.as_ref()?)?;
+            let text = own.word(v.int()?);
+            return Some(Word { text, item: None });
+        };
         let text = self.title(read, item, at);
         Some(Word {
             text,
@@ -416,7 +426,7 @@ impl Words {
         let schema = &read.annals().schema;
         let (table, key) = match (name.split_once('.'), schema.plain_of(name)) {
             (Some(of), None) => of,
-            _ => return schema.word(name),
+            _ => return schema.word_in(kind, name),
         };
         let meaning = &read.annals().schema.meaning;
         let v = key.parse().map_or(Val::Text(key), Val::Int);
@@ -560,30 +570,33 @@ impl Meaning {
     }
 }
 
-/// A month as a person says it: `February 2012`.
+/// What the months of a year are called.
+pub(crate) const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+/// A month as a person says it: `February 2012`; the first is `Launch`.
 #[must_use]
 pub fn month(layer: &Layer) -> String {
-    const MONTHS: [&str; 12] = [
-        "January",
-        "February",
-        "March",
-        "April",
-        "May",
-        "June",
-        "July",
-        "August",
-        "September",
-        "October",
-        "November",
-        "December",
-    ];
-    let mut parts = layer.date.split('-');
-    let (year, month) = (
-        parts.next(),
-        parts.next().and_then(|m| m.parse::<usize>().ok()),
-    );
-    match (year, month.and_then(|m| MONTHS.get(m.checked_sub(1)?))) {
-        (Some(year), Some(month)) => format!("{month} {year}"),
-        _ => "the start".to_owned(),
-    }
+    layer.called.clone()
+}
+
+/// The month of the day `date`, `YYYY-MM-DD`: nothing without one.
+pub(crate) fn dated(date: &str) -> Option<String> {
+    let mut parts = date.split('-');
+    let year = parts.next()?;
+    let month: usize = parts.next()?.parse().ok()?;
+    let month = MONTHS.get(month.checked_sub(1)?)?;
+    Some(format!("{month} {year}"))
 }

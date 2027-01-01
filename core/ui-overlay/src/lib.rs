@@ -117,6 +117,8 @@ pub enum PreviewSpace {
     Examine,
     /// A tool's own, which no game screen draws: the world builder's look at one object.
     Tool,
+    /// Another of a tool's own, shown beside [`Self::Tool`].
+    ToolSecond,
 }
 
 /// The one light a preview space is lit by.

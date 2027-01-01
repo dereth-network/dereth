@@ -86,14 +86,57 @@ impl Place {
     }
 }
 
-/// Whether the folder `captures` holds the capture `source` whole: its own folder is there, no
-/// download left it unfinished, and it holds the file.
+/// Whether the folder `captures` holds the capture `source` whole ([`capture_file`]).
 #[must_use]
 pub fn capture_held(captures: &Path, source: &CaptureSource) -> bool {
+    capture_file(captures, source).is_some()
+}
+
+/// The file of the capture `source` in the folder `captures`, when that holds it whole: its own
+/// folder is there, no download left it unfinished, and it holds the file, by the name the archive
+/// gives it (`CELL.DAT`) or by the data file's plain one (`cell.dat`), as a person may have put it
+/// there.
+#[must_use]
+pub fn capture_file(captures: &Path, source: &CaptureSource) -> Option<PathBuf> {
     let dir = captures.join(&source.id);
-    dir.is_dir()
-        && !dir.join(INCOMPLETE).exists()
-        && source.file_name().is_some_and(|n| dir.join(n).is_file())
+    if dir.join(INCOMPLETE).exists() {
+        return None;
+    }
+    let names = source.file_name().into_iter().chain([&*source.file]);
+    names.map(|n| dir.join(n)).find(|f| f.is_file())
+}
+
+/// How many folders below one that a person named its data files may be.
+pub const DEPTH: usize = 2;
+
+/// The folder a set of data files has a world's own land in, where the land is a part of it.
+const OVERLAY: &str = "overlay";
+
+/// The folders a set of data files is looked for in, in order: `dir`, and those up to `depth` below
+/// it. One that isn't whole yet is none, nor is what lies below one whose name begins with a dot,
+/// where a program makes what it hasn't finished.
+#[must_use]
+pub fn data_folders(dir: &Path, depth: usize) -> Vec<PathBuf> {
+    let whole = !dir.join(INCOMPLETE).exists();
+    let mut all: Vec<PathBuf> = whole.then(|| dir.to_path_buf()).into_iter().collect();
+    if depth > 0 {
+        let hidden = |p: &Path| {
+            let name = p.file_name().unwrap_or_default();
+            name.to_string_lossy().starts_with('.')
+        };
+        let mut below = entries(dir);
+        below.retain(|p| p.is_dir() && !hidden(p));
+        below.sort_unstable();
+        all.extend(below.iter().flat_map(|d| data_folders(d, depth - 1)));
+    }
+    all
+}
+
+/// The folders a world's own land is looked for in, among the `folders` of data files: each of
+/// them, and the land that is a part of it.
+pub fn land_folders(folders: &[PathBuf]) -> impl Iterator<Item = PathBuf> + '_ {
+    let all = folders.iter().flat_map(|f| [f.join(OVERLAY), f.clone()]);
+    all.filter(|f| !f.join(INCOMPLETE).exists())
 }
 
 /// The largest image file taken.
@@ -272,19 +315,40 @@ fn connection(
     }
 }
 
+/// What is in the folder `dir`.
+fn entries(dir: &Path) -> Vec<PathBuf> {
+    let all = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    all.map(|e| e.path()).collect()
+}
+
 impl Run<'_> {
     /// Run `fetch` into the place, until it is done, fails or is stopped. A folder not left whole
-    /// is removed; archives are kept.
+    /// is removed, but for files that were there before and that no download put there or began to
+    /// replace; archives are kept.
     #[must_use]
     pub fn get(&self, fetch: Fetch) -> End {
-        let end = self.steps(fetch);
+        let set = &self.place.set;
+        let theirs = if set.join(INCOMPLETE).exists() {
+            Vec::new()
+        } else {
+            entries(set)
+        };
+        let mut begun = Vec::new();
+        let end = self.steps(fetch, &mut begun);
         if !matches!(end, End::Done(_)) {
-            let _ = std::fs::remove_dir_all(&self.place.set);
+            if theirs.is_empty() {
+                let _ = std::fs::remove_dir_all(set);
+            }
+            let here = entries(set);
+            let made = here.iter().filter(|p| !theirs.contains(p));
+            for made in made.chain(&begun) {
+                let _ = std::fs::remove_file(made).or_else(|_| std::fs::remove_dir_all(made));
+            }
         }
         end
     }
 
-    fn steps(&self, mut fetch: Fetch) -> End {
+    fn steps(&self, mut fetch: Fetch, begun: &mut Vec<PathBuf>) -> End {
         let Run {
             place,
             net,
@@ -298,11 +362,11 @@ impl Run<'_> {
                 return End::Failed(io("make", dir, &e));
             }
         }
+        let mut outputs: Vec<(String, File)> = Vec::new();
         let marker = place.set.join(INCOMPLETE);
         if let Err(e) = File::create(&marker) {
             return End::Failed(io("write", &marker, &e));
         }
-        let mut outputs: Vec<(String, File)> = Vec::new();
         loop {
             if cancel.load(Ordering::Relaxed) {
                 return End::Cancelled;
@@ -406,6 +470,7 @@ impl Run<'_> {
                         let made = path.parent().map_or(Ok(()), std::fs::create_dir_all);
                         match made.and_then(|()| File::create(&path)) {
                             Ok(f) => {
+                                begun.push(path);
                                 outputs.retain(|(n, _)| *n != name);
                                 outputs.push((name, f));
                             }

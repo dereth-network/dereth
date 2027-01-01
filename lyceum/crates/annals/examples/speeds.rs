@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use dereth_pack::lineage::LayerDef;
-use lyceum_annals::{Annals, Ask, Atlas, Draft, Read, Schema, State, Val, View, When};
+use lyceum_annals::{Annals, Ask, Atlas, Draft, Lacks, Read, Schema, State, Val, View, When};
 
 fn main() -> Result<(), String> {
     let mut args = std::env::args().skip(1).map(PathBuf::from);
@@ -25,7 +25,7 @@ fn main() -> Result<(), String> {
             .as_ref()
             .map(|s| s.join(&l.id))
             .filter(|p| p.is_dir())
-            .ok_or_else(|| "its rows aren't at hand".to_owned())
+            .ok_or_else(|| Lacks::missing("its rows aren't at hand"))
     };
     let t = Instant::now();
     let a = Annals::open(&lineage, schema, Some(&cache), &snapshot)?;
@@ -69,7 +69,7 @@ fn main() -> Result<(), String> {
     };
     for at in [0, last / 3, last] {
         let t = Instant::now();
-        let atlas = Atlas::of(&view, at);
+        let atlas = Atlas::of(&view, at, &BTreeMap::new());
         let names = atlas.sites().iter().take(12).map(|s| s.name.as_str());
         println!(
             "places at {:>8.1} ms  {}: {}: {}",

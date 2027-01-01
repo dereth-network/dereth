@@ -665,13 +665,14 @@ pub fn prepare_host(
     shared: State<'_, Shared>,
     backend: State<'_, crate::backend::Shared>,
     newest: State<'_, crate::host_months::Shared>,
+    components: State<'_, crate::components::Shared>,
     id: String,
     source: Option<String>,
 ) -> Result<(), String> {
     let dir = dir_of(&shared, &id)?;
     let asked = source.is_none() || crate::host_world::record(&dir).month.is_some();
     if asked && !host_runtime::active(&dir) && crate::host_months::unmade(&backend, &dir) {
-        return crate::host_months::ask(&shared, &backend, &newest).start(&id, None);
+        return crate::host_months::ask(&shared, &backend, &newest, &components).start(&id, None);
     }
     let shared = shared.inner().clone();
     let checkout = crate::backend::lock(&backend).newdereth_world();
@@ -1612,12 +1613,13 @@ pub async fn take_world_update(
     shared: State<'_, Shared>,
     backend: State<'_, crate::backend::Shared>,
     newest: State<'_, crate::host_months::Shared>,
+    components: State<'_, crate::components::Shared>,
     id: String,
     release: String,
 ) -> Result<(), String> {
     let on_month = crate::host_world::record(&dir_of(&shared, &id)?).month;
     if on_month.is_some() {
-        return crate::host_months::ask(&shared, &backend, &newest).start(&id, None);
+        return crate::host_months::ask(&shared, &backend, &newest, &components).start(&id, None);
     }
     let shared = shared.inner().clone();
     let dir = begin(

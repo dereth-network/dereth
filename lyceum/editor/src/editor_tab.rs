@@ -44,6 +44,8 @@ pub struct WeenieEditor {
     /// Each page's entry in the list, and each mark of a field changed from the server's (by the
     /// field's key), as drawn last.
     pub page_rects: Vec<(Page, egui::Rect)>,
+    /// The part of the page that is in view: its fields scroll in it.
+    pub page_view: Option<egui::Rect>,
     pub changed_marks: Vec<(String, egui::Rect)>,
     /// A changed field's Put back, while its menu is open.
     pub put_back_button: Option<egui::Rect>,
@@ -510,10 +512,14 @@ impl EditorApp {
                 if back.clicked() {
                     out.push(UiAction::EditorBack);
                 }
-                let room = egui::vec2(
-                    ui.available_width().max(0.0),
-                    super::definition::HEAD_HEIGHT,
-                );
+                // Under its name, how it stands and moves, where it has motions.
+                let moves = self.appearance.preview.stands.is_some();
+                let high = if moves {
+                    super::appearance::SIDE
+                } else {
+                    super::definition::HEAD_HEIGHT
+                };
+                let room = egui::vec2(ui.available_width().max(0.0), high);
                 let words = ui.allocate_ui_with_layout(
                     room,
                     egui::Layout::top_down(egui::Align::Min),
@@ -542,6 +548,10 @@ impl EditorApp {
                                     .truncate(),
                             );
                             drawn = drawn.union(r.rect);
+                        }
+                        if let Some(w) = &w {
+                            ui.add_space(4.0);
+                            self.motion_choices(ui, w);
                         }
                         drawn
                     },

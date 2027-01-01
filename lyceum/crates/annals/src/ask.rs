@@ -3,10 +3,12 @@
 //!
 //! ```text
 //! lost light                       words of a thing's title, or its number
+//! vendor                           the type it is of (`type = Vendor`), or a word of its title
 //! weenie 273                       a thing by its own name
+//! weenie 273, 274, spell 12        any of these
 //! kind:spell,weenie                what it is
-//! is:new,changed                   how it stands to the layer: new, changed, out, earlier, later,
-//!                                  gone, mine
+//! is:added,changed                 how it stands to the layer: added, changed, removed, earlier,
+//!                                  later, gone, mine; also new and out, as it was said before
 //! Weapon skill = Axe, Sword        a field: = != < <= > >= ~ (like, with *); a list is any of them
 //! Level = 100..150                 a number between two
 //! skill.Sword.init_level > 200     a part of a field; of a list, any entry's
@@ -16,7 +18,8 @@
 //! says:"old friend"                text anywhere in it
 //! why:guess                        the reason given for what the layer says of it
 //! in:A9B4                          the landblock it stands in
-//! in:"Glenden Wood"                the place it stands in, by its name in that month
+//! in:"Glenden Wood"                the place it stands in, by its name in that month; a class
+//!                                  stands where what is one of it does
 //! -name~"*(broken)*"  not broken   not
 //! ```
 //!
@@ -27,13 +30,15 @@
 //! as they name one: `lost Weapon skill = Axe` is what is called *lost* and whose *Weapon Skill* is
 //! *Axe*. Asked nothing of when, a question is about the things the world has at the layer. Asked
 //! nothing of a kind, it is about every kind; but words are looked for among the things that have
-//! names of their own, not among the thousands of places where such a thing stands.
+//! names of their own, not among the thousands of places where such a thing stands: `in:A9B4` is
+//! about these places, `in:A9B4 vendor` about the vendors.
 
 use std::collections::BTreeSet;
 use std::ops::Range;
 
 use crate::meaning::spaced;
 use crate::schema::Schema;
+use crate::tell::many;
 use crate::timeline::Seen;
 
 /// A question.
@@ -52,8 +57,11 @@ pub struct Term {
 /// What can be asked of a thing.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Is {
-    /// Its title has this in it, or it is its number, or its own name (`weenie 273`).
+    /// Its title has this in it, or it is its number, its own name (`weenie 273`), or what the type
+    /// it is of is called.
     Called(String),
+    /// It is one of these, by their own names.
+    These(Vec<String>),
     /// It is of one of these kinds, by their places in the schema.
     Kind(BTreeSet<u8>),
     /// It stands so to the layer.
@@ -118,13 +126,43 @@ impl When {
     #[must_use]
     pub const fn word(self) -> &'static str {
         match self {
-            Self::New => "new",
+            Self::New => "added",
             Self::Changed => "changed",
-            Self::Out => "out",
+            Self::Out => "removed",
             Self::Earlier => "earlier",
             Self::Later => "later",
             Self::Gone => "gone",
             Self::Mine => "mine",
+        }
+    }
+
+    /// How a question said it before, which other programs go on being told.
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::New => "new",
+            Self::Out => "out",
+            _ => self.word(),
+        }
+    }
+
+    /// The one a question means by `word`, whatever its case.
+    fn read(word: &str) -> Option<Self> {
+        let word = word.to_lowercase();
+        let is = |w: &Self| w.word() == word || w.key() == word;
+        Self::ALL.into_iter().find(is)
+    }
+
+    /// How a person says it.
+    const fn said(self) -> &'static str {
+        match self {
+            Self::New => "added",
+            Self::Changed => "changed",
+            Self::Out => "removed",
+            Self::Earlier => "unchanged",
+            Self::Later => "added later",
+            Self::Gone => "removed earlier",
+            Self::Mine => "in your changes",
         }
     }
 
@@ -186,8 +224,8 @@ impl Op {
             Self::AtMost => "is at most",
             Self::Above => "is above",
             Self::AtLeast => "is at least",
-            Self::Like => "is like",
-            Self::Unlike => "is not like",
+            Self::Like => "matches",
+            Self::Unlike => "doesn't match",
         }
     }
 }
@@ -342,6 +380,55 @@ impl Ask {
     }
 }
 
+impl Ask {
+    /// The question as a title: the kind it asks for first, in the plural, and after it what must
+    /// be so of those: `weenies: Drudge Prowler`, `changed weenies`. Empty for one that asks
+    /// nothing.
+    #[must_use]
+    pub fn said(&self, schema: &Schema) -> String {
+        let (mut kinds, mut when) = (None, None);
+        let (mut names, mut rest) = (Vec::new(), Vec::new());
+        for t in &self.terms {
+            match &t.is {
+                Is::Kind(all) if !t.not && kinds.is_none() => kinds = Some(all),
+                Is::When(all) if !t.not && when.is_none() => when = Some(all),
+                Is::Called(name) if !t.not => names.push(name.as_str()),
+                Is::Field(f, Op::Is, _) if !t.not => {
+                    // `Tier 4`, not `Tier is 4`.
+                    let (said, name) = (t.said(schema), schema.called(f));
+                    let value = said.strip_prefix(&format!("{name} is "));
+                    rest.push(value.map_or_else(|| said.clone(), |v| format!("{name} {v}")));
+                }
+                _ => rest.push(t.said(schema)),
+            }
+        }
+        let kinds = kinds.map(|all| {
+            let all = all.iter().filter_map(|k| schema.kinds.get(usize::from(*k)));
+            all.map(|k| many(&k.word)).collect::<Vec<_>>().join(" or ")
+        });
+        let when = when.map(|all| {
+            // `Added later` goes after what it is said of.
+            let after = |w: &When| matches!(w, When::Later | When::Gone | When::Mine);
+            let words: Vec<&str> = all.iter().map(|w| w.said()).collect();
+            (words.join(" or "), all.iter().any(after))
+        });
+        let head = match (kinds, when) {
+            (Some(kinds), Some((when, true))) => format!("{kinds} {when}"),
+            (Some(kinds), Some((when, false))) => format!("{when} {kinds}"),
+            (Some(only), None) | (None, Some((only, _))) => only,
+            (None, None) => String::new(),
+        };
+        if !names.is_empty() {
+            rest.insert(0, names.join(" "));
+        }
+        let rest = rest.join(", ");
+        match (head.is_empty(), rest.is_empty()) {
+            (false, false) => format!("{head}: {rest}"),
+            _ => head + &rest,
+        }
+    }
+}
+
 impl Term {
     /// The term as a person reads it: `Weapon Skill is Axe or Sword`.
     #[must_use]
@@ -356,10 +443,11 @@ impl Term {
         };
         match &self.is {
             Is::Called(w) => not(format!("“{w}”")),
-            Is::Kind(all) => not(any(&mut all.iter().filter_map(|k| {
-                Some(schema.kinds.get(usize::from(*k))?.name.replace('_', " "))
-            }))),
-            Is::When(all) => not(any(&mut all.iter().map(|w| w.word().to_owned()))),
+            Is::These(all) => not(any(&mut all.iter().cloned())),
+            Is::Kind(all) => not(any(&mut all
+                .iter()
+                .filter_map(|k| Some(schema.kinds.get(usize::from(*k))?.word.clone())))),
+            Is::When(all) => not(any(&mut all.iter().map(|w| w.said().to_owned()))),
             Is::Field(f, op, all) => {
                 let values = schema.values_called(f);
                 let word = |o: &Operand| match o {
@@ -381,17 +469,17 @@ impl Term {
             }
             Is::Has(f) if self.not => format!("has no {}", schema.called(f)),
             Is::Has(f) => format!("has {}", schema.called(f)),
-            Is::Uses(what) => not(format!("uses {what}")),
-            Is::Says(what) => not(format!("says “{what}”")),
-            Is::Why(what) => not(format!("is there for “{what}”")),
+            Is::Uses(what) => not(format!("using {what}")),
+            Is::Says(what) => not(format!("containing “{what}”")),
+            Is::Why(what) => not(format!("with reason “{what}”")),
             Is::In(all) => not(format!("in {}", any(&mut all.iter().map(Land::to_string)))),
         }
     }
 }
 
 /// What is said of a question with *or* in it.
-const OR: &str = "“or” is said by a comma between values, as in  Weapon skill = Axe, Sword; \
-                  a name with it stands in quotes";
+const OR: &str = "Use a comma for “or”, as in  Weapon skill = Axe, Sword. Put quotes around a \
+                  name that contains “or”.";
 
 /// What stands after the word `word`, when `text` begins with it and goes on.
 fn after_word<'a>(text: &'a str, word: &str) -> Option<&'a str> {
@@ -422,7 +510,7 @@ fn term<'a>(text: &'a str, schema: &Schema) -> Result<(Is, &'a str), String> {
         let known = schema.values_called(name);
         let (all, r) = values(r, &|t| known.iter().any(|e| e.value(t).is_some()));
         if all.is_empty() {
-            return Err(format!("{name} {w} what?"));
+            return Err(format!("“{name} {w}” needs a value"));
         }
         if w == COLON && schema.is_text(name) {
             let has = |t: String| if t.contains('*') { t } else { format!("*{t}*") };
@@ -450,19 +538,51 @@ fn term<'a>(text: &'a str, schema: &Schema) -> Result<(Is, &'a str), String> {
         let (word, rest) = value(text);
         return Ok((Is::Called(word), rest));
     }
-    // A plain word, with whatever stands in it; or the two of a thing's own name.
+    let (mut own, rest) = own_names(text, schema);
+    match own.len() {
+        0 => {}
+        1 => return Ok((Is::Called(own.remove(0)), rest)),
+        _ => return Ok((Is::These(own), rest)),
+    }
+    // A plain word, with whatever stands in it.
     let end = text.find(char::is_whitespace).unwrap_or(text.len());
     let (word, rest) = text.split_at(end);
-    let next = rest.trim_start();
-    let of = |k: &crate::schema::Kind| {
-        let first = k.item.split(' ').next();
-        first.is_some_and(|f| f.eq_ignore_ascii_case(word))
-    };
-    if next.starts_with(|c: char| c.is_ascii_digit()) && schema.kinds.iter().any(of) {
-        let end = next.find(char::is_whitespace).unwrap_or(next.len());
-        return Ok((Is::Called(format!("{word} {}", &next[..end])), &next[end..]));
+    // Several words are one when a type is called so.
+    if let Some((words, rest)) = some_words(text, &|t| schema.sorts(t).next().is_some()) {
+        return Ok((Is::Called(words), rest));
     }
     Ok((Is::Called(word.to_owned()), rest))
+}
+
+/// The things `text` starts with by their own names, commas between them, and the rest of it: a
+/// number alone is of the kind before it.
+fn own_names<'a>(text: &'a str, schema: &Schema) -> (Vec<String>, &'a str) {
+    let is_kind = |word: &str| {
+        let mut first = schema.kinds.iter().filter_map(|k| k.item.split(' ').next());
+        first.any(|f| f.eq_ignore_ascii_case(word))
+    };
+    let mut out = Vec::new();
+    let mut kind = None;
+    let mut rest = text;
+    loop {
+        let from = rest.trim_start();
+        let (word, after) = from.split_at(from.find(char::is_whitespace).unwrap_or(from.len()));
+        let mut number = from;
+        if is_kind(word) {
+            (kind, number) = (Some(word), after.trim_start());
+        }
+        let Some(kind) = kind.filter(|_| number.starts_with(|c: char| c.is_ascii_digit())) else {
+            return (out, rest);
+        };
+        let end = number.find(|c: char| c.is_whitespace() || c == ',');
+        let (number, after) = number.split_at(end.unwrap_or(number.len()));
+        out.push(format!("{kind} {number}"));
+        rest = after;
+        match rest.trim_start().strip_prefix(',') {
+            Some(r) => rest = r,
+            None => return (out, rest),
+        }
+    }
 }
 
 /// Where the word `text` starts with ends: at a space or a mark a question is written with.
@@ -526,11 +646,11 @@ fn keyed<'a>(key: &str, text: &'a str, schema: &Schema) -> Result<(Is, &'a str),
     let has = matches!(key, "has" | "no");
     let (all, rest) = values(text, if has { &is_field } else { &|_| false });
     let Some(first) = all.first() else {
-        return Err(format!("{key}: what?"));
+        return Err(format!("{key}: needs a value"));
     };
     let one = || match all.len() {
         1 => Ok(first.clone()),
-        _ => Err(format!("{key}: one at a time")),
+        _ => Err(format!("{key}: takes only one value")),
     };
     let is = match key {
         "kind" => all
@@ -538,17 +658,16 @@ fn keyed<'a>(key: &str, text: &'a str, schema: &Schema) -> Result<(Is, &'a str),
             .map(|k| {
                 schema
                     .kind_said(k)
-                    .ok_or_else(|| format!("there is no kind of thing called {k}"))
+                    .ok_or_else(|| format!("there's no kind called {k}"))
             })
             .collect::<Result<_, _>>()
             .map(Is::Kind)?,
         "is" => all
             .iter()
             .map(|w| {
-                let is = |o: &When| o.word() == w.to_lowercase();
-                When::ALL.into_iter().find(is).ok_or_else(|| {
+                When::read(w).ok_or_else(|| {
                     let words: Vec<&str> = When::ALL.iter().map(|w| w.word()).collect();
-                    format!("is:{w} means nothing; say one of {}", words.join(", "))
+                    format!("is:{w} isn't valid. Use one of {}", words.join(", "))
                 })
             })
             .collect::<Result<_, _>>()
@@ -560,7 +679,7 @@ fn keyed<'a>(key: &str, text: &'a str, schema: &Schema) -> Result<(Is, &'a str),
             .iter()
             .map(|b| {
                 land(b).ok_or_else(|| {
-                    format!("in:{b} is no landblock; one is written in four digits, as in:A9B4")
+                    format!("in:{b} isn't a valid landblock. Use four hex digits, such as in:A9B4")
                 })
             })
             .collect::<Result<_, _>>()
@@ -717,6 +836,33 @@ mod tests {
     }
 
     #[test]
+    fn a_kind_goes_by_its_own_name_and_by_the_one_people_have_for_it() {
+        let s = Schema::of_text(
+            r#"{
+            "rows": {
+                "cook_book": {"item": "recipe {id}", "file": "c/{id}.toml", "key": ["id"]},
+                "loot_mix": {"item": "mix {id}", "file": "l/{id}.toml", "key": ["id"]},
+                "recipe": {"item": "recipe {id}", "file": "r/{id}.toml", "key": ["id"]}
+            },
+            "kinds": { "cook_book": "cook book entry" }
+        }"#,
+        )
+        .unwrap();
+        let words: Vec<_> = s.kinds.iter().map(|k| k.word.as_str()).collect();
+        assert_eq!(words, ["cook book entry", "loot mix", "recipe"]);
+        for (said, kind) in [
+            ("cook_book", Some(0)),
+            ("Cook book entry", Some(0)),
+            ("cook book entries", Some(0)),
+            ("loot mixes", Some(1)),
+            ("recipes", Some(2)),
+            ("shoe", None),
+        ] {
+            assert_eq!(s.kind_said(said), kind, "{said}");
+        }
+    }
+
+    #[test]
     fn a_field_with_a_short_name_is_called_and_asked_for_by_a_plain_one() {
         let s = Schema::of_text(
             r#"{
@@ -794,6 +940,20 @@ mod tests {
                 called("weenie")
             ]
         );
+        let these = |all: &[&str]| term(Is::These(all.iter().map(ToString::to_string).collect()));
+        assert_eq!(
+            read("weenie 7, 8,spell 12, 0x1F old"),
+            [
+                these(&["weenie 7", "weenie 8", "spell 12", "spell 0x1F"]),
+                called("old")
+            ]
+        );
+        // What is still being typed is the ones there are.
+        assert_eq!(read("weenie 7, "), [called("weenie 7")]);
+        assert_eq!(
+            read("weenie 7, 8, we"),
+            [these(&["weenie 7", "weenie 8"]), called("we")]
+        );
         assert_eq!(
             read("name = Bow, \"Thrown Weapons\" sword"),
             [
@@ -812,7 +972,7 @@ mod tests {
             ))]
         );
         assert_eq!(
-            read("kind:spell -is:new,out"),
+            read("kind:spell -is:added,REMOVED"),
             [
                 term(Is::Kind([0].into())),
                 Term {
@@ -821,6 +981,14 @@ mod tests {
                 }
             ]
         );
+        // What a question said before means the same.
+        for (now, before) in [
+            ("is:added", "is:new"),
+            ("is:removed", "is:out"),
+            ("is:mine,Added", "is:New,mine"),
+        ] {
+            assert_eq!(read(now), read(before));
+        }
         // A name with a mark in it, and a dash alone, are words.
         assert_eq!(read("Ale: - "), [called("Ale:"), called("-")]);
         let has = |not| Term {
@@ -849,12 +1017,12 @@ mod tests {
         );
         for (bad, why) in [
             ("kind:sword", "called sword"),
-            ("is:old", "one of new"),
-            ("Level >", "what?"),
-            ("has:", "what?"),
-            ("in:12", "no landblock"),
-            ("in:A9B4000", "no landblock"),
-            ("uses:Axe,Bow", "one at a time"),
+            ("is:old", "one of added, changed, removed, "),
+            ("Level >", "needs a value"),
+            ("has:", "needs a value"),
+            ("in:12", "a valid landblock"),
+            ("in:A9B4000", "a valid landblock"),
+            ("uses:Axe,Bow", "only one value"),
         ] {
             let e = Ask::read(bad, &schema()).unwrap_err();
             assert!(e.contains(why), "{bad}: {e}");
@@ -917,7 +1085,7 @@ mod tests {
             read("\"nothing\" \"android\" bow \"or\"")
         );
         let or = Ask::read("bow or axe", &schema()).unwrap_err();
-        assert!(or.contains("by a comma"), "{or}");
+        assert!(or.contains("Use a comma"), "{or}");
         assert_eq!(read("\"bow or axe\""), [called("bow or axe")]);
         let has = |f: &str| term(Is::Has(f.to_owned()));
         assert_eq!(
@@ -938,17 +1106,17 @@ mod tests {
         for (bad, why) in [
             (
                 "weapon skill = axxe",
-                "Weapon Skill is never called axxe: do you mean Axe?",
+                "axxe isn't a valid Weapon Skill. Did you mean Axe?",
             ),
             (
                 "weapon skill = Hevy",
-                "Weapon Skill is never called Hevy: do you mean Heavy Weapons?",
+                "Hevy isn't a valid Weapon Skill. Did you mean Heavy Weapons?",
             ),
             (
                 "item type != armour",
-                "Item Type is never called armour: do you mean Armor?",
+                "armour isn't a valid Item Type. Did you mean Armor?",
             ),
-            ("item type = potion", "Item Type is never called potion"),
+            ("item type = potion", "potion isn't a valid Item Type"),
         ] {
             assert_eq!(Ask::read(bad, &schema()).unwrap_err(), why);
         }
@@ -962,7 +1130,7 @@ mod tests {
         let schema = schema();
         let with = |text: &str, when: &[When]| Ask::with_when(text, &schema, when);
         for (text, when, now) in [
-            ("sword", &[When::New][..], "is:new sword"),
+            ("sword", &[When::New][..], "is:added sword"),
             (
                 "is:new  weapon skill = heavy weapons, axe -is:out sword",
                 &[When::Changed, When::Mine],
@@ -993,17 +1161,36 @@ mod tests {
             ),
             ("-Level = 1..5", "not Level is 1 to 5"),
             ("kind:spell,weenie", "spell or weenie"),
-            ("-is:new", "not new"),
+            ("-is:new", "not added"),
             ("no:create list", "has no Create list"),
             ("has:skill.axe", "has Axe"),
             ("light", "“light”"),
-            ("uses:axe", "uses axe"),
+            ("uses:axe", "using axe"),
             ("-in:A9B4", "not in A9B4"),
-            ("says:hello", "says “hello”"),
-            ("weapon skill ~ WEAP", "Weapon Skill is like WEAP"),
+            ("says:hello", "containing “hello”"),
+            ("weapon skill ~ WEAP", "Weapon Skill matches WEAP"),
         ] {
             let ask = Ask::read(text, &schema).unwrap();
             assert_eq!(ask.terms[0].said(&schema), said, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_title_says_the_kind_first_and_in_the_plural() {
+        let schema = schema();
+        for (text, said) in [
+            ("", ""),
+            ("kind:weenie Drudge Prowler", "weenies: Drudge Prowler"),
+            ("is:changed kind:weenie", "changed weenies"),
+            ("is:later kind:weenie", "weenies added later"),
+            ("kind:weenie Level = 4", "weenies: Level 4"),
+            ("kind:weenie Level > 4", "weenies: Level is above 4"),
+            ("is:new", "added"),
+            ("weenie 654", "weenie 654"),
+            ("light -is:new", "light, not added"),
+        ] {
+            let ask = Ask::read(text, &schema).unwrap();
+            assert_eq!(ask.said(&schema), said, "{text}");
         }
     }
 }

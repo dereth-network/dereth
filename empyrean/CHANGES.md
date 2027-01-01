@@ -18,6 +18,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Fixed the server slowing down as players visit more of the world.
 - Hosting another month is now refused when a player's house is missing from it.
 - Creatures carry weapons and shields as often as they did in retail.
+- Host a world of your own that starts from any month of Dereth, with your own artwork in it.
 - Fixed dyes, emblems and society heraldry being used up without changing the item.
 
 ## 0.7.0 (2026-12-30)

@@ -16,6 +16,8 @@ retail-dats = []
 [dependencies]
 # The trees a new model or room needs.
 dereth-builder.workspace = true
+# The records a pack brings of its own.
+dereth-artwork.workspace = true
 # The pack format shared with the other world builders: worlds, pack headers, symbols, the
 # lockfile, format versions and the conflict engine.
 dereth-pack.workspace = true
@@ -46,12 +48,13 @@ dereth-physics.workspace = true
 dereth-world-data.workspace = true
 # The pictures.
 png.workspace = true
+# The pictures in a model of a person's own, which are often JPEGs.
+zune-jpeg = { version = "0.5", default-features = false, features = ["std"] }
+# A model's file, taken apart and put together again with only what the game has a use for.
+dereth-gltf.workspace = true
 # The pack, world and lock files, and the server's names for the content forms (JSON).
 serde.workspace = true
 serde_json.workspace = true
-# A static glTF scene, read by the world builders' shared reader.
-dereth-gltf.workspace = true
-glam.workspace = true
 # Its rows written in the order they are read, as the server's rows writer writes them.
 toml = { workspace = true, features = ["preserve_order"] }
 # A source file edited in place, its comments and layout kept.

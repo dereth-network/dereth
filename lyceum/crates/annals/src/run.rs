@@ -8,6 +8,7 @@ use rayon::prelude::*;
 
 use crate::compile::{Does, NONE};
 use crate::store::{Annals, ItemId, NameId, Row, RowId, ValueId};
+use crate::typing::but_noted;
 use crate::value::Val;
 
 /// A field as it stands: its value, and the row that set it.
@@ -206,6 +207,12 @@ pub trait Read: Sync {
             return a == b;
         }
         self.value(a).same(self.value(b))
+    }
+
+    /// Whether nobody who reads two values finds that one became the other: they differ at most in
+    /// what the game notes there for itself.
+    fn tells_same(&self, a: ValueId, b: ValueId) -> bool {
+        a == b || but_noted(&self.annals().schema, self.value(a), self.value(b))
     }
 
     /// `item` folded through layer `to` and left as it stands there in `state`, `tell` told what

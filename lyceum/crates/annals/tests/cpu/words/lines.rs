@@ -76,15 +76,15 @@ fn a_line_reads_as_what_it_says_and_is_said_so_again() {
             set("craft", Some(whole(2))),
             "Craft = Fine Smithing",
         ),
-        ("no craft", set("craft", None), "Craft = nothing"),
-        ("CRAFT = Nothing", set("craft", None), "Craft = nothing"),
+        ("no craft", set("craft", None), "Craft = none"),
+        ("CRAFT = Nothing", set("craft", None), "Craft = none"),
         (
             "metal = \"iron, fine silver\"",
             set("metal", Some(whole(5))),
             "Metal = \"Iron, Fine Silver\"",
         ),
         ("name = \"\"", set("name", Some(text(""))), "Name = \"\""),
-        ("name = nothing", set("name", None), "Name = nothing"),
+        ("name = nothing", set("name", None), "Name = none"),
         (
             "name = \"nothing\"",
             set("name", Some(text("nothing"))),
@@ -121,7 +121,7 @@ fn a_line_reads_as_what_it_says_and_is_said_so_again() {
                 field: "like".into(),
                 from: "craft".into(),
             },
-            "Like = the Craft",
+            "Like = same as Craft",
         ),
         (
             "weight as in the start",
@@ -129,7 +129,7 @@ fn a_line_reads_as_what_it_says_and_is_said_so_again() {
                 field: "weight".into(),
                 month: "base".into(),
             },
-            "Weight as in the start",
+            "Weight = same as in Launch",
         ),
         (
             "skill as in base",
@@ -137,7 +137,7 @@ fn a_line_reads_as_what_it_says_and_is_said_so_again() {
                 field: "skill".into(),
                 month: "base".into(),
             },
-            "Skill as in the start",
+            "Skill = same as in Launch",
         ),
         ("weight * 1.5", reckon(1.5, 0.0, None, None), "Weight × 1.5"),
         (
@@ -151,6 +151,34 @@ fn a_line_reads_as_what_it_says_and_is_said_so_again() {
             "Weight × 2 + 6",
         ),
         ("weight - 1", reckon(1.0, -1.0, None, None), "Weight - 1"),
+        // As it is typed: no keyboard has the sign.
+        ("weight x 1.1", reckon(1.1, 0.0, None, None), "Weight × 1.1"),
+        ("weight X2", reckon(2.0, 0.0, None, None), "Weight × 2"),
+        (
+            "weight + 3 x.5, at most 9",
+            reckon(0.5, 1.5, None, Some(9.0)),
+            "Weight × 0.5 + 1.5, at most 9",
+        ),
+        (
+            "weight Times 3 + 1",
+            reckon(3.0, 1.0, None, None),
+            "Weight × 3 + 1",
+        ),
+        (
+            "weight + 14%",
+            reckon(1.14, 0.0, None, None),
+            "Weight × 1.14",
+        ),
+        (
+            "weight - 10 %",
+            reckon(0.9, 0.0, None, None),
+            "Weight × 0.9",
+        ),
+        (
+            "weight x 50% + 0x10",
+            reckon(0.5, 16.0, None, None),
+            "Weight × 0.5 + 16",
+        ),
         (
             "weight × 2, at least 1, at most 9.5",
             reckon(2.0, 0.0, Some(1.0), Some(9.5)),
@@ -167,27 +195,27 @@ fn a_line_reads_as_what_it_says_and_is_said_so_again() {
                     (whole(3), whole(4)),
                 ],
             ),
-            "Craft: Smithing, Fine Smithing become Tailoring; Tailoring becomes 3",
+            "Craft: Smithing, Fine Smithing → Tailoring; Tailoring → 3",
         ),
         (
             "metal by craft: Smithing becomes Iron",
             trade("metal", Some("craft"), &[(whole(1), whole(1))]),
-            "Metal by Craft: Smithing becomes Iron",
+            "Metal based on Craft: Smithing → Iron",
         ),
         (
             "name: whole \"Door Blade\" becomes Gate",
             trade("name", None, &[(text("Door Blade"), text("Gate"))]),
-            "Name: whole Door Blade becomes Gate",
+            "Name: whole Door Blade → Gate",
         ),
         (
             "name: Door becomes Gate",
             words("Door", "Gate"),
-            "Name: Door becomes Gate",
+            "Name: Door → Gate",
         ),
         (
             "name: \"a, b\" becomes \"becomes\"",
             words("a, b", "becomes"),
-            "Name: \"a, b\" becomes becomes",
+            "Name: \"a, b\" → \"becomes\"",
         ),
         (
             "skill: smithing, tailoring become fine smithing; highest share stays",
@@ -195,12 +223,12 @@ fn a_line_reads_as_what_it_says_and_is_said_so_again() {
                 &[("Smithing", "FineSmithing"), ("Tailoring", "FineSmithing")],
                 "share",
             ),
-            "Skill: Smithing, Tailoring become Fine Smithing; highest Share stays",
+            "Skill: Smithing, Tailoring → Fine Smithing; keep highest Share",
         ),
         (
             "skill: smithing becomes tailoring",
             rename(&[("Smithing", "Tailoring")], "level"),
-            "Skill: Smithing becomes Tailoring; highest Level stays",
+            "Skill: Smithing → Tailoring; keep highest Level",
         ),
         (
             "drops: add { blade = Long Blade, many = 2 }; take out { blade = 3 }",
@@ -209,7 +237,7 @@ fn a_line_reads_as_what_it_says_and_is_said_so_again() {
                 put: vec![table(&[("blade", whole(4)), ("many", whole(2))])],
                 take: vec![table(&[("blade", whole(3))])],
             },
-            "Drops: add { blade = Long Blade (4), many = 2 }; take out { blade = Door Blade (3) }",
+            "Drops: add { blade = Long Blade (4), many = 2 }; remove { blade = Door Blade (3) }",
         ),
         (
             "crafts: add Tailoring, Smithing",
@@ -233,7 +261,7 @@ fn a_line_reads_as_what_it_says_and_is_said_so_again() {
                 ],
             },
             "Drops: { blade = Door Blade (3) }, { blade = Long Blade (4), many = 2 } \
-             become { many = 1 }",
+             → { many = 1 }",
         ),
         (
             "crafts: tailoring becomes smithing",
@@ -241,10 +269,10 @@ fn a_line_reads_as_what_it_says_and_is_said_so_again() {
                 field: "crafts".into(),
                 list: vec![(whole(3), whole(1))],
             },
-            "Crafts: Tailoring becomes Smithing",
+            "Crafts: Tailoring → Smithing",
         ),
-        ("take them out", Deed::TakeOut, "take out"),
-        ("Bring", Deed::Bring, "bring"),
+        ("take them out", Deed::TakeOut, "remove"),
+        ("Bring", Deed::Bring, "move to this month"),
     ];
     with("kind:blade", |lines| {
         for (typed, deed, said) in &all {
@@ -302,23 +330,23 @@ fn a_word_of_a_field_that_goes_by_another_changes_only_what_it_is_a_word_of() {
         // The second is worn at the arm, which is a 2 as well.
         (
             "want: Fine Smithing becomes Other",
-            "Want: Fine Smithing becomes 4",
+            "Want: Fine Smithing → 4",
             &[("blade 1", 4)],
         ),
         (
             "want: Lower Arm becomes Head",
-            "Want: Lower Arm becomes Head",
+            "Want: Lower Arm → Head",
             &[("blade 2", 1)],
         ),
         // A number is whatever has it.
         (
             "want: 2 becomes 7",
-            "Want: 2 becomes 7",
+            "Want: 2 → 7",
             &[("blade 1", 7), ("blade 2", 7)],
         ),
         (
             "id by want: Tailoring becomes 9; 2 becomes 8",
-            "Id by Want: Tailoring becomes 9; Fine Smithing becomes 8",
+            "Id based on Want: Tailoring → 9; Fine Smithing → 8",
             &[("blade 1", 8), ("blade 3", 9)],
         ),
         (
@@ -353,12 +381,12 @@ fn a_word_of_a_field_that_goes_by_another_changes_only_what_it_is_a_word_of() {
     for (typed, why) in [
         (
             "want: Head, Tailoring become 1",
-            "say them in lines of their own",
+            "Put them on separate lines",
         ),
-        ("want: Tailoring becomes Head", "Want is never called Head"),
+        ("want: Tailoring becomes Head", "Head isn't a valid Want"),
         (
             "want: Iron becomes 2",
-            "Iron is 7 as a Body and 1 as a Metal: say the number",
+            "Iron can mean 7 (Body) and 1 (Metal). Enter the number.",
         ),
         ("want = Wizardry", "Wizardry isn't a whole number"),
     ] {
@@ -371,45 +399,72 @@ fn a_word_of_a_field_that_goes_by_another_changes_only_what_it_is_a_word_of() {
 fn what_cant_be_read_says_why() {
     with("kind:blade", |lines| {
         for (typed, why) in [
-            ("colour = red", "nothing has a field called colour"),
-            ("after = 5", "a blade has no after"),
-            ("craft = Cooking", "Craft is never called Cooking"),
-            ("craft =", "Craft = what?"),
-            ("craft", "craft: what of it? Say for example craft = 5"),
-            ("weight × heavy", "heavy isn't a number"),
-            ("weight / 0", "nothing can be divided by 0"),
-            ("weight × 2, more", "more: say at least 1, or at most 90"),
+            ("colour = red", "there's no field called colour"),
+            ("after = 5", "a blade has no field called after"),
+            ("craft = Cooking", "Cooking isn't a valid Craft"),
+            ("craft =", "Craft needs a value"),
             (
-                "weight as in Smarch",
-                "the world has no month called Smarch",
+                "craft",
+                "craft is incomplete. Enter a value, such as craft = 5",
             ),
+            ("weight × heavy", "heavy isn't a number"),
+            ("weight / 0", "can't divide by 0"),
+            ("weight x heavy", "there's no field called weight x heavy"),
+            ("weight + heavy%", "heavy isn't a number"),
+            ("colour x 2", "there's no field called colour"),
+            (
+                "weight × 2, more",
+                "more isn't valid. Use at least 1, or at most 90",
+            ),
+            ("weight as in Smarch", "the world has no month Smarch"),
             (
                 "Smithing becomes Tailoring",
-                "say of which field: Weapon Skill: Axe becomes Light Weapons",
+                "start with a field, as in  Weapon Skill: Axe -> Light Weapons",
+            ),
+            ("colour: red becomes blue", "there's no field called colour"),
+            (
+                "craft: Smithing becomes",
+                "Smithing becomes needs a new value",
+            ),
+            ("craft: Smithing ->", "Smithing -> needs a new value"),
+            (
+                "craft: -> Smithing",
+                "-> Smithing: enter a value before and after “->”",
             ),
             (
-                "colour: red becomes blue",
-                "nothing has a field called colour",
+                "drops: put { many = 1 }",
+                "drops: put { many = 1 } is missing “->” and a new value",
             ),
-            ("craft: Smithing becomes", "Smithing becomes what?"),
+            (
+                "drops: add { many = 1 }; drop { many = 2 }",
+                "drop { many = 2 } must start with “add” or “remove”",
+            ),
+            ("remove colour", "there's no field called colour"),
+            (
+                "weight = same as in Smarch",
+                "the world has no month Smarch",
+            ),
             (
                 "craft: Smithing; Tailoring becomes Other",
-                "Smithing: becomes what?",
+                "Smithing is missing “->” and a new value",
             ),
             (
                 "skill: Smithing becomes Cooking",
-                "Skill is never called Cooking",
+                "Cooking isn't a valid Skill",
             ),
             (
                 "skill: Smithing becomes Tailoring; highest price stays",
-                "an entry of Skill has no price",
+                "an entry of Skill has no field called price",
             ),
             (
                 "craft: Smithing becomes Other; highest level stays",
-                "highest level stays: only the entries of a table can become one",
+                "“keep highest level” only works when renaming the entries of a table",
             ),
-            ("drops: add { colour = 1 }", "an entry has no colour"),
-            ("weight: add 5", "Weight is no list"),
+            (
+                "drops: add { colour = 1 }",
+                "an entry has no field called colour. Its fields: Blade, Many, Shade",
+            ),
+            ("weight: add 5", "Weight isn't a list"),
         ] {
             assert_eq!(lines.line(typed), Err(why.to_owned()), "{typed}");
         }

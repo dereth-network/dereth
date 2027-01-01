@@ -1,0 +1,19 @@
+The Liberation fonts, version 2.1.5, unmodified.
+
+Copyright (c) 2010 Google Corporation, with Reserved Font Arimo, Tinos and Cousine.
+Copyright (c) 2012 Red Hat, Inc., with Reserved Font Name Liberation.
+Licensed under the SIL Open Font License, Version 1.1 (OFL.txt, beside this file, is the
+release's own LICENSE file).
+
+Source: the Liberation Fonts project's 2.1.5 release,
+  https://github.com/liberationfonts/liberation-fonts/releases/tag/2.1.5
+  archive liberation-fonts-ttf-2.1.5.tar.gz,
+  https://github.com/liberationfonts/liberation-fonts/files/7261482/liberation-fonts-ttf-2.1.5.tar.gz
+  SHA-256 7191c669bf38899f73a2094ed00f7b800553364f90e2637010a69c0e268f25d0
+
+The files taken from it, with their SHA-256:
+  76d04c18ea243f426b7de1f3ad208e927008f961dc5945e5aad352d0dfde8ee8  LiberationSans-Regular.ttf
+  f2b83c763e8afd21709333370bed4774337fae82267937e2b5aea7e2fbd922c1  LiberationMono-Regular.ttf
+
+Liberation Sans Bold, the same release's, is read from the classic interface's fonts
+(dereth/client/crates/classic-fonts/fonts/), so that the repository holds it once.

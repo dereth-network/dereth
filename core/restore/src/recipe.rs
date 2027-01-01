@@ -28,11 +28,12 @@ use std::path::{Path, PathBuf};
 
 use dereth_dat::overlay::OverlayDir;
 use dereth_dat::{DatFile, ModernDat};
+use dereth_primitives::DataId;
 use serde_json::Value;
 
 use crate::fill::Fill;
 use crate::image::{is_sha256, Image};
-use crate::Composer;
+use crate::{Capture, Composer, RestoreError};
 
 /// Which files a build makes of a recipe: it goes up when [`build`] makes other files of the same
 /// one. Whoever keeps a built month keeps it by this and its recipe, and so never takes one an older
@@ -41,6 +42,34 @@ pub const BUILD: u32 = 2;
 
 /// The data files a recipe restores, by name.
 pub const FILES: &[&str] = &["portal", "cell", "local"];
+
+/// The kinds of steps there are, each with what else one says.
+const KINDS: &[(&str, &[&str])] = &[
+    ("whole", &["removes"]),
+    ("partial", &[]),
+    ("adds", &[]),
+    ("up_to", &["held"]),
+    ("records", &["from"]),
+    ("base_records", &[]),
+    ("landblocks", &["from"]),
+    ("terrain_palettes", &["from"]),
+    ("terrain_textures", &["from"]),
+    ("add_spells", &["from"]),
+    ("take_spells", &["from"]),
+    ("take_sets", &["from"]),
+    ("take_templates", &["from"]),
+    ("swaps", &["blocks"]),
+    ("layout", &["picture", "becomes"]),
+    ("image", &["url", "sha256", "cut", "or"]),
+];
+
+/// What the step `s` says that is none of what this version reads: all of it when it is of a kind
+/// not known here, as a world made for a later version may have one.
+fn unknown(s: &serde_json::Map<String, Value>) -> Vec<&str> {
+    let kind = KINDS.iter().find(|(kind, _)| s.contains_key(*kind));
+    let known = |key: &str| kind.is_some_and(|(kind, more)| key == *kind || more.contains(&key));
+    s.keys().map(String::as_str).filter(|k| !known(k)).collect()
+}
 
 /// A month's restore: each data file it restores, by name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -166,10 +195,11 @@ impl std::fmt::Display for BuildError {
 }
 
 impl Recipe {
-    /// A recipe read from its JSON.
+    /// A recipe read from its JSON. What it says that this version has no word for is an error and
+    /// never passed over: the files would be others than the ones it is for.
     ///
     /// # Errors
-    /// JSON of another shape, said in words.
+    /// JSON of another shape, or a step of a kind not known here, said in words.
     pub fn from_json(v: &Value) -> Result<Self, String> {
         let files = v
             .as_object()
@@ -177,7 +207,10 @@ impl Recipe {
         let mut out = BTreeMap::new();
         for (name, f) in files {
             if !FILES.contains(&name.as_str()) {
-                return Err(format!("{name} is no data file a restore builds"));
+                return Err(format!(
+                    "this version doesn't know the data file {name}, only {}",
+                    FILES.join(", ")
+                ));
             }
             let base = f["base"]
                 .as_u64()
@@ -194,7 +227,14 @@ impl Recipe {
                     .ok_or_else(|| format!("{name}: a step names no capture"))
             };
             let mut parsed = Vec::new();
-            for s in steps {
+            for (n, s) in (1..).zip(steps) {
+                let strange = s.as_object().map(unknown).unwrap_or_default();
+                if !strange.is_empty() {
+                    return Err(format!(
+                        "this version doesn't know step {n} of the {name} file ({})",
+                        strange.join(", ")
+                    ));
+                }
                 let taken = s.get("take_spells");
                 let sets = s.get("take_sets");
                 let spells = s.get("add_spells").or(taken).or(sets);
@@ -449,6 +489,100 @@ fn image(id: &Value, s: &Value) -> Option<Image> {
     })
 }
 
+/// What the files of a month that were put together name in those still to come. A recipe's files
+/// come in the order of their names, the portal file last: what the others name has to be there.
+#[derive(Debug, Default)]
+pub struct Named {
+    /// The pictures that the language file's layouts were given.
+    pictures: Vec<u32>,
+    /// What the rooms that were filled name, each with its room ([`Fill::named`]).
+    in_rooms: Vec<(DataId, DataId)>,
+}
+
+/// Put together the month's file `name` (one of [`FILES`]) that `recipe` describes over `base`,
+/// its base pair's file, with the captures `capture` has opened, by id, and the image files `image`
+/// finds; then fill what the month names and lacks from the same files. `named` goes from each of a
+/// recipe's files to the next.
+///
+/// Answers the month's file, and what its fill did.
+///
+/// # Errors
+/// [`BuildError::Missing`] for a capture it hasn't; [`BuildError::Failed`] for a step that won't
+/// run, a picture a layout takes and the month's portal lacks, and a record that won't read.
+pub fn compose<'a>(
+    name: &str,
+    recipe: &FileRecipe,
+    base: &'a DatFile,
+    capture: &dyn Fn(&str) -> Option<&'a dyn Capture>,
+    image: &dyn Fn(&Image) -> Option<PathBuf>,
+    named: &mut Named,
+) -> Result<(Composer<'a>, Fill), BuildError> {
+    let find = |id: &str| {
+        capture(id).ok_or_else(|| BuildError::Missing(format!("capture {id} isn't to hand")))
+    };
+    let failed = |e: &dyn std::fmt::Display| BuildError::Failed(format!("[{name}]: {e}"));
+    let mut month = Composer::new(base, name == "cell");
+    let mut without = Vec::new();
+    for step in &recipe.steps {
+        let done = match step {
+            Step::Whole { capture, removes } => month
+                .whole(find(capture)?, *removes)
+                .map_err(RestoreError::from),
+            Step::Partial(capture) => month.partial(find(capture)?).map_err(RestoreError::from),
+            Step::Adds(capture) => month.adds(find(capture)?),
+            Step::UpTo { iteration, held } => {
+                let held: Vec<&dyn Capture> =
+                    held.iter().map(|id| find(id)).collect::<Result<_, _>>()?;
+                month.up_to(&held, *iteration)
+            }
+            Step::Landblocks { blocks, from } => month.landblocks(find(from)?, blocks),
+            Step::Swaps { swaps, blocks } => month.swaps(swaps, blocks),
+            Step::RegionSwaps(swaps) => month.region_swaps(swaps),
+            Step::Records { ids, from } => month.records(find(from)?, ids),
+            Step::BaseRecords(ids) => month.base_records(ids),
+            Step::TerrainPalettes { types, from } => month.terrain_palettes(find(from)?, types),
+            Step::TerrainTextures { types, from } => month.terrain_textures(find(from)?, types),
+            Step::Image(i) => {
+                let said = month.image(i, image(i).as_deref());
+                without.extend(said.map_err(|e| failed(&e))?);
+                continue;
+            }
+            Step::LayoutPicture {
+                layout,
+                picture,
+                becomes,
+            } => {
+                named.pictures.push(*becomes);
+                month.layout_picture(*layout, *picture, *becomes)
+            }
+            Step::AddSpells { ids, from } => month.add_spells(find(from)?, ids),
+            Step::TakeSpells { ids, from } => month.take_spells(find(from)?, ids),
+            Step::TakeSets { ids, from } => month.take_sets(find(from)?, ids),
+            Step::TakeTemplates { from } => month.take_templates(find(from)?),
+        };
+        done.map_err(|e| failed(&e))?;
+    }
+    let mut in_rooms = &[][..];
+    if name == "portal" {
+        if let Some(lacked) = named.pictures.iter().find(|id| !month.holds(**id)) {
+            return Err(BuildError::Failed(format!(
+                "[local]: a layout takes picture {lacked:#010X}, which the month's portal lacks"
+            )));
+        }
+        in_rooms = &named.in_rooms;
+    }
+    // Each capture once, in the order the steps first name them.
+    let mut files: Vec<(&str, &'a dyn Capture)> = Vec::new();
+    for id in recipe.steps.iter().flat_map(Step::captures) {
+        if files.iter().all(|(n, _)| *n != id) {
+            files.push((id, find(id)?));
+        }
+    }
+    let filled = month.fill(&files, in_rooms).map_err(|e| failed(&e))?;
+    named.in_rooms.extend_from_slice(&filled.named);
+    Ok((month, Fill { without, ..filled }))
+}
+
 /// Build `recipe` into the overlay folder `dir`, for the world `world_key`: each file it restores
 /// from the base's file `base` finds (by name, one of [`FILES`], and iteration), with the
 /// captures `capture` finds (by id; an image file by its SHA-256) laid over it by its steps, then what the month names and lacks
@@ -469,9 +603,7 @@ pub fn build(
     };
     let overlay = OverlayDir::new(dir).map_err(|e| failed(dir, &e))?;
     let mut fills = BTreeMap::new();
-    // The pictures the layouts take. The language file is built before the portal, by the names'
-    // order, and the portal is where they have to be.
-    let mut shown: Vec<u32> = Vec::new();
+    let mut named = Named::default();
     for (name, f) in &recipe.files {
         let base_path = base(name, f.base).ok_or_else(|| {
             BuildError::Missing(format!("no {name} file of iteration {}", f.base))
@@ -486,117 +618,15 @@ pub fn build(
                 .ok_or_else(|| BuildError::Missing(format!("capture {id} isn't to hand")))?;
             opened.insert(id, DatFile::open(&path).map_err(|e| failed(&path, &e))?);
         }
-        let cell = name == "cell";
-        let mut month = Composer::new(&base_file, cell);
-        let mut without = Vec::new();
-        for step in &f.steps {
-            let done: Result<(), String> = match step {
-                Step::Image(i) => month
-                    .image(i, capture(&i.sha256).as_deref())
-                    .map(|said| without.extend(said))
-                    .map_err(|e| e.to_string()),
-                Step::Whole { capture, removes } => month
-                    .whole(&opened[capture.as_str()], *removes)
-                    .map(drop)
-                    .map_err(|e| e.to_string()),
-                Step::Partial(capture) => month
-                    .partial(&opened[capture.as_str()])
-                    .map(drop)
-                    .map_err(|e| e.to_string()),
-                Step::Adds(capture) => month
-                    .adds(&opened[capture.as_str()])
-                    .map(drop)
-                    .map_err(|e| e.to_string()),
-                Step::UpTo { iteration, held } => {
-                    let files: Vec<&DatFile> = held.iter().map(|id| &opened[id.as_str()]).collect();
-                    month
-                        .up_to(&files, *iteration)
-                        .map(drop)
-                        .map_err(|e| e.to_string())
-                }
-                Step::Landblocks { blocks, from } => month
-                    .landblocks(&opened[from.as_str()], blocks)
-                    .map(drop)
-                    .map_err(|e| e.to_string()),
-                Step::Swaps { swaps, blocks } => month
-                    .swaps(swaps, blocks)
-                    .map(drop)
-                    .map_err(|e| e.to_string()),
-                Step::RegionSwaps(swaps) => month
-                    .region_swaps(swaps)
-                    .map(drop)
-                    .map_err(|e| e.to_string()),
-                Step::Records { ids, from } => month
-                    .records(&opened[from.as_str()], ids)
-                    .map(drop)
-                    .map_err(|e| e.to_string()),
-                Step::BaseRecords(ids) => {
-                    month.base_records(ids).map(drop).map_err(|e| e.to_string())
-                }
-                Step::TerrainPalettes { types, from } => month
-                    .terrain_palettes(&opened[from.as_str()], types)
-                    .map(drop)
-                    .map_err(|e| e.to_string()),
-                Step::TerrainTextures { types, from } => month
-                    .terrain_textures(&opened[from.as_str()], types)
-                    .map(drop)
-                    .map_err(|e| e.to_string()),
-                Step::LayoutPicture {
-                    layout,
-                    picture,
-                    becomes,
-                } => {
-                    shown.push(*becomes);
-                    month
-                        .layout_picture(*layout, *picture, *becomes)
-                        .map(drop)
-                        .map_err(|e| e.to_string())
-                }
-                Step::TakeSpells { ids, from } => month
-                    .take_spells(&opened[from.as_str()], ids)
-                    .map(drop)
-                    .map_err(|e| e.to_string()),
-                Step::TakeSets { ids, from } => month
-                    .take_sets(&opened[from.as_str()], ids)
-                    .map(drop)
-                    .map_err(|e| e.to_string()),
-                Step::TakeTemplates { from } => month
-                    .take_templates(&opened[from.as_str()])
-                    .map(drop)
-                    .map_err(|e| e.to_string()),
-                Step::AddSpells { ids, from } => month
-                    .add_spells(&opened[from.as_str()], ids)
-                    .map(drop)
-                    .map_err(|e| e.to_string()),
-            };
-            done.map_err(|e| BuildError::Failed(format!("[{name}]: {e}")))?;
-        }
-        if let Some(lacked) = shown
-            .iter()
-            .find(|id| name == "portal" && !month.holds(**id))
-        {
-            return Err(BuildError::Failed(format!(
-                "[local]: a layout takes picture {lacked:#010X}, which the month's portal lacks"
-            )));
-        }
-        // Each capture once, in the order the steps first name them.
-        let mut files: Vec<(&str, &DatFile)> = Vec::new();
-        for id in f.steps.iter().flat_map(Step::captures) {
-            if files.iter().all(|(n, _)| *n != id) {
-                files.push((id, &opened[id]));
-            }
-        }
-        // The cell file is built first, by the names' order: what its filled rooms name.
-        let named = fills
-            .get("cell")
-            .map_or(&[][..], |c: &Fill| c.named.as_slice());
-        let filled = Fill {
-            without,
-            ..month
-                .fill(&files, named)
-                .map_err(|e| BuildError::Failed(format!("[{name}]: {e}")))?
-        };
-        fills.insert(name.clone(), filled);
+        let (month, fill) = compose(
+            name,
+            f,
+            &base_file,
+            &|id| opened.get(id).map(|f| f as &dyn Capture),
+            &|image| capture(&image.sha256),
+            &mut named,
+        )?;
+        fills.insert(name.clone(), fill);
         let target = match name.as_str() {
             "cell" => ModernDat::Cell,
             "local" => ModernDat::Local,

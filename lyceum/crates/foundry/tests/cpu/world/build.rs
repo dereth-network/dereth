@@ -207,6 +207,7 @@ fn a_packs_pictures_and_models_are_its_own_files() {
     for file in ["../mine.png", &mine.display().to_string()] {
         for row in [
             format!("[[render-surface]]\nname = \"p\"\npicture = '{file}'\n"),
+            format!("[[render-surface]]\nname = \"p\"\npicture = \"art/p.png\"\ndye = '{file}'\n"),
             format!("[[model]]\nname = \"p\"\nfile = '{file}'\n"),
             format!("[[piece]]\nname = \"p\"\nfile = '{file}'\n"),
         ] {

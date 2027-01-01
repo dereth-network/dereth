@@ -204,7 +204,7 @@ fn a_score_can_not_be_less_than_what_gives_it_a_share() {
     let words = a.words();
     let typed = |f: &str, t: &str| words.typed(&v, Spot::whole(v.kind_of(i), f), t, &row, 0);
     assert_eq!(typed("pool.MostLife", "41"), Ok(Some(41.into())));
-    let least = "it can't be less than 40, which its Grit gives it";
+    let least = "must be at least 40, which its Grit already gives";
     assert_eq!(typed("pool.MostLife", "39"), Err(least.to_owned()));
     let odd = "much isn't a whole number";
     assert_eq!(typed("pool.MostLife", "much"), Err(odd.to_owned()));
@@ -249,7 +249,7 @@ fn an_answer_says_what_is_otherwise_in_a_score_that_reads_the_same() {
     );
     assert_eq!(
         answered("{ own = 9, taught = 3, used = 4.0 }"),
-        ["Craft: Biting: 9, its taught 3, sent as 2"]
+        ["Craft: Biting: 9, its taught is 3, sent as 2"]
     );
     // What the game notes there for itself is nobody's change.
     assert!(answered("{ own = 9, taught = 2, used = 4.0 }").is_empty());

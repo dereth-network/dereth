@@ -1,6 +1,7 @@
 //! `empyrean-server`: the server binary, ACE's `Program.Main` ([`program::main`]).
 //!
-//! `empyrean-server [--config <empyrean.toml>] [--run-for <seconds>] [--status <ip>:<port>]`, or
+//! `empyrean-server [--config <empyrean.toml>] [--run-for <seconds>] [--until-input-ends]
+//! [--status <ip>:<port>]`, or
 //! `empyrean-server --write-config [<path>] [--from <Config.js>] [--out <path>]`, or
 //! `empyrean-server --version` (the version, commit, build time, target and source), or
 //! `empyrean-server update --check|--apply [--config <empyrean.toml>] [--policy <off|patch|minor>]`

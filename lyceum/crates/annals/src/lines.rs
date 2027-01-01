@@ -2,27 +2,33 @@
 //! program itself tells what a month did.
 //!
 //! ```text
-//! Weapon Skill = Heavy Weapons        the field reads so; of `nothing`, it has none
-//! no Icon                             the same as `Icon = nothing`
-//! Wield Skill Type = the Weapon Skill as another field of the thing does
+//! Weapon Skill = Heavy Weapons        the field reads so; of `none`, it has none
+//! remove Icon                         the same as `Icon = none`
+//! Wield Skill Type = same as Weapon Skill
+//!                                     as another field of the thing does
 //! Damage × 1.1 + 2, at least 1        a number, reckoned: also * / -, and `at most`
-//! Damage as in January 2012           as it reads in another month
-//! Weapon Skill: Axe, Mace become Light Weapons; Sword becomes Heavy Weapons
-//!                                     old values and new ones
-//! Weapon Type by Weapon Skill: Bow becomes Bow
+//! Damage = same as in January 2012    as it reads in another month
+//! Weapon Skill: Axe, Mace → Light Weapons; Sword → Heavy Weapons
+//!                                     old values and new ones; typed `->`
+//! Weapon Type based on Weapon Skill: Bow → Bow
 //!                                     old values of another field, and new ones
-//! Skill: Axe, Mace become Light Weapons; highest Level stays
+//! Skill: Axe, Mace → Light Weapons; keep highest Level
 //!                                     the entries of a table by other names
-//! Name: Sword becomes Heavy Weapon    words of a text
-//! Name: whole "Old Sword" becomes "New Sword"
+//! Name: Sword → Heavy Weapon          words of a text
+//! Emote: recieve → receive            words of every text in a list of what someone says and does
+//! Name: whole "Old Sword" → "New Sword"
 //!                                     a text that is just so
-//! Create list: add { weenie = Door }; take out { weenie = Drum, shade = 0 }
+//! Create list: add { weenie = Door }; remove { weenie = Drum, shade = 0 }
 //!                                     entries of a list
-//! Create list: { weenie = Drum } becomes { weenie = Harp }
+//! Create list: { weenie = Drum } → { weenie = Harp }
 //!                                     what such an entry has instead; the rest of it stays
-//! take out                            the thing itself
-//! bring                               a thing that comes later comes already
+//! remove                              the thing itself
+//! move to this month                  a thing that comes later comes already
 //! ```
+//!
+//! Lines in the words used before are read too, and said again in these: `Axe becomes Sword`,
+//! `Icon = nothing`, `no Icon`, `= the Weapon Skill`, `Damage as in January 2012`,
+//! `Weapon Type by Weapon Skill`, `highest Level stays`, `take out` and `bring`.
 //!
 //! Fields and values are said as a question says them ([`crate::ask`]). A value with a comma, a
 //! semicolon or a word of these lines in it stands in quotes. What a line reads as is said again
@@ -37,9 +43,15 @@ use crate::draft::View;
 use crate::meaning::{fold, folds_to, spaced, Enum};
 use crate::rule::Deed;
 use crate::schema::Type;
+use crate::tell::a_or_an;
 use crate::typing::Counts;
 use crate::value::{encode, Val};
 use crate::words::{month, Spot, Words};
+
+/// What stands between an old value and a new one: as it is said and typed, and as it was before.
+const BECOMES: [&str; 6] = [" → ", " -> ", " becomes ", " become ", "→", "->"];
+/// What a value begins with that is the same as in another month.
+const AS_IN: &str = "same as in ";
 
 /// Reads and says the lines of a rule about one sort of thing, in one month.
 #[derive(Clone, Debug)]
@@ -109,30 +121,38 @@ impl<'a> Lines<'a> {
     pub fn line(&self, line: &str) -> Result<Vec<Deed>, String> {
         let line = line.trim();
         let low = line.to_lowercase();
-        if ["take out", "take it out", "take them out"].contains(&low.as_str()) {
-            return Ok(vec![Deed::TakeOut]);
+        match low.as_str() {
+            "remove" | "take out" | "take it out" | "take them out" => {
+                return Ok(vec![Deed::TakeOut])
+            }
+            "move to this month" | "bring" | "bring it" | "bring them" | "bring here" => {
+                return Ok(vec![Deed::Bring])
+            }
+            _ => {}
         }
-        if ["bring", "bring it", "bring them", "bring here"].contains(&low.as_str()) {
-            return Ok(vec![Deed::Bring]);
+        if let Some(said) = removed(line) {
+            match self.field(said) {
+                Ok(of) => {
+                    return Ok(vec![Deed::Set {
+                        field: self.own(said, &of),
+                        to: None,
+                    }])
+                }
+                Err(why) if signs(line).is_empty() => return Err(why),
+                // A field's own name can begin so: `No Corpse = yes`.
+                Err(_) => {}
+            }
         }
-        if low.starts_with("no ") {
-            let of = self.field(&line[3..])?;
-            return Ok(vec![Deed::Set {
-                field: self.own(&line[3..], &of),
-                to: None,
-            }]);
-        }
-        let still = [" becomes", " become"].iter().any(|w| low.ends_with(w));
-        if still || !cuts(line, &[" becomes ", " become "]).is_empty() {
+        if is_open(line) || !cuts(line, &BECOMES).is_empty() {
             return self.becomes(line);
         }
         let Some((head, sign, rest)) = self.head(line) else {
-            let end = cuts(line, &["=", ":", "×", "*", "/", " + ", " - "]);
+            let end = signs(line);
             let (at, mark) = end.first().copied().unwrap_or((line.len(), ""));
             let name = line[..at].trim();
             return Err(match self.field(by(name).0) {
-                Ok(_) if mark == ":" => format!("{line} becomes what?"),
-                Ok(_) => format!("{line}: what of it? Say for example {name} = 5"),
+                Ok(_) if mark == ":" => format!("{line} is missing “->” and a new value"),
+                Ok(_) => format!("{line} is incomplete. Enter a value, such as {name} = 5"),
                 Err(why) => why,
             });
         };
@@ -141,11 +161,7 @@ impl<'a> Lines<'a> {
         let one = match sign {
             Sign::Is => self.is(&of, field, rest)?,
             Sign::Reckon => reckoned(field, rest)?,
-            Sign::AsIn => {
-                let layer = self.view.annals.layer_called(rest)?;
-                let month = self.view.annals.layers[layer].id.clone();
-                Deed::As { field, month }
-            }
+            Sign::AsIn => self.as_in(field, rest)?,
             Sign::Colon => self.entries(&of, field, rest)?,
         };
         Ok(vec![one])
@@ -153,10 +169,9 @@ impl<'a> Lines<'a> {
 
     /// The field `line` starts with, what comes after it, and the rest.
     fn head<'l>(&self, line: &'l str) -> Option<(&'l str, Sign, &'l str)> {
-        let marks = ["=", ":", "×", "*", "/", " + ", " - ", " as in "];
-        for (at, mark) in cuts(line, &marks) {
+        for (at, mark) in signs(line) {
             let (head, rest) = (line[..at].trim(), line[at + mark.len()..].trim());
-            let entries = ["add ", "take out "];
+            let entries = ["add ", "remove ", "take out "];
             let sign = match mark {
                 "=" => Sign::Is,
                 " as in " => Sign::AsIn,
@@ -165,7 +180,9 @@ impl<'a> Lines<'a> {
                 ":" => continue,
                 _ => Sign::Reckon,
             };
-            let known = self.field(head).is_ok() || (mark == " as in " && self.table(head).is_ok());
+            // Of a whole table, only what it is in another month can be said.
+            let as_in = mark == " as in " || (mark == "=" && begins(rest, AS_IN));
+            let known = self.field(head).is_ok() || (as_in && self.table(head).is_ok());
             if known {
                 let rest = if sign == Sign::Reckon {
                     line[at..].trim()
@@ -178,9 +195,16 @@ impl<'a> Lines<'a> {
         None
     }
 
-    /// `field` reads as `text` says, or as another field.
+    /// `field` reads as it does in the month `said`.
+    fn as_in(&self, field: String, said: &str) -> Result<Deed, String> {
+        let layer = self.view.annals.layer_called(said)?;
+        let month = self.view.annals.layers[layer].id.clone();
+        Ok(Deed::As { field, month })
+    }
+
+    /// `field` reads as `text` says, or as another field, or as in another month.
     fn is(&self, of: &Of, field: String, text: &str) -> Result<Deed, String> {
-        for the in ["the ", "same as "] {
+        for the in ["same as ", "the "] {
             if begins(text, the) {
                 if let Ok(from) = self.field(&text[the.len()..]) {
                     let from = self.own(&text[the.len()..], &from);
@@ -188,37 +212,60 @@ impl<'a> Lines<'a> {
                 }
             }
         }
+        if begins(text, AS_IN) {
+            return self.as_in(field, text[AS_IN.len()..].trim());
+        }
         if text.is_empty() {
-            return Err(format!("{} = what?", self.name(&field)));
+            return Err(format!("{} needs a value", self.name(&field)));
         }
         let to = match text.to_lowercase().as_str() {
-            "nothing" | "none" => None,
+            "none" | "nothing" => None,
             _ => Some(self.meant(of, text)?.0),
         };
         Ok(Deed::Set { field, to })
     }
 
-    /// `Create list: add …; take out …`.
+    /// `Create list: add …; remove …`.
     fn entries(&self, of: &Of, field: String, text: &str) -> Result<Deed, String> {
         let schema = &self.view.annals.schema;
         let each = schema.type_of(of.kind, &of.name, &of.path);
         if !matches!(each, Some(Type::List(..))) {
-            return Err(format!("{} is no list", self.name(&field)));
+            return Err(format!("{} isn't a list", self.name(&field)));
         }
         let (mut put, mut take) = (Vec::new(), Vec::new());
         for part in pieces(text, &[";"]) {
             let (to, rest) = if begins(part, "add ") {
-                (&mut put, &part[4..])
+                (&mut put, &part["add ".len()..])
+            } else if begins(part, "remove ") {
+                (&mut take, &part["remove ".len()..])
             } else if begins(part, "take out ") {
-                (&mut take, &part[9..])
+                (&mut take, &part["take out ".len()..])
             } else {
-                return Err(format!("say what to add or to take out, not {part}"));
+                return Err(format!("{part} must start with “add” or “remove”"));
             };
             for e in pieces(rest, &[","]) {
                 to.push(self.entry(of, e)?);
             }
         }
         Ok(Deed::Entries { field, put, take })
+    }
+
+    /// What is said where the entries of the list `of` have no part called `name`: what they have.
+    fn no_part(&self, of: &Of, name: &str) -> String {
+        let schema = &self.view.annals.schema;
+        let list = schema.type_of(of.kind, &of.name, &[]);
+        let each = list.map(|t| t.each().unwrap_or(t));
+        let parts = each.into_iter().flat_map(Type::parts);
+        let mut words: Vec<String> = parts.map(|p| schema.word(p.0)).collect();
+        words.sort_unstable();
+        words.dedup();
+        match words.is_empty() {
+            true => format!("an entry has no field called {name}"),
+            false => format!(
+                "an entry has no field called {name}. Its fields: {}",
+                words.join(", ")
+            ),
+        }
     }
 
     /// An entry of the list `of`: `{ weenie = Door, shade = 0.5 }`, or a value by itself.
@@ -235,10 +282,10 @@ impl<'a> Lines<'a> {
         for part in pieces(inside, &[","]) {
             let (name, v) = part
                 .split_once('=')
-                .ok_or_else(|| format!("{part}: say it as weenie = Door"))?;
+                .ok_or_else(|| format!("{part} isn't valid. Write it as weenie = Door"))?;
             let name = name.trim();
             let way = schema.way(of.kind, &of.name, &[fold(name)]);
-            let way = way.ok_or_else(|| format!("an entry has no {name}"))?;
+            let way = way.ok_or_else(|| self.no_part(of, name))?;
             let own = self.named(of.kind, &of.name, &way);
             let inside = Of {
                 path: own.clone(),
@@ -258,7 +305,10 @@ impl<'a> Lines<'a> {
             for o in old {
                 let from = self.entry(of, o)?;
                 if from.is_table() != to.is_table() {
-                    return Err(format!("{o} and {new}: an entry can't become such a one"));
+                    return Err(format!(
+                        "{o} can't become {new}: one is a whole entry, the other a \
+                                        single value"
+                    ));
                 }
                 list.push((from, to.clone()));
             }
@@ -280,27 +330,27 @@ impl<'a> Lines<'a> {
                 let head = at.map(|at| by(line[..at].trim()).0);
                 match head.map(|h| self.field(h)) {
                     Some(Err(why)) => why,
-                    _ => "say of which field: Weapon Skill: Axe becomes Light Weapons".to_owned(),
+                    _ => "start with a field, as in  Weapon Skill: Axe -> Light Weapons".to_owned(),
                 }
             })?;
         let (own, by) = by(head);
         let mut pairs: Vec<(Vec<&str>, &str)> = Vec::new();
         let mut best = None;
         for part in pieces(rest, &[";"]) {
-            let Some((at, mark)) = cuts(part, &[" becomes ", " become "]).into_iter().next() else {
-                // `highest Level stays`
-                if [" becomes", " become"].iter().any(|w| part.ends_with(w)) {
-                    return Err(format!("{part} what?"));
-                }
-                let words = part.strip_suffix(" stays").map(str::trim);
-                let words = words.filter(|w| begins(w, "highest ") && best.is_none());
-                best = Some(words.ok_or_else(|| format!("{part}: becomes what?"))?[8..].trim());
+            let mark = cuts(part, &BECOMES).into_iter().next();
+            if is_open(part) && mark.is_none_or(|(at, m)| part[at + m.len()..].is_empty()) {
+                return Err(format!("{part} needs a new value"));
+            }
+            let Some((at, mark)) = mark else {
+                let one = kept(part).filter(|_| best.is_none());
+                let missing = || format!("{part} is missing “->” and a new value");
+                best = Some(one.ok_or_else(missing)?);
                 continue;
             };
             let old = pieces(&part[..at], &[","]);
             let new = part[at + mark.len()..].trim();
             if old.is_empty() || new.is_empty() {
-                return Err(format!("{part}: say what becomes what"));
+                return Err(format!("{part}: enter a value before and after “->”"));
             }
             pairs.push((old, new));
         }
@@ -311,19 +361,26 @@ impl<'a> Lines<'a> {
         }
         if let Some(best) = best {
             return Err(format!(
-                "highest {best} stays: only the entries of a table can become one"
+                "“keep highest {best}” only works when renaming the entries of a table"
             ));
         }
         let of = self.field(own)?;
         let field = self.own(own, &of);
-        if by.is_none() && matches!(self.type_of(&of), Some(Type::List(..))) {
+        let whole = |t: &str| begins(t, "whole ");
+        // A list of what has texts in it: words of those, or entries that become others.
+        let inside = by.is_none() && matches!(self.type_of(&of), Some(Type::List(..))) && {
+            let entry = |t: &str| t.starts_with('{') || whole(t);
+            let mut all = pairs.iter().flat_map(|(old, new)| old.iter().chain([new]));
+            let schema = &self.view.annals.schema;
+            !all.any(|t| entry(t)) && !schema.texts_in(of.kind, &of.name, &of.path).is_empty()
+        };
+        if by.is_none() && !inside && matches!(self.type_of(&of), Some(Type::List(..))) {
             return self.swap(&of, field, &pairs).map(|d| vec![d]);
         }
         let from = by
             .map(|b| Ok::<_, String>((self.field(b)?, b)))
             .transpose()?;
-        let text = matches!(self.type_of(&of), Some(Type::Text));
-        let whole = |t: &str| begins(t, "whole ");
+        let text = inside || matches!(self.type_of(&of), Some(Type::Text));
         if text && from.is_none() && !pairs.iter().flat_map(|p| &p.0).any(|o| whole(o)) {
             let each = pairs
                 .iter()
@@ -347,8 +404,8 @@ impl<'a> Lines<'a> {
                 match (sense, is) {
                     (Some((a, one)), Some(other)) if one != other => {
                         let (a_word, b_word) = (spaced(one), spaced(other));
-                        let why = format!("{a} is a word of {a_word}, and {o} of {b_word}");
-                        return Err(format!("{why}: say them in lines of their own"));
+                        let why = format!("{a} is a {a_word} value and {o} is a {b_word} value");
+                        return Err(format!("{why}. Put them on separate lines."));
                     }
                     (None, Some(is)) => sense = Some((o, is)),
                     _ => {}
@@ -365,7 +422,7 @@ impl<'a> Lines<'a> {
             let new = match own.map(|(_, e)| (e, e.value(&plain(new)))) {
                 Some((_, Some(v))) => v.into(),
                 Some((e, None)) => {
-                    return Err(e.never(&self.view.annals.schema.called(&of.name), new))
+                    return Err(e.never(&self.view.annals.schema.word_in(of.kind, &of.name), new))
                 }
                 None => self.meant(&of, new)?.0,
             };
@@ -414,7 +471,10 @@ impl<'a> Lines<'a> {
             Some(said) => {
                 let way = schema.way(of.kind, &one, &[fold(said)]);
                 let way = way.ok_or_else(|| {
-                    format!("an entry of {} has no {said}", schema.word(&of.name))
+                    format!(
+                        "an entry of {} has no field called {said}",
+                        schema.word(&of.name)
+                    )
                 })?;
                 let mut names = parts().map(|p| p.0);
                 names.find(|n| way.first().is_some_and(|w| folds_to(n, w)))
@@ -456,12 +516,12 @@ impl<'a> Lines<'a> {
                 path: self.named(f.kind, &f.name, path),
                 table,
             }),
-            None if all.is_empty() => Err(format!("nothing has a field called {said}")),
+            None if all.is_empty() => Err(format!("there's no field called {said}")),
             None => {
                 let kinds: Vec<String> = (self.kinds.iter().take(3))
-                    .map(|k| schema.kinds[usize::from(*k)].name.replace('_', " "))
+                    .map(|k| a_or_an(&schema.kinds[usize::from(*k)].word))
                     .collect();
-                Err(format!("a {} has no {said}", kinds.join(" or a ")))
+                Err(format!("{} has no field called {said}", kinds.join(" or ")))
             }
         }
     }
@@ -487,6 +547,13 @@ impl<'a> Lines<'a> {
         if mine.any(|(f, _)| f.name != of.name) {
             return said.trim().to_owned();
         }
+        // Nor where another kind calls its field of that name otherwise.
+        let meant = |k: &u8| all.iter().any(|(f, _)| f.kind == *k);
+        let schema = &self.view.annals.schema;
+        let mut others = self.kinds.iter().filter(|k| !meant(k));
+        if others.any(|k| schema.can_have(*k, &of.name)) {
+            return said.trim().to_owned();
+        }
         std::iter::once(&of.name)
             .chain(&of.path)
             .map(String::as_str)
@@ -505,7 +572,7 @@ impl<'a> Lines<'a> {
         let Ok(of) = self.field(field).or_else(|_| self.table(field)) else {
             return field.to_owned();
         };
-        let mut words = vec![schema.word(&of.name)];
+        let mut words = vec![schema.word_in(of.kind, &of.name)];
         words.extend(of.path.iter().map(|p| schema.word(p).to_lowercase()));
         let said = words.join(" ");
         // Only where it is read as the same.
@@ -548,9 +615,12 @@ impl<'a> Lines<'a> {
             if all.iter().all(|a| a.1 == value) {
                 return Ok((value.into(), Some(sense)));
             }
-            let all = all.iter().map(|(n, v)| format!("{v} as a {}", spaced(n)));
+            let all = all.iter().map(|(n, v)| format!("{v} ({})", spaced(n)));
             let all: Vec<String> = all.collect();
-            Err(format!("{text} is {}: say the number", all.join(" and ")))
+            Err(format!(
+                "{text} can mean {}. Enter the number.",
+                all.join(" and ")
+            ))
         })
     }
 
@@ -564,7 +634,7 @@ impl<'a> Lines<'a> {
         let bare = plain(text);
         let text = if bare.is_empty() { "\"\"" } else { &bare };
         let value = (self.words).typed(self.view, spot, text, &|_| None, self.at)?;
-        value.ok_or_else(|| format!("{} = what?", of.name))
+        value.ok_or_else(|| format!("{} needs a value", of.name))
     }
 
     /// What is typed for `v` in the field `of`; `sense` is the enum it is said to be of.
@@ -620,9 +690,9 @@ impl<'a> Lines<'a> {
             })
         };
         match deed {
-            Deed::TakeOut => "take out".to_owned(),
-            Deed::Bring => "bring".to_owned(),
-            Deed::Set { field, to: None } => format!("{} = nothing", self.name(field)),
+            Deed::TakeOut => "remove".to_owned(),
+            Deed::Bring => "move to this month".to_owned(),
+            Deed::Set { field, to: None } => format!("{} = none", self.name(field)),
             Deed::Set {
                 field,
                 to: Some(to),
@@ -632,14 +702,14 @@ impl<'a> Lines<'a> {
                 self.typed(&of(field), to, None)
             ),
             Deed::Copy { field, from } => {
-                format!("{} = the {}", self.name(field), self.name(from))
+                format!("{} = same as {}", self.name(field), self.name(from))
             }
             Deed::As { field, month: id } => {
                 let layer = self.view.annals.layer(id);
                 let said = layer.map(|l| month(&self.view.annals.layers[l]));
                 let same = |m: &String| self.view.annals.layer_called(m).ok() == layer;
                 let said = said.filter(same).unwrap_or_else(|| id.clone());
-                format!("{} as in {said}", self.name(field))
+                format!("{} = {AS_IN}{said}", self.name(field))
             }
             Deed::Reckon {
                 field,
@@ -686,7 +756,7 @@ impl<'a> Lines<'a> {
                     }
                 };
                 let pairs = list.iter().map(|(a, b)| (old(a), self.typed(&to, b, own)));
-                let by = by.as_deref().map(|b| format!(" by {}", self.name(b)));
+                let by = by.as_deref().map(|b| format!(" based on {}", self.name(b)));
                 format!(
                     "{}{}: {}",
                     self.name(field),
@@ -706,17 +776,12 @@ impl<'a> Lines<'a> {
                 let pairs = list.iter().map(|(a, b)| (word(a), word(b)));
                 let mut out = format!("{}: {}", self.name(table), together(pairs));
                 if !best.is_empty() {
-                    out.push_str(&format!("; highest {} stays", schema.word(best)));
+                    out.push_str(&format!("; keep highest {}", schema.word(best)));
                 }
                 out
             }
             Deed::Words { field, old, new } => {
-                format!(
-                    "{}: {} becomes {}",
-                    self.name(field),
-                    quoted(old),
-                    quoted(new)
-                )
+                format!("{}: {} → {}", self.name(field), quoted(old), quoted(new))
             }
             Deed::Entries { field, put, take } => {
                 let of = of(field);
@@ -729,7 +794,7 @@ impl<'a> Lines<'a> {
                     said.push(format!("add {}", all(put)));
                 }
                 if !take.is_empty() {
-                    said.push(format!("take out {}", all(take)));
+                    said.push(format!("remove {}", all(take)));
                 }
                 format!("{}: {}", self.name(field), said.join("; "))
             }
@@ -762,9 +827,35 @@ impl<'a> Lines<'a> {
     }
 }
 
-/// `Weapon Type by Weapon Skill`: a field, and the one whose value is looked at.
+/// The field a line removes: `remove Icon`, or `no Icon` as it was said before.
+fn removed(line: &str) -> Option<&str> {
+    let word = ["remove ", "no "].into_iter().find(|w| begins(line, w))?;
+    Some(&line[word.len()..])
+}
+
+/// `keep highest Level`, or `highest Level stays` as it was said before: what is compared.
+fn kept(text: &str) -> Option<&str> {
+    const KEEP: [&str; 2] = ["keep highest ", "highest "];
+    if begins(text, KEEP[0]) {
+        return Some(text[KEEP[0].len()..].trim());
+    }
+    let before = text.strip_suffix(" stays")?.trim();
+    begins(before, KEEP[1]).then(|| before[KEEP[1].len()..].trim())
+}
+
+/// Whether `text` ends where the new value of an old one goes.
+fn is_open(text: &str) -> bool {
+    let low = text.trim_end().to_lowercase();
+    [" becomes", " become", "→", "->"]
+        .iter()
+        .any(|w| low.ends_with(w))
+}
+
+/// `Weapon Type based on Weapon Skill`: a field, and the one whose value is looked at.
 fn by(head: &str) -> (&str, Option<&str>) {
-    match cuts(head, &[" by "]).first() {
+    let now = cuts(head, &[" based on "]);
+    let before = || cuts(head, &[" by "]);
+    match now.first().or(before().first()) {
         Some((at, mark)) => (head[..*at].trim(), Some(head[at + mark.len()..].trim())),
         None => (head, None),
     }
@@ -779,19 +870,49 @@ fn together(pairs: impl Iterator<Item = (String, String)>) -> String {
             None => all.push((vec![old], new)),
         }
     }
-    let each = all.iter().map(|(old, new)| {
-        let does = if old.len() == 1 { "becomes" } else { "become" };
-        format!("{} {does} {new}", old.join(", "))
-    });
+    let each = all.iter();
+    let each = each.map(|(old, new)| format!("{} → {new}", old.join(", ")));
     each.collect::<Vec<_>>().join("; ")
 }
 
-/// `× 1.1 + 2, at least 1, at most 90`, of `field`.
+/// Where the signs stand that a line may have behind its field, and which. An x, or the word, is
+/// one only before a number: no keyboard has the sign itself.
+fn signs(line: &str) -> Vec<(usize, &'static str)> {
+    let all = [
+        "=", ":", "×", "*", "/", " + ", " - ", " as in ", " x", " times ",
+    ];
+    let mut out = cuts(line, &all);
+    out.retain(|(at, mark)| {
+        let after = line[at + mark.len()..].trim_start();
+        !matches!(*mark, " x" | " times ") || after.starts_with(numeral)
+    });
+    out
+}
+
+/// What a number that is reckoned with begins with.
+fn numeral(c: char) -> bool {
+    c.is_ascii_digit() || c == '.'
+}
+
+/// A sum with the sign wherever an x or the word stands for it.
+fn crossed(sum: &str) -> String {
+    let each = sum.split_whitespace().map(|word| {
+        let after = word.strip_prefix(['x', 'X']);
+        match after.filter(|a| a.is_empty() || a.starts_with(numeral)) {
+            Some(after) => format!("×{after}"),
+            None if word.eq_ignore_ascii_case("times") => "×".to_owned(),
+            None => word.to_owned(),
+        }
+    });
+    each.collect::<Vec<_>>().join(" ")
+}
+
+/// `× 1.1 + 2, at least 1, at most 90`, of `field`; `+ 10%` is a tenth more.
 fn reckoned(field: String, text: &str) -> Result<Deed, String> {
     let mut parts = text.split(',').map(str::trim);
-    let sum = parts.next().unwrap_or_default();
+    let sum = crossed(parts.next().unwrap_or_default());
     let (mut times, mut plus) = (1.0, 0.0);
-    let mut rest = sum;
+    let mut rest = sum.as_str();
     while !rest.is_empty() {
         let mark = rest.chars().next().unwrap_or_default();
         let after = rest[mark.len_utf8()..].trim_start();
@@ -802,15 +923,27 @@ fn reckoned(field: String, text: &str) -> Result<Deed, String> {
             .find(|(_, c)| "×*/+-".contains(*c))
             .map_or(after.len(), |(at, _)| at);
         let said = after[..end].trim();
-        let n = number(said).ok_or_else(|| format!("{said} isn't a number"))?;
+        let part = said.strip_suffix('%').map(str::trim_end);
+        let n = part.unwrap_or(said);
+        let n = number(n).ok_or_else(|| format!("{n} isn't a number"))?;
+        let (mark, n) = match (mark, part) {
+            (_, None) => (mark, n),
+            ('+', _) => ('×', (100.0 + n) / 100.0),
+            ('-', _) => ('×', (100.0 - n) / 100.0),
+            _ => (mark, n / 100.0),
+        };
         match mark {
             '×' | '*' => (times, plus) = (times * n, plus * n),
             #[allow(clippy::float_cmp)] // nothing is divided by just nought
-            '/' if n == 0.0 => return Err("nothing can be divided by 0".to_owned()),
+            '/' if n == 0.0 => return Err("can't divide by 0".to_owned()),
             '/' => (times, plus) = (times / n, plus / n),
             '+' => plus += n,
             '-' => plus -= n,
-            _ => return Err(format!("{rest}: say it as × 1.1 + 2")),
+            _ => {
+                return Err(format!(
+                    "{rest} isn't a valid calculation. Write it as × 1.1 + 2"
+                ))
+            }
         }
         rest = after[end..].trim_start();
     }
@@ -821,7 +954,7 @@ fn reckoned(field: String, text: &str) -> Result<Deed, String> {
         } else if begins(part, "at most ") {
             (&mut most, &part[8..])
         } else {
-            return Err(format!("{part}: say at least 1, or at most 90"));
+            return Err(format!("{part} isn't valid. Use at least 1, or at most 90"));
         };
         *to = Some(number(said.trim()).ok_or_else(|| format!("{said} isn't a number"))?);
     }
@@ -906,7 +1039,7 @@ fn quoted(text: &str) -> String {
     let strange = text.is_empty()
         || text.trim() != text
         || text.contains([',', ';', '"', '\\', '\n', '{', '}', '[', ']'])
-        || [" becomes ", " become "].iter().any(|w| low.contains(w))
+        || BECOMES.iter().any(|w| format!(" {low} ").contains(w))
         || ["the ", "whole ", "same as "]
             .iter()
             .any(|w| low.starts_with(w))

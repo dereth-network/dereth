@@ -3,13 +3,15 @@
 //! ```text
 //! lyceum-editor lyceum/sample/world.toml --dats <your client folder>
 //! lyceum-editor <world.toml> --headless --script edits.toml --frames 60 --capture-at 60:after.png
+//! lyceum-editor --months <your world's folder>
 //! lyceum-editor --write-text
 //! ```
 //!
 //! The command line is [`lyceum_editor::args`]'s. A windowed run edits until its window closes and
 //! saves when told to (the Save button, Ctrl+S); a `--headless` run draws off screen, runs its
 //! script and captures, and saves only when its script says so. Started with no world, as a
-//! desktop starts it, it opens its start screen ([`start`]).
+//! desktop starts it, it opens its start screen ([`start`]). With `--months` it opens a world of
+//! months in the workspace its content is changed in ([`lyceum_editor::months`]).
 //!
 //! It is a windowed program: a desktop shows it no console. Started from a terminal, it borrows
 //! that terminal and writes its log there; its log also goes to `lyceum-editor.log` in its settings
@@ -36,6 +38,10 @@ fn main() -> std::process::ExitCode {
     // `--version` and `--list-recent` alone: nothing started, and no window.
     if argv == ["--version"] {
         print!("{}", start::version_text());
+        return std::process::ExitCode::SUCCESS;
+    }
+    if let Some(help) = lyceum_editor::args::help(&argv) {
+        println!("{help}");
         return std::process::ExitCode::SUCCESS;
     }
     // `--write-text`: the built-in text written out as a file to change, and nothing started.
@@ -83,6 +89,18 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(gpu)]
 fn run(argv: &[String]) -> Result<(), String> {
+    if let Some((_, game)) = argv
+        .split_first()
+        .filter(|a| a.0 == lyceum_editor::game::SWITCH)
+    {
+        return lyceum_editor::game::run(game);
+    }
+    if let Some(asked) = lyceum_editor::args::months(argv) {
+        let mut asked = asked?;
+        asked.dats.extend(start::data_folders());
+        start::remember(&asked.world, None);
+        return lyceum_editor::months::open(&asked, &start::text().table());
+    }
     // No world named: the start screen, which starts the editor again on the world chosen.
     if let Some(start::NoWorld::Screen { dats }) = start::no_world(argv) {
         return start::screen(dats);
@@ -108,7 +126,7 @@ fn run(argv: &[String]) -> Result<(), String> {
     }
     let (cfg, _log) = dereth_desktop::start::<Lyceum>(&runtime)?;
     if !args.headless {
-        start::remember(&args.world, &cfg.dat_dir);
+        start::remember(&args.world, Some(&cfg.dat_dir));
     }
     let mut editor = lyceum_editor::app::EditorApp::open(&args, cfg)?;
     // A world on a land of its own, left nowhere yet, starts where its characters do.
@@ -146,6 +164,16 @@ fn run(argv: &[String]) -> Result<(), String> {
         editor.run();
         if editor.session.unsaved() {
             eprintln!("lyceum-editor: the window closed with edits that were not saved");
+        }
+        if editor.content.again {
+            let mut argv = argv.to_vec();
+            let (up, starting) = editor.live_state();
+            if (up || starting) && !args.live {
+                argv.push("--live".to_owned());
+            }
+            // Its server ends with it.
+            drop(editor);
+            return lyceum_editor::app::content::start_again(&argv);
         }
     }
     Ok(())

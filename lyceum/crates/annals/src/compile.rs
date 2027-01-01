@@ -114,7 +114,7 @@ pub(crate) fn list(dirs: &[PathBuf]) -> Result<Vec<RowFile>, String> {
 /// What tells a layer's files, read under `schema`, from any other's.
 pub(crate) fn stamp(schema: &Schema, packs: &[String], files: &[RowFile]) -> u64 {
     let mut b = Vec::with_capacity(files.len() * 64);
-    b.extend(schema.text().as_bytes());
+    b.extend(schema.reads().as_bytes());
     for p in packs {
         b.extend(p.as_bytes());
         b.push(0);
@@ -243,7 +243,7 @@ fn read_file(schema: &Schema, f: &RowFile, text: &str, snapshot: bool, out: &mut
         let mut lines = headers.iter().filter(|(k, _)| k == kind_name).map(|h| h.1);
         let Some(rows) = value.as_array() else {
             out.problems.push(format!(
-                "{}: {kind_name} is not a table of rows ([[{kind_name}]])",
+                "{}: {kind_name} isn't a table of rows ([[{kind_name}]])",
                 f.path.display()
             ));
             continue;
@@ -252,7 +252,7 @@ fn read_file(schema: &Schema, f: &RowFile, text: &str, snapshot: bool, out: &mut
             let line = lines.next().unwrap_or(0);
             let Some(row) = row.as_table() else {
                 out.problems.push(format!(
-                    "{}:{line}: a [[{kind_name}]] row is not a table",
+                    "{}:{line}: a [[{kind_name}]] row isn't a table",
                     f.path.display()
                 ));
                 continue;
@@ -286,9 +286,10 @@ fn removal(
     let many = row.get("items").and_then(toml::Value::as_array);
     let prov = row.get("prov").map_or(NONE, |p| out.value(p, buf));
     for text in many.into_iter().flatten().chain(one) {
-        let text = text.as_str().ok_or("items: a list of names")?;
+        let text = text.as_str().ok_or("`items` must be a list of names")?;
         let name = schema.removal(text)?;
-        let kind = kind_of(schema, &name).ok_or_else(|| format!("{text:?} names no item"))?;
+        let kind =
+            kind_of(schema, &name).ok_or_else(|| format!("{text:?} isn't a valid item name"))?;
         let item = out.item(kind, &name, buf);
         out.rows.push(RowOf {
             item,
@@ -330,14 +331,14 @@ fn one(
 ) -> Result<(), String> {
     let kind = schema
         .kind(kind_name)
-        .ok_or_else(|| format!("no kind of row is called {kind_name}"))?;
+        .ok_or_else(|| format!("there's no kind of row called {kind_name}"))?;
     let name = schema.name(kind, row)?;
     let unset = match row.get("remove_fields") {
         None => Vec::new(),
         Some(v) => v
             .as_array()
             .and_then(|a| a.iter().map(toml::Value::as_str).collect())
-            .ok_or("remove_fields: a list of names")?,
+            .ok_or("`remove_fields` must be a list of names")?,
     };
     let item = out.item(kind, &name, buf);
     let first = small(out.field_names.len());

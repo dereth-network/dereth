@@ -2,7 +2,10 @@
 //! edited in place and saved as the packs' sources.
 //!
 //! **Depends on** the Foundry's editing logic (`lyceum-foundry`: the edit session, its operations,
-//! undo, saves, brushes and picks), the free camera the world builders share (`dereth-builder`),
+//! undo, saves, brushes and picks), what a weenie's look is chosen from and its pictures
+//! (`lyceum-looks`), the workspace a world's months are changed in (`lyceum-desk`),
+//! its window (`lyceum-window`), what a world says of itself (`lyceum-annals`) and how a server it
+//! starts is talked with (`lyceum-play`), the free camera the world builders share (`dereth-builder`),
 //! the client's crates for everything it shows (the runtime's
 //! world and physics, `dereth-client-runtime`; the overlay and the projection's parameters,
 //! `dereth-client-contract`; the player's options it sets, `dereth-client-model`; the drawn world,
@@ -40,15 +43,18 @@
 //! | [`gizmo`] | the move and turn handles: where they are drawn and what a drag on one does |
 //! | [`gui`] | the panels' toolkit: egui, fed the window's events and drawn through the overlay |
 //! | [`live`] | the editor's own server on the loopback: started, and each change pushed to it |
+//! | [`months`] | a world's months, open in the workspace in a window of its own |
 //! | [`look`] | a weenie's look, read from its SQL and the data files, for the editor's preview |
 //! | [`programs`] | where the editor finds its bundled server programs |
 //! | [`script`] | the scripted mode's steps |
 //! | [`shell`] | the front end the runtime calls: the window's events and the overlay |
 //! | [`text`] | every word the editor shows, from the creator's `lyceum-text.toml` |
 //! | `app` | the editor: the session, the tools, the reload, the frame, and its panels (with a device) |
+//! | `game` | the game in a window of its own, for a month that is played (with a device) |
 //! | `thumbs` | the model browser's pictures, drawn off screen and cached (with a device) |
 
 pub mod args;
+pub mod beside;
 pub mod browser_state;
 pub mod camera;
 pub mod catalog;
@@ -58,9 +64,10 @@ pub mod database;
 pub mod docks;
 pub mod gizmo;
 pub mod gui;
-pub mod kits;
+pub use lyceum_play::kits;
 pub mod live;
 pub mod look;
+pub mod months;
 pub mod place;
 pub mod programs;
 pub mod script;
@@ -72,6 +79,8 @@ pub mod world_home;
 
 #[cfg(gpu)]
 pub mod app;
+#[cfg(gpu)]
+pub mod game;
 #[cfg(gpu)]
 pub mod thumbs;
 

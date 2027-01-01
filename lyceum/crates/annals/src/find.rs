@@ -3,6 +3,7 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashSet};
+use std::sync::OnceLock;
 
 use dereth_pack::records::RowKinds;
 use rayon::prelude::*;
@@ -10,10 +11,11 @@ use rayon::prelude::*;
 use crate::ask::{number, whole, yes, Ask, Is, Land, Op, Operand, Term};
 use crate::atlas::{Atlas, Site};
 use crate::draft::View;
-use crate::meaning::{fold, folds_to, Place, Saying, What};
+use crate::meaning::{fold, folds_to, Enum, Place, Saying, What};
 use crate::run::{Read, State};
 use crate::scores::Score;
 use crate::store::{ItemId, NameId};
+use crate::tell::a_or_an;
 use crate::timeline::Seen;
 use crate::value::{same_text, Table, Val};
 use crate::words::Words;
@@ -32,6 +34,7 @@ impl Ask {
             });
         }
         let items = ready.items();
+        ready.stand(&items);
         view.at(&items, at, |item, state| {
             ready.holds(item, state, at).then_some(item)
         })
@@ -92,22 +95,29 @@ impl Ask {
         let schema = &view.annals.schema;
         let kinds = self.kinds();
         let none = |all: &[Look<'_>]| {
-            let has = |k: &u8| all.iter().any(|f| schema.can_have(*k, view.name(f.name)));
+            let has = |k: &u8| {
+                let mut own = all.iter().filter(|f| !f.but.contains(k));
+                own.any(|f| schema.can_have(*k, view.name(f.name)))
+            };
             kinds.as_ref().is_some_and(|k| !k.iter().any(has))
         };
         all.filter_map(|(t, l)| match (&t.is, l) {
             (Is::Field(f, ..) | Is::Has(f), Looked::Fields(all)) if all.is_empty() => {
-                Some(format!("nothing has a field called {f}"))
+                Some(format!("there's no field called {f}"))
             }
             (Is::Field(f, ..) | Is::Has(f), Looked::Fields(all)) if none(all) => {
                 let kinds = kinds.iter().flatten().take(3);
                 let kinds: Vec<String> = kinds
-                    .map(|k| schema.kinds[usize::from(*k)].name.replace('_', " "))
+                    .map(|k| a_or_an(&schema.kinds[usize::from(*k)].word))
                     .collect();
-                Some(format!("a {} has no {f}", kinds.join(" or a ")))
+                Some(format!("{} has no field called {f}", kinds.join(" or ")))
             }
-            (Is::Uses(what), Looked::Nothing) => Some(format!("nothing is called {what}")),
-            (Is::In(_), Looked::Land(_, slip)) => slip.clone(),
+            (Is::Uses(what), Looked::Nothing) => Some(format!("there's nothing called {what}")),
+            (Is::These(all), _) => {
+                let mut none = all.iter().filter(|w| thing(view, w).is_none());
+                none.next().map(|w| format!("there's nothing called {w}"))
+            }
+            (Is::In(_), Looked::Land(l)) => l.slip.clone(),
             _ => None,
         })
         .collect()
@@ -117,13 +127,30 @@ impl Ask {
     /// doesn't say.
     #[must_use]
     pub fn area(&self, view: &View<'_>, at: usize) -> Option<Area> {
-        let ready = Ready::new(self, view, at);
-        let all = self.terms.iter().zip(ready.looked);
-        let all = all.filter_map(|(t, l)| match l {
-            Looked::Land(area, _) if !t.not => Some(area),
+        let all = self.areas(view, at).into_iter();
+        let all = all.filter_map(|(area, there)| there.then_some(area));
+        all.reduce(|a, b| a.and(&b))
+    }
+
+    /// The parts of the world it names at layer `at`, and of each whether a thing must stand there
+    /// or must not.
+    #[must_use]
+    pub fn areas(&self, view: &View<'_>, at: usize) -> Vec<(Area, bool)> {
+        let all = self.terms.iter().filter_map(|t| match &t.is {
+            Is::In(all) => Some((land(view, at, all).area, !t.not)),
             _ => None,
         });
-        all.reduce(|a, b| a.and(&b))
+        all.collect()
+    }
+
+    /// The question without what it says of where; `None` when there is nothing it asks besides,
+    /// but when.
+    #[must_use]
+    pub fn anywhere(&self) -> Option<Self> {
+        let terms = self.terms.iter().filter(|t| !matches!(t.is, Is::In(_)));
+        let terms: Vec<Term> = terms.cloned().collect();
+        let asks = terms.iter().any(|t| !matches!(t.is, Is::When(_)));
+        asks.then_some(Self { terms })
     }
 }
 
@@ -138,7 +165,11 @@ pub(crate) fn as_named(said: &str) -> Cow<'_, str> {
 /// Fields as a person names them: each field name that can be meant, with the way on into its
 /// value.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Fields(pub(crate) Vec<(NameId, Vec<String>)>);
+pub struct Fields {
+    pub(crate) all: Vec<(NameId, Vec<String>)>,
+    /// Those that aren't meant of a kind, which calls them otherwise.
+    pub(crate) but: Vec<(NameId, u8)>,
+}
 
 impl Fields {
     /// The fields rows have that `said` can be: by its words, its whole name or its last part;
@@ -176,11 +207,19 @@ impl Fields {
                     .chain(parts)
                     .any(|p| folds_to(p, said))
         };
+        let mut but = Vec::new();
         for id in names(read) {
             let name = read.name(id);
-            let plain = || schema.plain_of(name).is_some_and(|w| folds_to(w, &own));
-            if is(name, &own) || plain() {
+            let plain = schema.plain_of(name).is_some_and(|w| folds_to(w, &own));
+            let other = |k: &u8| match schema.own_word(*k, name) {
+                Some(w) => !folds_to(w, &own),
+                None => !plain,
+            };
+            if is(name, &own) {
                 whole.push((id, Vec::new()));
+            } else if plain || kinds().any(|k| !other(&k)) {
+                whole.push((id, Vec::new()));
+                but.extend(kinds().filter(other).map(|k| (id, k)));
             } else if let Some((_, rest)) = cuts.iter().find(|(a, _)| is(name, a)) {
                 within.push((id, way(name, rest).unwrap_or_else(|| rest.clone())));
             } else if let Some(rest) = (parts.iter())
@@ -190,7 +229,8 @@ impl Fields {
                 within.push((id, rest));
             }
         }
-        Self(if whole.is_empty() { within } else { whole })
+        let all = if whole.is_empty() { within } else { whole };
+        Self { all, but }
     }
 
     /// The fields of the table `said` names.
@@ -200,24 +240,35 @@ impl Fields {
             let table = read.name(*id).split_once('.').map(|n| n.0);
             table.is_some_and(|t| folds_to(t, &said))
         };
-        Self(names(read).filter(of).map(|id| (id, Vec::new())).collect())
+        Self::from_all(names(read).filter(of).map(|id| (id, Vec::new())).collect())
+    }
+
+    /// These, whatever the kind.
+    fn from_all(all: Vec<(NameId, Vec<String>)>) -> Self {
+        let but = Vec::new();
+        Self { all, but }
+    }
+
+    /// Those that are meant of the kind at `kind`.
+    pub(crate) fn of(&self, kind: u8) -> impl Iterator<Item = &(NameId, Vec<String>)> {
+        (self.all.iter()).filter(move |(n, _)| !self.but.contains(&(*n, kind)))
     }
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.all.is_empty()
     }
 
     /// The names of the fields.
     pub fn names(&self) -> impl Iterator<Item = NameId> + '_ {
-        self.0.iter().map(|f| f.0)
+        self.all.iter().map(|f| f.0)
     }
 
     /// Every value `state` has there.
     #[must_use]
     pub fn values<'v>(&self, read: &'v impl Read, state: &State) -> Vec<Val<'v>> {
         let mut out = Vec::new();
-        for (n, path) in &self.0 {
+        for (n, path) in &self.all {
             if let Some(s) = state.get(*n) {
                 walk(read.value(s.value), path, &mut |v| out.push(v));
             }
@@ -254,11 +305,48 @@ enum Looked<'a> {
     Nothing,
     /// The word asked for, lowercase.
     Word(String),
+    /// The same, and which things are of a type called so.
+    Called(String, Vec<Sort<'a>>),
     Fields(Vec<Look<'a>>),
     /// The things it is about.
     Items(HashSet<ItemId>),
-    /// Where it is about, and what is wrong with a name of no place.
-    Land(Area, Option<String>),
+    /// Where it is about.
+    Land(Spots),
+}
+
+/// What says of the things of a kind that they are of one type.
+struct Sort<'a> {
+    kind: u8,
+    field: NameId,
+    /// The words of its values, and the value that is asked for.
+    of: &'a Enum,
+    value: i64,
+}
+
+/// The types called `word`.
+fn sorts<'a>(view: &View<'a>, word: &'a str) -> Vec<Sort<'a>> {
+    let all = view.annals.schema.sorts(word);
+    all.filter_map(|(kind, field, of, value)| {
+        let field = view.name_id(field)?;
+        Some(Sort {
+            kind,
+            field,
+            of,
+            value,
+        })
+    })
+    .collect()
+}
+
+/// Places a question asks of.
+#[derive(Default)]
+struct Spots {
+    area: Area,
+    /// What is wrong with a name of no place.
+    slip: Option<String>,
+    /// The classes of what stands there at the layer that is asked of, and of all that ever does:
+    /// looked up when classes are asked.
+    classes: OnceLock<[HashSet<ItemId>; 2]>,
 }
 
 /// A part of the world: landblocks with whatever stands in them, and some of which only the rooms
@@ -286,7 +374,9 @@ impl Area {
         Self { blocks, rooms }
     }
 
-    fn has(&self, (block, inside): (u16, bool)) -> bool {
+    /// Whether what stands in the landblock `block`, in one of its rooms or not, is meant.
+    #[must_use]
+    pub fn has(&self, (block, inside): (u16, bool)) -> bool {
         self.blocks.contains(&block) || (inside && self.rooms.contains(&block))
     }
 
@@ -297,7 +387,7 @@ impl Area {
 }
 
 /// Where `all` are at layer `at`.
-fn land(view: &View<'_>, at: usize, all: &BTreeSet<Land>) -> Looked<'static> {
+fn land(view: &View<'_>, at: usize, all: &BTreeSet<Land>) -> Spots {
     let named = all.iter().any(|l| matches!(l, Land::Place(_)));
     let atlas = named.then(|| Atlas::sketch(view, at));
     let (mut area, mut slip) = (Area::default(), None);
@@ -315,16 +405,24 @@ fn land(view: &View<'_>, at: usize, all: &BTreeSet<Land>) -> Looked<'static> {
         }
         let like = atlas.as_ref().and_then(|a| a.like(name, 1).pop());
         slip = slip.or_else(|| {
-            let but = like.map_or_else(String::new, |s| format!(", but {} is", s.name));
-            Some(format!("no place is called {name} in this month{but}"))
+            let but = like.map_or_else(String::new, |s| format!(". Did you mean {}?", s.name));
+            Some(format!(
+                "there's no location called {name} in this month{but}"
+            ))
         });
     }
-    Looked::Land(area, slip)
+    Spots {
+        area,
+        slip,
+        ..Spots::default()
+    }
 }
 
 /// A field a term can mean.
 struct Look<'a> {
     name: NameId,
+    /// The kinds of row whose field of that name isn't meant.
+    but: Vec<u8>,
     path: Vec<String>,
     /// The places of its values, by kind of row, when they are compared by what they say.
     places: Vec<(u8, &'a Place)>,
@@ -345,13 +443,15 @@ fn numbers(ask: &Ask, view: &View<'_>, said: &str) -> Option<Fields> {
     let keys: Vec<_> = keys
         .filter_map(|n| Some((view.name_id(n)?, Vec::new())))
         .collect();
-    (!keys.is_empty()).then_some(Fields(keys))
+    (!keys.is_empty()).then(|| Fields::from_all(keys))
 }
 
 /// A question with what it names looked up, ready to be asked of many things.
 struct Ready<'a> {
     ask: &'a Ask,
     view: &'a View<'a>,
+    /// The layer it is asked at.
+    at: usize,
     looked: Vec<Looked<'a>>,
     /// What things are called, when the question asks.
     words: Option<Words>,
@@ -368,8 +468,9 @@ impl<'a> Ready<'a> {
         let looked = ask.terms.iter().map(|t| match &t.is {
             Is::Called(w) => match thing(view, w) {
                 Some(item) => Looked::Items(HashSet::from([item])),
-                None => Looked::Word(w.to_lowercase()),
+                None => Looked::Called(w.to_lowercase(), sorts(view, w)),
             },
+            Is::These(all) => Looked::Items(all.iter().filter_map(|w| thing(view, w)).collect()),
             Is::Says(w) => Looked::Word(w.to_lowercase()),
             Is::Why(w) => Looked::Items(view.because(at, w)),
             Is::Field(f, op, all) => {
@@ -379,49 +480,67 @@ impl<'a> Ready<'a> {
             }
             Is::Has(f) => {
                 let mut all = Fields::called(view, f);
-                all.0.extend(Fields::of_table(view, f).0);
+                all.all.extend(Fields::of_table(view, f).all);
                 Looked::Fields(look(view, all, false))
             }
             Is::Uses(what) => words
                 .as_ref()
                 .and_then(|w| users(view, w, what, at))
                 .map_or(Looked::Nothing, Looked::Items),
-            Is::In(all) => land(view, at, all),
+            Is::In(all) => Looked::Land(land(view, at, all)),
             Is::Kind(_) | Is::When(_) => Looked::Nothing,
         });
         Self {
             ask,
             view,
+            at,
             looked: looked.collect(),
             words,
         }
     }
 
     /// The things that may be meant: of the kinds asked for; else, asked for words, of those that
-    /// have names of their own (a placement is called what stands there is, and there are many),
-    /// and asked for anything else of every kind whose things can have the fields asked for.
+    /// have names of their own (a placement is called what stands there is, and there are many) or
+    /// whose kind the words name (`wielded treasure 109`), asked for a place and nothing else, of
+    /// those that stand somewhere, and asked for anything else of every kind whose things can have
+    /// the fields asked for.
     fn items(&self) -> Vec<ItemId> {
         let schema = &self.view.annals.schema;
         let terms = || {
             let all = self.ask.terms.iter().zip(&self.looked);
             all.filter(|(t, _)| !t.not)
         };
-        // One thing, what names it, and what stands somewhere are of any kind.
-        let wide = terms()
-            .any(|(t, l)| matches!(l, Looked::Items(_)) || matches!(t.is, Is::Uses(_) | Is::In(_)));
+        // One thing, and what names it, are of any kind.
+        let wide =
+            terms().any(|(t, l)| matches!((&t.is, l), (Is::Uses(_), _) | (_, Looked::Items(_))));
         let words = !wide && terms().any(|(t, _)| matches!(t.is, Is::Called(_)));
+        let places = terms().any(|(t, _)| matches!(t.is, Is::In(_)))
+            && terms().all(|(t, _)| matches!(t.is, Is::In(_) | Is::When(_)));
         let can = |k: u8| {
             terms().all(|(_, l)| match l {
                 Looked::Fields(all) => all
                     .iter()
-                    .any(|f| schema.can_have(k, self.view.name(f.name))),
+                    .any(|f| !f.but.contains(&k) && schema.can_have(k, self.view.name(f.name))),
                 _ => true,
             })
+        };
+        let said = |part: &str| {
+            let all = terms().filter_map(|(t, _)| match &t.is {
+                Is::Called(w) => Some(w),
+                _ => None,
+            });
+            all.flat_map(|w| w.split(' '))
+                .any(|w| w.eq_ignore_ascii_case(part))
+        };
+        let is_said = |k: u8| {
+            let kind = schema.kinds.get(usize::from(k));
+            kind.is_some_and(|k| k.word.split(' ').all(said))
         };
         let kinds = self.ask.kinds().unwrap_or_else(|| {
             (0..schema.kinds.len())
                 .filter_map(|k| u8::try_from(k).ok())
-                .filter(|k| !words || schema.names_by(*k).is_some())
+                .filter(|k| !words || schema.names_by(*k).is_some() || is_said(*k))
+                .filter(|k| !places || schema.land(*k).is_some())
                 .collect()
         });
         let kinds: Vec<u8> = kinds.into_iter().filter(|k| can(*k)).collect();
@@ -463,25 +582,54 @@ impl<'a> Ready<'a> {
         at: usize,
         each: impl Fn(ItemId, Seen) -> Option<T> + Sync,
     ) -> Vec<T> {
-        items
-            .par_chunks(512)
-            .map(|run| {
-                let mut state = State::default();
-                run.iter()
-                    .filter_map(|item| {
-                        let seen = Seen::of(self.view, *item, at);
-                        let stands = seen.stands(at)?;
-                        self.view.fold_item(*item, stands, &mut state, &mut |_| {});
-                        self.holds(*item, &state, stands)
-                            .then(|| each(*item, seen))
-                            .flatten()
-                    })
-                    .collect::<Vec<T>>()
+        self.stand(items);
+        standing(self.view, items, at, |item, seen, stands, state| {
+            self.holds(item, state, stands)
+                .then(|| each(item, seen))
+                .flatten()
+        })
+    }
+
+    /// Looks up which classes stand where the question asks of, when there are any among `items`.
+    fn stand(&self, items: &[ItemId]) {
+        let (view, schema) = (self.view, &self.view.annals.schema);
+        let spots = || {
+            self.looked.iter().filter_map(|l| match l {
+                Looked::Land(s) => Some(s),
+                _ => None,
             })
-            .collect::<Vec<Vec<T>>>()
-            .into_iter()
-            .flatten()
-            .collect()
+        };
+        let Some(of) = schema.classes() else { return };
+        let any = || items.par_iter().any(|i| view.kind_of(*i) == of);
+        if spots().all(|s| s.classes.get().is_some()) || !any() {
+            return;
+        }
+        let kinds = (0..schema.kinds.len()).filter_map(|k| u8::try_from(k).ok());
+        let kinds: HashSet<u8> = kinds.filter(|k| schema.stands(*k).is_some()).collect();
+        let mut all: Vec<ItemId> = (kinds.iter())
+            .flat_map(|k| view.annals.of_kind(*k))
+            .copied()
+            .collect();
+        let made = view.draft.made(view.annals);
+        all.extend(made.filter(|i| kinds.contains(&view.kind_of(*i))));
+        let there = standing(view, &all, self.at, |item, seen, _, state| {
+            let on = self.stands(item, state)?;
+            if !spots().any(|s| s.area.has(on)) {
+                return None;
+            }
+            let [_, _, what] = schema.stands(view.kind_of(item))?;
+            let class = view.value(state.get(view.name_id(what)?)?.value).int()?;
+            let class = view.item(&schema.numbered(of, class)?)?;
+            let now = matches!(seen, Seen::New | Seen::Changed | Seen::Earlier(_));
+            Some((on, class, now))
+        });
+        for s in spots() {
+            let of = |now: bool| {
+                let all = there.iter().filter(|t| s.area.has(t.0) && (t.2 || !now));
+                all.map(|t| t.1).collect::<HashSet<ItemId>>()
+            };
+            s.classes.get_or_init(|| [of(true), of(false)]);
+        }
     }
 
     /// Whether `item`, as `state` has it at layer `at`, is what is asked for, but for when.
@@ -490,31 +638,44 @@ impl<'a> Ready<'a> {
             let is = match (&t.is, l) {
                 (Is::When(_), _) => return true,
                 (Is::Kind(k), _) => k.contains(&self.view.kind_of(item)),
-                (Is::Called(_), Looked::Word(w)) => self.called(item, at, w),
+                (_, Looked::Called(w, sorts)) => {
+                    sorts.iter().any(|s| self.is_of(item, state, s)) || self.called(item, at, w)
+                }
                 (Is::Says(_), Looked::Word(w)) => {
                     let mut fields = state.fields.iter();
                     fields.any(|f| says(self.view.value(f.value), w))
                 }
                 (Is::Has(_), Looked::Fields(all)) => all.iter().any(|f| {
                     let mut some = false;
-                    if let Some(s) = state.get(f.name) {
+                    let own = !f.but.contains(&self.view.kind_of(item));
+                    if let Some(s) = state.get(f.name).filter(|_| own) {
                         walk(self.view.value(s.value), &f.path, &mut |_| some = true);
                     }
                     some
                 }),
                 (Is::Field(_, op, with), Looked::Fields(all)) => all
                     .iter()
+                    .filter(|f| !f.but.contains(&self.view.kind_of(item)))
                     .any(|f| self.compares(item, state, at, f, *op, with)),
-                (Is::Uses(_) | Is::Called(_) | Is::Why(_), Looked::Items(all)) => {
-                    all.contains(&item)
-                }
-                (_, Looked::Land(area, _)) => {
-                    self.stands(item, state).is_some_and(|at| area.has(at))
-                }
+                (_, Looked::Items(all)) => all.contains(&item),
+                (_, Looked::Land(s)) => match self.stands(item, state) {
+                    Some(on) => s.area.has(on),
+                    // A class stands where what is one of it does: while it is there itself, what
+                    // is there with it.
+                    None => (s.classes.get())
+                        .is_some_and(|c| c[usize::from(at != self.at)].contains(&item)),
+                },
                 _ => false,
             };
             is != t.not
         })
+    }
+
+    /// Whether `item` is of the type `sort`.
+    fn is_of(&self, item: ItemId, state: &State, sort: &Sort<'_>) -> bool {
+        let is = |v: Val<'_>| v.int().or_else(|| sort.of.value(v.str()?)) == Some(sort.value);
+        self.view.kind_of(item) == sort.kind
+            && (state.get(sort.field)).is_some_and(|s| is(self.view.value(s.value)))
     }
 
     /// The landblock `item` stands in, and whether it does so in a room.
@@ -651,6 +812,33 @@ impl<'a> Ready<'a> {
     }
 }
 
+/// Those of `items` that were ever there and `each` answers something for, told of how each stands
+/// to layer `at`, at which layer it is looked at for that, and how it is there.
+fn standing<T: Send>(
+    view: &View<'_>,
+    items: &[ItemId],
+    at: usize,
+    each: impl Fn(ItemId, Seen, usize, &State) -> Option<T> + Sync,
+) -> Vec<T> {
+    items
+        .par_chunks(512)
+        .map(|run| {
+            let mut state = State::default();
+            run.iter()
+                .filter_map(|item| {
+                    let seen = Seen::of(view, *item, at);
+                    let stands = seen.stands(at)?;
+                    view.fold_item(*item, stands, &mut state, &mut |_| {});
+                    each(*item, seen, stands, &state)
+                })
+                .collect::<Vec<T>>()
+        })
+        .collect::<Vec<Vec<T>>>()
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
 /// The thing whose own name is `text`, in any of its forms: `weenie 273`, `Spawn 0x7a9b4001`.
 fn thing(view: &View<'_>, text: &str) -> Option<ItemId> {
     let (word, rest) = text.split_once(' ')?;
@@ -691,7 +879,12 @@ fn look<'a>(view: &View<'a>, fields: Fields, said: bool) -> Vec<Look<'a>> {
         let own = own.filter_map(|k| Some((k, schema.score(k, view.name(name))?)));
         own.collect()
     };
-    let all = fields.0.into_iter().map(|(name, path)| Look {
+    let but = |name: NameId| {
+        let all = fields.but.iter().filter(|b| b.0 == name);
+        all.map(|b| b.1).collect()
+    };
+    let all = fields.all.into_iter().map(|(name, path)| Look {
+        but: but(name),
         places: places(name, &path),
         scores: scores(name, &path),
         name,

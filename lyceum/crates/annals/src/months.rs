@@ -83,7 +83,7 @@ impl Months {
         };
         let (from, until) = (usize::from(from), usize::from(until));
         let first = if until >= layers {
-            format!("from {} on", called(from))
+            format!("from {} onward", called(from))
         } else if until == from + 1 {
             format!("in {}", called(from))
         } else {
@@ -193,10 +193,10 @@ mod tests {
         assert!(Months::run(3, 3).is_empty() && Months::run(3, 3) == Months::NONE);
         let said = |bits| of(bits).said(10, |at| at.to_string());
         assert_eq!(said(0), "");
-        assert_eq!(said(0b11_1000_0000), "from 7 on");
+        assert_eq!(said(0b11_1000_0000), "from 7 onward");
         assert_eq!(said(0b00_0000_1110), "from 1 until 4");
         assert_eq!(said(0b10_0000_0110), "from 1 until 3 and once more");
         assert_eq!(said(0b10_1010_0001), "in 0 and 3 more times");
-        assert_eq!(said(0b10_0000_0000), "from 9 on");
+        assert_eq!(said(0b10_0000_0000), "from 9 onward");
     }
 }

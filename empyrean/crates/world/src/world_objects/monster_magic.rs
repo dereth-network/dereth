@@ -89,8 +89,19 @@ pub fn has_known_spells(w: &World, this: ObjectGuid) -> bool {
         .has_known_spell()
 }
 
-/// Rolls each spell of the spellbook in order against its probability (a value above 2.0 is
-/// `value - 2.0`, else a percentage); the first hit becomes `CurrentSpell`.
+/// The probability a spellbook's `value` rolls a spell with: `value - 2.0` above 2.0, else a
+/// percentage.
+#[must_use]
+pub fn spell_probability(value: f32) -> f32 {
+    if value > 2.0f32 {
+        value - 2.0f32
+    } else {
+        value / 100.0f32
+    }
+}
+
+/// Rolls each spell of the spellbook in order against its probability
+/// ([`spell_probability`]); the first hit becomes `CurrentSpell`.
 // ACE: Creature.TryRollSpell
 pub fn try_roll_spell(w: &mut World, this: ObjectGuid) -> bool {
     fields_mut(w, this).current_spell = None;
@@ -119,11 +130,7 @@ pub fn try_roll_spell(w: &mut World, this: ObjectGuid) -> bool {
     // This reduces memory consumption by not cloning the spell book every single TryRollSpell()
     //foreach (var spell in Biota.CloneSpells(BiotaDatabaseLock)) // Thread-safe
     for (&key, &value) in spell_book.iter() {
-        let probability = if value > 2.0f32 {
-            value - 2.0f32
-        } else {
-            value / 100.0f32
-        };
+        let probability = spell_probability(value);
 
         let rng = ThreadSafeRandom::next_float(0.0, 1.0);
 
@@ -149,11 +156,7 @@ pub fn get_probability_any(w: &World, this: ObjectGuid) -> f32 {
         .biota
         .get_known_spells_probabilities()
     {
-        let probability = if spell > 2.0f32 {
-            spell - 2.0f32
-        } else {
-            spell / 100.0f32
-        };
+        let probability = spell_probability(spell);
 
         probabilities.push(probability);
     }

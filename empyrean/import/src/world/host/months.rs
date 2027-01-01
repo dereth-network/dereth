@@ -2,10 +2,13 @@
 
 use std::path::Path;
 
-use dereth_pack::lineage::{LayerDef, Lineage, RestoreStep};
+pub(super) use dereth_dat::PairIterations as Pair;
+use dereth_datfetch::Catalogue;
+use dereth_pack::land::{self, WorldLand};
+use dereth_pack::lineage::{pair_of, LayerDef, Lineage, RestoreStep};
 use dereth_pack::store::DiskStore;
 use empyrean_world_db::checkpoint::{pin_of, Pin};
-use empyrean_world_db::world::{title_and_date, Ac1World};
+use empyrean_world_db::world::{base_table, title_and_date, Ac1World};
 
 /// One month: a layer of the world, and what hosting it needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,6 +16,8 @@ pub(super) struct Month {
     /// Its layer's id.
     pub(super) id: String,
     pub(super) title: String,
+    /// What its world is called: a world begun from another's month has a name of its own.
+    pub(super) of: String,
     /// The day it took effect, `YYYY-MM-DD`; empty for a base that says none.
     pub(super) date: String,
     /// `written` once the world says its rows are whole, else `draft`.
@@ -21,19 +26,14 @@ pub(super) struct Month {
     pub(super) pair: Option<Pair>,
     /// The captures its data files are built from.
     pub(super) captures: Vec<String>,
-    /// The image files its pictures are made from: each one's address and SHA-256.
-    pub(super) images: Vec<(String, String)>,
     /// What its data files are built by, when they aren't the base pair as it is: a digest.
     pub(super) recipe: Option<String>,
+    /// The image files its pictures are made from: each one's address and SHA-256.
+    pub(super) images: Vec<(String, String)>,
     /// The world databases its rows and those of the layers below it are read from.
     pub(super) pins: Vec<Pin>,
-}
-
-/// A base pair, by the iterations its portal and its cell file report.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Pair {
-    pub(super) portal: u32,
-    pub(super) cell: u32,
+    /// The land of its world's own that it is on, over that pair; `None` on the game's.
+    pub(super) land: Option<WorldLand>,
 }
 
 /// What players call a patch for short, and its name.
@@ -47,41 +47,71 @@ pub(super) fn read(world: &Path) -> Result<Vec<Month>, String> {
             world.display()
         ));
     }
-    let text = std::fs::read_to_string(world).map_err(|e| format!("{}: {e}", world.display()))?;
-    let head: toml::Table =
-        toml::from_str(&text).map_err(|e| format!("{}: {e}", world.display()))?;
     let lineage =
         Lineage::read_world_file::<Ac1World>(&DiskStore, world).map_err(|e| e.to_string())?;
+    let head = base_table(&lineage)?;
+    let own = if land::is_own(&lineage.base_file) {
+        land::read(&lineage.base_file)?
+    } else {
+        None
+    };
+    let of = if lineage.begun.is_some() || own.is_some() {
+        title_of(world)?
+    } else {
+        super::folder::DERETH.to_owned()
+    };
     let mut pins = Vec::new();
     let mut months = Vec::new();
     for l in &lineage.layers {
         if let Some(p) = &l.checkpoint {
             pins.push(pin_of(p).map_err(|e| format!("{}: {e}", l.id))?);
         }
-        months.push(month(l, &head, pins.clone())?);
+        let mut month = month(l, &head, pins.clone())?;
+        month.of.clone_from(&of);
+        let pair = pair_of(&DiskStore, &l.files, &lineage.base_file);
+        month.pair = pair.map_err(|e| e.to_string())?;
+        if let Some(own) = &own {
+            // Every month of such a world is on that land, over the same files.
+            month.pair = last_pair(&Catalogue::built_in());
+            month.land = Some(own.clone());
+            if l.patch.is_none() {
+                "Base".clone_into(&mut month.title);
+            }
+        }
+        months.push(month);
     }
     Ok(months)
 }
 
+/// The last retail data files, which a world's own land is built over.
+fn last_pair(catalogue: &Catalogue) -> Option<Pair> {
+    let last = &catalogue.set(super::END_OF_RETAIL)?.iterations;
+    Some(Pair {
+        portal: last.portal?,
+        cell: last.cell?,
+        // Any language file will do: the land is laid over the other two.
+        local: None,
+    })
+}
+
+/// That the world `world` was begun from is at another release by now, when it is.
+pub(super) fn moved(world: &Path) -> Result<Option<String>, String> {
+    let lineage =
+        Lineage::read_world_file::<Ac1World>(&DiskStore, world).map_err(|e| e.to_string())?;
+    Ok(lineage.begun.and_then(|b| b.moved()))
+}
+
+/// What the world whose file is `world` calls itself: its title, else its key.
+fn title_of(world: &Path) -> Result<String, String> {
+    let text = std::fs::read_to_string(world).map_err(|e| format!("{}: {e}", world.display()))?;
+    let head: toml::Table =
+        toml::from_str(&text).map_err(|e| format!("{}: {e}", world.display()))?;
+    let says = |key: &str| Some(head.get(key)?.as_str()?.trim().to_owned());
+    let title = says("title").filter(|t| !t.is_empty());
+    Ok(title.or_else(|| says("key")).unwrap_or_default())
+}
+
 fn month(l: &LayerDef, world: &toml::Table, pins: Vec<Pin>) -> Result<Month, String> {
-    let own = |file: &str| match &l.patch {
-        Some(p) => p.iterations.get(file).copied(),
-        None => world
-            .get("land")
-            .and_then(|t| t.get(format!("{file}_iteration")))
-            .and_then(toml::Value::as_integer)
-            .and_then(|n| u32::try_from(n).ok()),
-    };
-    let file = |name: &str| {
-        l.restore
-            .as_ref()
-            .and_then(|r| r.files.get(name))
-            .map(|f| f.base)
-            .or_else(|| own(name))
-    };
-    let pair = file("portal")
-        .zip(file("cell"))
-        .map(|(portal, cell)| Pair { portal, cell });
     let captures = l.restore.as_ref().map_or_else(Vec::new, |r| {
         r.captures().into_iter().map(str::to_owned).collect()
     });
@@ -98,21 +128,42 @@ fn month(l: &LayerDef, world: &toml::Table, pins: Vec<Pin>) -> Result<Month, Str
     Ok(Month {
         id: l.id.clone(),
         title,
+        of: String::new(),
         date,
         state: if written { "written" } else { "draft" },
-        pair,
+        pair: None,
         captures,
-        images,
         // Another version of this tool may make other files of the same recipe.
         recipe: l.restore.as_ref().map(|r| {
             let made = crate::world::digest::restore_of(r).digest;
             format!("{made} {}", env!("CARGO_PKG_VERSION"))
         }),
+        images,
         pins,
+        land: None,
     })
 }
 
 impl Month {
+    /// What its data files are built by with those image files that are `here`, by their SHA-256:
+    /// its recipe, which others they go without, and the digest of what the world brings of its
+    /// `own`.
+    pub(super) fn built_by(
+        &self,
+        here: &dyn Fn(&str) -> bool,
+        own: Option<&str>,
+    ) -> Option<String> {
+        let without = self.images.iter().filter(|(_, sha256)| !here(sha256));
+        let without = without.map(|(_, sha256)| format!(" without {sha256}"));
+        let recipe = self.recipe.as_ref();
+        let recipe = recipe.map(|r| r.clone() + &without.collect::<String>());
+        let Some(own) = own else {
+            return recipe;
+        };
+        let own = format!("own {own} {}", env!("CARGO_PKG_VERSION"));
+        Some(recipe.map_or_else(|| own.clone(), |r| format!("{r} {own}")))
+    }
+
     /// The month it is the game of, `YYYY-MM`.
     fn month(&self) -> &str {
         self.date.get(..7).unwrap_or_default()

@@ -14,6 +14,7 @@ fn change(about: About, work: &str) -> Change {
         about,
         work: table(work),
         came: Vec::new(),
+        passed: Vec::new(),
     }
 }
 
@@ -48,15 +49,15 @@ fn a_file_past_its_limits_is_refused_with_a_sentence() {
     };
     for (made, says) in [
         (Change::read(&bomb), "too large"),
-        (Change::read(&zip(&[0xFF; 10])), "isn't text"),
-        (read(&change(titled, ONE)), "its title is longer than 300"),
+        (Change::read(&zip(&[0xFF; 10])), "isn't a text file"),
+        (read(&change(titled, ONE)), "its name is longer than 300"),
         (
             read(&change(about(), &acts(20_001, out))),
             "more than 20,000 changes",
         ),
         (
             read(&change(about(), &acts(301, rules))),
-            "more than 300 rules",
+            "more than 300 bulk edits",
         ),
         (
             read(&change(about(), &acts(1, &format!("{out}{links}")))),
@@ -67,11 +68,11 @@ fn a_file_past_its_limits_is_refused_with_a_sentence() {
                 about(),
                 &acts(1, &format!("{out}why = '{}'\n", long(20_001))),
             )),
-            "the reason of change 1 is longer than 20,000",
+            "the reason for change 1 is longer than 20,000",
         ),
         (
             Change::read(format!("format = 1\nx = {}", "[".repeat(100_000)).as_bytes()),
-            "line 2 doesn't read",
+            "line 2 is invalid",
         ),
         (
             Change::read(format!("format = 1\nx = [{}]", "1,".repeat(9 << 20)).as_bytes()),
@@ -84,7 +85,20 @@ fn a_file_past_its_limits_is_refused_with_a_sentence() {
     }
     // Nor is one like it made to be sent.
     let mine = change(about(), &acts(301, rules));
-    assert!(mine.file().unwrap_err().contains("300 rules"));
+    assert!(mine.file().unwrap_err().contains("300 bulk edits"));
+}
+
+#[test]
+fn a_text_that_isnt_packed_may_be_as_long_as_one_that_is() {
+    // Long, and with little in it to read: nine megabytes of a comment.
+    let text = format!("# {}\n{ONE}", "x".repeat(9 << 20));
+    let packed = Change::read(&zip(text.as_bytes())).expect("it is read packed");
+    let plain = Change::read(text.as_bytes()).expect("it is read as it is");
+    assert_eq!(plain.work, packed.work);
+    let s = crate::scratch::Scratch::new("long");
+    s.put("work.toml", &text);
+    let bytes = lyceum_annals::parcel::bytes(&s.path().join("work.toml"));
+    assert_eq!(bytes.map(|b| b.len()), Ok(text.len()));
 }
 
 #[test]
@@ -186,4 +200,72 @@ fn a_strangers_verdicts_are_no_verdicts() {
     let work = got.over(&a).unwrap().work;
     assert_eq!(work.received(), 0);
     assert!(work.acts().all(|a| a.verdicts.is_empty()));
+}
+
+/// Each rule of it makes a name twice as long, and three hundred are read.
+#[test]
+fn a_small_file_cant_make_a_text_without_end() {
+    let (_s, a) = small();
+    let after = |n: usize, line: &str| {
+        let mut w = Work::by("someone");
+        let text = format!("# Longer\nfor thing 1\n{line}\n");
+        lyceum_annals::script::add(&a, &mut w, Some(2), &text).unwrap();
+        let mut c = Change::of(&a, &w, About::default());
+        c.came.clear();
+        c.passed.clear();
+        let acts = c.work.get_mut("act").and_then(toml::Value::as_array_mut);
+        let acts = acts.unwrap();
+        *acts = vec![acts[0].clone(); n];
+        let over = read(&c).unwrap().over(&a).unwrap().work;
+        let refused = (0..n).find_map(|n| over.refused(n).map(str::to_owned));
+        let name = crate::changes::works::reads(&over.over(&a), "thing 1", "name", 2);
+        (name.unwrap().len(), refused)
+    };
+    assert_eq!(after(4, "Name: o becomes oo").1, None);
+    let (long, refused) = after(300, "Name: o becomes oo");
+    assert!(long < 20_000, "{long}");
+    let refused = refused.unwrap();
+    assert!(
+        refused.contains("longer than 16,384 characters"),
+        "{refused}"
+    );
+    // Nor in one go.
+    let all = format!(
+        "# Long\nfor thing 1\nName: o becomes {}\n",
+        "o".repeat(20_000)
+    );
+    let slip = lyceum_annals::script::add(&a, &mut Work::by("someone"), Some(2), &all);
+    let why = slip.unwrap_err().why;
+    assert!(why.contains("longer than 16,384 characters"), "{why}");
+}
+
+#[test]
+fn a_bulk_edit_too_large_to_be_done_to_everything_is_refused() {
+    let act = |does: &str| {
+        let text = "[[act]]\nmonth = 'm'\nseveral = [{ rule = { of = '', do = [DO] } }]\n";
+        let act = text.replace("DO", does);
+        read(&change(about(), &format!("format = 1\n{act}")))
+    };
+    let long = format!(
+        "{{ set = 'string.Name', to = '{}' }}",
+        "x".repeat(1_000_001)
+    );
+    let pairs = "['a', 'b'],".repeat(5_001);
+    let many = format!("{{ trade = 'string.Name', list = [{pairs}] }}");
+    for does in [long, many] {
+        let why = act(&does).unwrap_err();
+        assert!(why.contains("a bulk edit in it has more than"), "{why}");
+    }
+    assert!(act("{ set = 'string.Name', to = 'x' }").is_ok());
+    // What one writes over all it is about has an end as well.
+    let (_s, a) = small();
+    let none = Work::default();
+    let view = none.over(&a);
+    let long = "x".repeat(1000);
+    let r = rule(&format!(
+        "of = 'kind:thing'\ndo = [{{ set = 'int.skill', to = '{long}' }}]"
+    ));
+    assert_eq!(r.plan_within(&view, 0, 1_000_000).err(), None);
+    let why = r.plan_within(&view, 0, 1000).unwrap_err();
+    assert!(why.contains("more than 1,000 letters"), "{why}");
 }

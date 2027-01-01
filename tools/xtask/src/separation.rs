@@ -46,6 +46,7 @@ const CLIENT_PREFIX: &str = "dereth-";
 /// WebSocket endpoint both game servers run. Every other `dereth-*` crate is client-only.
 pub const SHARED: &[&str] = &[
     "dereth-animation",
+    "dereth-artwork",
     "dereth-assets",
     "dereth-audio",
     "dereth-client-contract",

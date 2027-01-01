@@ -12,10 +12,9 @@
 //! server, and its process ends with the editor's.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::{mpsc, Arc, Mutex};
+use std::process::Stdio;
+use std::sync::mpsc;
 use std::time::Duration;
 
 use dereth_dat::ModernDat;
@@ -23,6 +22,10 @@ use lyceum_foundry::compile::Records;
 use lyceum_foundry::edit::{ServerSpawn, Session};
 use lyceum_foundry::repo_world::WorldStart;
 use lyceum_foundry::sql_ids;
+use lyceum_play::console::{self, free_port, hidden, Console, ACCOUNT, PATIENCE};
+
+pub use lyceum_play::console::{account_commands, console_path, served_folder};
+pub use lyceum_play::rolls::{rolled_from, Draw};
 
 /// What the editor's server is made of.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,17 +67,6 @@ pub fn program(dir: Option<&Path>, name: &str) -> Option<PathBuf> {
     Some(dir.join(file)).filter(|p| p.is_file())
 }
 
-/// A path as the server's console takes it: forward slashes, in quotes when it has a space.
-#[must_use]
-pub fn console_path(p: &Path) -> String {
-    let s = p.display().to_string().replace('\\', "/");
-    if s.contains(' ') {
-        format!("\"{s}\"")
-    } else {
-        s
-    }
-}
-
 /// The server starting: it comes up off the frame loop.
 #[derive(Debug)]
 pub struct Starting {
@@ -105,10 +97,8 @@ impl Starting {
 
 /// The server, running.
 pub struct Live {
-    child: Child,
+    console: Console,
     _lock: std::fs::File,
-    stdin: ChildStdin,
-    log: Arc<Mutex<Vec<String>>>,
     /// The folder it runs in, and the port it listens on (and the next).
     pub dir: PathBuf,
     pub port: u16,
@@ -178,21 +168,6 @@ impl ReadyAsk {
     }
 }
 
-/// The playtest account's name, which is its password too.
-const ACCOUNT: &str = "builder";
-
-/// The console lines that give the playtest account an administrator's access level (`admin`)
-/// or a player's, made first if it is new. A character takes its account's level each time it
-/// logs in: an administrator's body, which monsters leave alone, or a player's.
-#[must_use]
-pub fn account_commands(admin: bool) -> [String; 2] {
-    let level = if admin { "Admin" } else { "Player" };
-    [
-        format!("accountcreate {ACCOUNT} {ACCOUNT} {level}"),
-        format!("set-accountaccess {ACCOUNT} {level}"),
-    ]
-}
-
 /// The console lines that put the playtest character `name`, once it is in the world, at
 /// `place` (a cell and the cell meters; none where it was left) and give it buffs of spells up to
 /// `buff`. The console does both, so the character needs no access level of its own.
@@ -202,12 +177,7 @@ pub fn arrival_commands(
     place: Option<(u32, [f32; 3])>,
     buff: Option<u32>,
 ) -> Vec<String> {
-    let place = place.map(|(cell, at)| {
-        format!(
-            "playtest-character teleloc \"+{name}\" 0x{cell:08X} {:.3} {:.3} {:.3} 1 0 0 0",
-            at[0], at[1], at[2]
-        )
-    });
+    let place = place.map(|(cell, at)| console::put(name, cell, at));
     let buff = buff.map(|level| format!("playtest-character buff \"+{name}\" {level}"));
     place.into_iter().chain(buff).collect()
 }
@@ -245,10 +215,6 @@ impl std::fmt::Debug for Live {
             .finish_non_exhaustive()
     }
 }
-
-/// How long the editor waits for the server to say a thing before it gives up on it (a hang
-/// guard: the waits end on the server's own words).
-const PATIENCE: Duration = Duration::from_secs(120);
 
 /// The server's configuration: its world named `Editor`, listening on the loopback at `port`,
 /// over `dats` with the overlay in `overlay` laid over them (never patched into clients: the
@@ -316,34 +282,6 @@ pub fn config_text(
         dir = p(dir),
         overlay = p(overlay),
     )
-}
-
-/// A port on the loopback with the next one free too (the server listens on both), as the
-/// system hands one out.
-fn free_port() -> Result<u16, String> {
-    port_pair(
-        || {
-            Ok(std::net::UdpSocket::bind("127.0.0.1:0")?
-                .local_addr()?
-                .port())
-        },
-        |p| std::net::UdpSocket::bind(("127.0.0.1", p)).is_ok(),
-    )
-}
-
-/// The first port `next` hands out below 65000 whose next one is `free`. A system may hand ports
-/// out in turn, so one near the top of the range takes some hundreds more to come round.
-fn port_pair(
-    mut next: impl FnMut() -> std::io::Result<u16>,
-    free: impl Fn(u16) -> bool,
-) -> Result<u16, String> {
-    for _ in 0..2048 {
-        let p = next().map_err(|e| e.to_string())?;
-        if p < 65_000 && free(p + 1) {
-            return Ok(p);
-        }
-    }
-    Err("no free port on the loopback".into())
 }
 
 /// The SQL files in a content folder, by path there: their text, and the import that takes them.
@@ -467,65 +405,6 @@ fn placed(sql: &BTreeMap<PathBuf, String>) -> Pushed {
             content_place(rel, text).map(|(path, import)| (path, (text.clone(), import)))
         })
         .collect()
-}
-
-/// One draw of a loot table, as the server says it: each thing it made, its class, how many, and
-/// its name.
-pub type Draw = Vec<(u32, i32, String)>;
-
-/// The server's answer to a roll of loot table `id` in `lines` (its log from where the roll was
-/// asked): each draw, once it has said all of them; or why it drew none.
-#[must_use]
-pub fn rolled_from(lines: &[String], id: u32) -> Option<Result<Vec<Draw>, String>> {
-    let end = format!("Rolled treasure {id}: ");
-    let mut draws: Vec<Draw> = Vec::new();
-    for line in lines {
-        if line.contains("Unknown command: roll-treasure") {
-            return Some(Err(
-                "this server has no roll-treasure; it needs a newer Empyrean".into(),
-            ));
-        }
-        if line.contains("Draw a table 1 to ") {
-            return Some(Err(line
-                .split_once("] ")
-                .map_or(line.as_str(), |(_, s)| s)
-                .trim()
-                .to_owned()));
-        }
-        if let Some((_, rest)) = line.split_once(&end) {
-            return Some(if rest.contains("there is no loot table") {
-                Err(rest.trim().to_owned())
-            } else {
-                Ok(draws)
-            });
-        }
-        let Some((_, rest)) = line.split_once("Treasure roll ") else {
-            continue;
-        };
-        let Some((_, made)) = rest.split_once(": ") else {
-            continue;
-        };
-        let made = made.trim();
-        if made == "nothing" {
-            draws.push(Vec::new());
-            continue;
-        }
-        draws.push(
-            made.split("; ")
-                .filter_map(|thing| {
-                    let (class, rest) = thing.split_once(' ')?;
-                    let class: u32 = class.parse().ok()?;
-                    match rest.strip_prefix('x').and_then(|r| r.split_once(' ')) {
-                        Some((n, name)) if n.parse::<i32>().is_ok() => {
-                            Some((class, n.parse().unwrap_or(1), name.to_owned()))
-                        }
-                        _ => Some((class, 1, rest.to_owned())),
-                    }
-                })
-                .collect(),
-        );
-    }
-    None
 }
 
 /// What a push does: the files written into the content folder (their text, and the import that
@@ -914,7 +793,7 @@ impl Live {
     ) -> Result<Self, String> {
         let dir = setup.dir.clone();
         let pack = dir.join("world.pack");
-        let mut import = Command::new(&setup.import);
+        let mut import = hidden(&setup.import);
         // A world repository's world is built at its layer, with its SQL beside it for the
         // server's overlay: the world's own (its base) and the server's own tables (a patch).
         let built_sql = dir.join("sql");
@@ -945,11 +824,6 @@ impl Live {
             }
         };
         import.stdin(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            import.creation_flags(0x0800_0000);
-        }
         let out = import
             .output()
             .map_err(|e| format!("{}: {e}", setup.import.display()))?;
@@ -980,62 +854,11 @@ impl Live {
             ),
         )
         .map_err(|e| format!("{}: {e}", config.display()))?;
-        let mut cmd = Command::new(&setup.server);
-        cmd.arg("--config")
-            .arg(&config)
-            .current_dir(&dir)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            // No console window of its own.
-            cmd.creation_flags(0x0800_0000);
-        }
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| format!("{}: {e}", setup.server.display()))?;
-        let stdin = child.stdin.take().ok_or("the server's input")?;
-        let log = Arc::new(Mutex::new(Vec::new()));
         // The log is kept in the folder too.
-        let file = Arc::new(Mutex::new(
-            std::fs::File::create(dir.join("server.log")).ok(),
-        ));
-        for out in [
-            child
-                .stdout
-                .take()
-                .map(|o| Box::new(o) as Box<dyn std::io::Read + Send>),
-            child
-                .stderr
-                .take()
-                .map(|o| Box::new(o) as Box<dyn std::io::Read + Send>),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            let (log, file) = (Arc::clone(&log), Arc::clone(&file));
-            std::thread::spawn(move || {
-                for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
-                    if let Some(f) = file
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .as_mut()
-                    {
-                        let _ = writeln!(f, "{line}");
-                    }
-                    log.lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .push(line);
-                }
-            });
-        }
+        let console = Console::start(&setup.server, &config, &dir)?;
         let mut live = Self {
-            child,
+            console,
             _lock: lock,
-            stdin,
-            log,
             dir: dir.clone(),
             port,
             overlay: overlay.clone(),
@@ -1082,21 +905,13 @@ impl Live {
     /// How many lines the server has said.
     #[must_use]
     pub fn log_len(&self) -> usize {
-        self.log
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .len()
+        self.console.len()
     }
 
     /// The server's lines from line `from` on.
     #[must_use]
     pub fn log_from(&self, from: usize) -> Vec<String> {
-        self.log
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(from..)
-            .map(<[String]>::to_vec)
-            .unwrap_or_default()
+        self.console.from(from)
     }
 
     /// The first line from line `from` on that holds `needle`, waiting for the server to say it
@@ -1110,20 +925,7 @@ impl Live {
     /// [`Self::wait_for`] waits.
     #[must_use]
     pub fn wait_for_any(&mut self, needles: &[&str], from: usize) -> Option<String> {
-        let start = std::time::Instant::now();
-        loop {
-            if let Some(l) = self
-                .log_from(from)
-                .into_iter()
-                .find(|l| needles.iter().any(|n| l.contains(n)))
-            {
-                return Some(l);
-            }
-            if start.elapsed() > PATIENCE || !self.running() {
-                return None;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        self.console.wait_for_any(needles, from)
     }
 
     /// Whether both consumers have adopted the last publication.
@@ -1242,6 +1044,39 @@ impl Live {
         rolled_from(&self.log_from(mark), id)
     }
 
+    /// Ask the server what the weenie of `talk` answers to it, keeping nothing: where its log
+    /// stood, to read the answer from ([`Self::conversed`]).
+    ///
+    /// # Errors
+    /// The folder can't be written, or the server's console is closed.
+    pub fn converse(&mut self, talk: lyceum_play::Talk) -> Result<usize, String> {
+        let question = talk.question(&self.dir.join("talk"))?;
+        let mark = self.log_len();
+        self.command(&question)?;
+        Ok(mark)
+    }
+
+    /// The server's answer to the talk asked when its log stood at `mark`, once it has given it.
+    #[must_use]
+    pub fn conversed(
+        &self,
+        mark: usize,
+    ) -> Option<Result<dereth_progression::conversation::Answered, String>> {
+        let said = self.log_from(mark);
+        if said
+            .iter()
+            .any(|l| l.contains("Unknown command: try-conversation"))
+        {
+            return Some(Err(
+                "this server has no try-conversation; it needs a newer Empyrean".into(),
+            ));
+        }
+        let line = said
+            .iter()
+            .find(|l| lyceum_play::ANSWERS.iter().any(|a| l.contains(a)))?;
+        Some(lyceum_play::answer(&self.dir.join("talk"), line))
+    }
+
     /// Keep the folder when the server ends (its log is there).
     pub fn keep_folder(&mut self) {
         self.keep = true;
@@ -1249,7 +1084,7 @@ impl Live {
 
     /// Whether the server is still running.
     pub fn running(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+        self.console.running()
     }
 
     /// Say `line` at the server's console.
@@ -1257,9 +1092,7 @@ impl Live {
     /// # Errors
     /// The server's input is closed.
     pub fn command(&mut self, line: &str) -> Result<(), String> {
-        writeln!(self.stdin, "{line}")
-            .and_then(|()| self.stdin.flush())
-            .map_err(|e| format!("the server's console: {e}"))
+        self.console.command(line)
     }
 
     /// The files pushed that `session`'s world no longer has ([`gone`]): what [`Self::push`]
@@ -1478,15 +1311,9 @@ impl Live {
         )
     }
 
-    /// End the server: `exit` at its console, then waited for (killed when it does not end).
+    /// Ends the server, its characters kept as they are.
     pub fn stop(&mut self) {
-        let _ = self.command("exit");
-        let start = std::time::Instant::now();
-        while self.running() && start.elapsed() < Duration::from_secs(30) {
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.console.stop();
     }
 }
 
@@ -1499,23 +1326,6 @@ impl Drop for Live {
             let _ = std::fs::remove_dir_all(&self.dir);
         }
     }
-}
-
-/// The line the server says, as it starts, when it serves its world from a folder of its own: the
-/// world's own layer (its creation table, the AC1 dungeons its land took off) laid over the overlay
-/// it was given.
-const SERVED_FROM: &str = "The world's own layer over its data overlay is served from ";
-
-/// The folder the server's log `lines` say it serves its world's data from in place of the overlay
-/// it was given: the world's own layer laid over that overlay, at the overlay's next iteration.
-/// `None` when it serves the overlay as it is.
-#[must_use]
-pub fn served_folder(lines: &[String]) -> Option<PathBuf> {
-    lines.iter().rev().find_map(|l| {
-        let (_, dir) = l.split_once(SERVED_FROM)?;
-        let dir = dir.trim();
-        (!dir.is_empty()).then(|| PathBuf::from(dir))
-    })
 }
 
 /// The client's command line for the server on the loopback at `port`, its character made already
@@ -1876,7 +1686,7 @@ DELETE FROM `landblock_instance` WHERE `guid` = 0x{g:08X};
                 Some(6)
             ),
             [
-                "playtest-character teleloc \"+Test Mage\" 0xA9B40021 12.500 3.250 94.000 1 0 0 0",
+                "playtest-character teleloc \"+Test Mage\" 0xA9B40021 12.500 3.250 94.000",
                 "playtest-character buff \"+Test Mage\" 6"
             ]
         );
@@ -1885,18 +1695,6 @@ DELETE FROM `landblock_instance` WHERE `guid` = 0x{g:08X};
         assert_eq!(
             arrival_commands("Builder", None, Some(8)),
             ["playtest-character buff \"+Builder\" 8"]
-        );
-    }
-
-    #[test]
-    fn a_path_with_a_space_reaches_the_servers_console_in_quotes() {
-        assert_eq!(
-            console_path(Path::new("C:\\w\\overlay-1")),
-            "C:/w/overlay-1"
-        );
-        assert_eq!(
-            console_path(Path::new("C:\\My Worlds\\overlay-1")),
-            "\"C:/My Worlds/overlay-1\""
         );
     }
 
@@ -2286,17 +2084,5 @@ DELETE FROM `landblock_instance` WHERE `guid` = 0x{g:08X};
         );
         let writes = plan(&before, &later, &own).writes;
         assert_eq!(undo(&before, &writes, &own)[pyreal].0, copy);
-    }
-
-    #[test]
-    fn a_port_is_found_when_the_system_hands_them_out_in_turn_from_near_the_top() {
-        let mut at = 65_000_u16;
-        let next = || {
-            let p = at;
-            at = if at == u16::MAX { 49_152 } else { at + 1 };
-            Ok(p)
-        };
-        assert_eq!(port_pair(next, |_| true), Ok(49_152));
-        assert_eq!(port_pair(|| Ok(40_000), |p| p != 40_001).ok(), None);
     }
 }

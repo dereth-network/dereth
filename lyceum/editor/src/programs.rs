@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 pub const BUNDLED_SERVER: bool = option_env!("LYCEUM_BUNDLED_SERVER").is_some();
 
 /// A program's file name on this system.
-fn program_file(name: &str) -> String {
+pub(crate) fn program_file(name: &str) -> String {
     format!("{name}{}", std::env::consts::EXE_SUFFIX)
 }
 

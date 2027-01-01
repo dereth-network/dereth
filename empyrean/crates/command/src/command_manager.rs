@@ -426,8 +426,35 @@ fn console_banner() {
     console_write_line("");
 }
 
+/// Not ACE: whether the console's input has ended, and what is done once it does.
+enum InputEnd {
+    Open(Option<Box<dyn FnOnce() + Send>>),
+    Ended,
+}
+
+static INPUT_END: Mutex<InputEnd> = Mutex::new(InputEnd::Open(None));
+
+/// Not ACE: `then` runs once the console's input ends (at once when it has already): whoever
+/// started the server and held its input is gone.
+pub fn at_input_end(then: impl FnOnce() + Send + 'static) {
+    let mut end = INPUT_END.lock().unwrap_or_else(PoisonError::into_inner);
+    match &mut *end {
+        InputEnd::Open(what) => *what = Some(Box::new(then)),
+        InputEnd::Ended => {
+            drop(end);
+            then();
+        }
+    }
+}
+
 /// The end of the console's input: the prompt is disabled and the thread ends.
 fn console_input_closed() {
+    let mut end = INPUT_END.lock().unwrap_or_else(PoisonError::into_inner);
+    let was = std::mem::replace(&mut *end, InputEnd::Ended);
+    drop(end);
+    if let InputEnd::Open(Some(then)) = was {
+        then();
+    }
     // DIVERGE: names Empyrean where ACE's names ACEmulator (brand).
     let message = format!(
         "{} command prompt disabled - console input stream was closed",

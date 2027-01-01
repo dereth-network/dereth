@@ -3,12 +3,12 @@
 //! Fixture: the shipped retail DAT records.
 
 use dereth_assets::{
-    Animation, CellLandblock, CombatManeuverTable, Decode, EnvCell, Environment, GfxObj,
-    LandblockInfo, MotionTable, ParticleEmitterInfo, PhysicsScript, Region, RenderSurface, Setup,
-    SoundTable, Surface, SurfaceTexture, Wave,
+    Animation, CellLandblock, ClothingTable, CombatManeuverTable, Decode, EnvCell, Environment,
+    GfxObj, LandblockInfo, MotionTable, Palette, PaletteSet, ParticleEmitterInfo, PhysicsScript,
+    Region, RenderSurface, Setup, SoundTable, Surface, SurfaceTexture, Wave,
 };
 use dereth_dat::{DbType, RetailDatStore};
-use dereth_primitives::DataId;
+use dereth_primitives::{DataId, EraId};
 
 fn store() -> RetailDatStore {
     let s = dereth_dat::testing::open_store_or_fail();
@@ -108,6 +108,43 @@ fn every_surface_texture_encodes_back_to_its_own_bytes() {
         |id, b| SurfaceTexture::decode_payload(id, b).unwrap().encode(),
     );
     assert_eq!(n, 7_221);
+}
+
+#[test]
+fn every_palette_and_palette_set_encodes_back_to_its_own_bytes() {
+    let s = store();
+    let ids = s.ids_of(DbType::Palette);
+    let n = round_trip(
+        &ids,
+        |id| s.read_typed(DbType::Palette, id).unwrap(),
+        |id, b| Palette::decode_payload(id, b).unwrap().encode(),
+    );
+    assert_eq!(n, 4_521);
+    let ids = s.ids_of(DbType::PalSet);
+    let n = round_trip(
+        &ids,
+        |id| s.read_typed(DbType::PalSet, id).unwrap(),
+        |id, b| PaletteSet::decode_payload(id, b).unwrap().encode(),
+    );
+    assert_eq!(n, 2_681);
+}
+
+/// The files list the entries of one bucket in no order a reader can tell, so a table comes back
+/// with the same entries in the same buckets; those whose keys the files list in order, byte for byte.
+#[test]
+fn every_clothing_table_encodes_back_to_the_same_table() {
+    let s = store();
+    let ids = s.ids_of(DbType::Clothing);
+    let mut same = 0;
+    for id in &ids {
+        let bytes = s.read_typed(DbType::Clothing, *id).unwrap();
+        let table = ClothingTable::decode_payload(*id, &bytes).unwrap();
+        let out = table.encode().unwrap();
+        assert_eq!(out.len(), bytes.len(), "{id:?}");
+        assert_eq!(ClothingTable::decode_payload(*id, &out).unwrap(), table);
+        same += usize::from(out == bytes);
+    }
+    assert_eq!((ids.len(), same), (1_917, 834));
 }
 
 #[test]
@@ -474,10 +511,28 @@ fn the_later_spell_sets_and_levels_are_refused_for_the_older_files() {
     );
 }
 
+/// In its own record's order a table is written to the bytes it was read from.
+#[test]
+fn every_motion_table_in_its_records_order_encodes_back_to_its_own_bytes() {
+    let s = store();
+    let n = round_trip(
+        &s.ids_of(DbType::MTable),
+        |id| s.read_typed(DbType::MTable, id).unwrap(),
+        |id, b| {
+            let order = MotionTable::order(b).unwrap();
+            MotionTable::decode_payload(id, b)
+                .unwrap()
+                .encode_for(EraId::Eor, &order)
+                .unwrap()
+        },
+    );
+    assert_eq!(n, 436);
+}
+
 #[test]
 fn every_motion_table_written_again_reads_back_the_same() {
-    // A retail table keeps its keyed tables in hash order, written here in key order, so the
-    // check is on what the record says, not its bytes.
+    // A retail record lists its keyed entries in its author's order, written here in key order, so
+    // the check is on what the record says, not its bytes.
     let s = store();
     let ids = s.ids_of(DbType::MTable);
     let mut differ = Vec::new();

@@ -33,9 +33,7 @@
 pub use dereth_pack::world::{land_steps, LAND_CELL, LAND_SPACINGS};
 pub use dereth_primitives::EraId;
 
-/// Where new weenie class ids start unless the world says: above every class id of the
-/// end-of-retail world database (its highest is 90,273).
-pub const DEFAULT_WCID_START: u32 = 100_000;
+pub use crate::symbol::DEFAULT_WCID_START;
 
 /// A world, read.
 pub type World = dereth_pack::World<crate::dialect::Ac1>;

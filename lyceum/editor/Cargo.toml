@@ -13,9 +13,9 @@ autotests = false
 # builds and its plain modules (the camera, the gizmos, the panels, the script) still test.
 [features]
 default = ["vulkan", "d3d12", "wgpu"]
-vulkan = ["dereth-render/vulkan", "dereth-scene/vulkan", "dereth-client-shell/vulkan"]
-wgpu = ["dereth-render/wgpu", "dereth-scene/wgpu", "dereth-client-shell/wgpu"]
-d3d12 = ["dereth-render/d3d12", "dereth-scene/d3d12", "dereth-client-shell/d3d12"]
+vulkan = ["dereth-render/vulkan", "dereth-scene/vulkan", "dereth-client-shell/vulkan", "lyceum-looks/vulkan"]
+wgpu = ["dereth-render/wgpu", "dereth-scene/wgpu", "dereth-client-shell/wgpu", "lyceum-looks/wgpu"]
+d3d12 = ["dereth-render/d3d12", "dereth-scene/d3d12", "dereth-client-shell/d3d12", "lyceum-looks/d3d12"]
 # Tier switch only: no code is gated on it. It selects the `gpu` test binary, which opens the
 # retail dats under $DERETH_TEST_DAT_DIR and a device, and the `cpu` tests that read the dats.
 retail-dats = []
@@ -25,6 +25,14 @@ live-server-tests = ["retail-dats"]
 [dependencies]
 # The editing logic: the edit session, its operations and saves, the brushes and the picks.
 lyceum-foundry.workspace = true
+# What a look is chosen from, how a body moves, and pictures of either, drawn off screen.
+lyceum-looks.workspace = true
+# A world's months, open in the workspace, the window that is in, and what a world says of itself.
+lyceum-desk.workspace = true
+lyceum-window.workspace = true
+lyceum-annals.workspace = true
+# A month played, and the talk with a server that both ways of playing share.
+lyceum-play.workspace = true
 # The free camera the world builders share.
 dereth-builder.workspace = true
 # The world the runtime simulates and the scene draws, and the device under it.

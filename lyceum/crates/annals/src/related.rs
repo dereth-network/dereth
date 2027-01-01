@@ -47,13 +47,17 @@ pub fn related(view: &View<'_>, refs: &Refs, work: &Work, sum: &Sum) -> Vec<Rela
         let Some(at) = view.annals.layer(&act.month) else {
             continue;
         };
-        let done: BTreeSet<ItemId> = sum.acts[n].iter().map(|p| p.changed.item).collect();
+        // What the world has already as the rule makes it isn't left alone.
+        let done = sum.acts[n].iter().map(|p| p.changed.item);
+        let done: BTreeSet<ItemId> = done.chain(sum.there[n].iter().copied()).collect();
         let (mut items, mut but) = (BTreeSet::new(), 0);
         each_rule(&act.what, &mut |rule| {
             let Ok(ask) = Ask::read(&rule.of, &view.annals.schema) else {
                 return;
             };
-            for item in ask.find(view, at) {
+            // One that was asked of some things only is about no others.
+            let asked = |i: &ItemId| rule.only.is_empty() || rule.only.contains(view.item_name(*i));
+            for item in ask.find(view, at).into_iter().filter(asked) {
                 if !done.contains(&item) && items.insert(item) {
                     but += usize::from(rule.but.contains(view.item_name(item)));
                 }

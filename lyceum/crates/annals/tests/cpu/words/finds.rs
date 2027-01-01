@@ -67,7 +67,7 @@ fn what_a_question_leaves_out_for_nothing_is_told() {
 
 #[test]
 fn a_question_finds_what_looking_at_every_item_does() {
-    let mut some = [0_usize; 14];
+    let mut some = [0_usize; 15];
     for seed in 1..=60 {
         let s = Scratch::new("find");
         toy::world_of(seed, 6, &s, false);
@@ -82,7 +82,7 @@ fn a_question_finds_what_looking_at_every_item_does() {
             // What each question is, and whether an item as it stands is an answer to it.
             type Is<'a> = Box<dyn Fn(&str, &State) -> bool + 'a>;
             let int = |s: &State, f: &str| text(&a, s, f).and_then(|t| t.parse::<i64>().ok());
-            let asks: [(&str, Is<'_>); 12] = [
+            let asks: [(&str, Is<'_>); 13] = [
                 ("kind:thing,spot", Box::new(|_, _| true)),
                 (
                     "kind:thing a = 1, 2",
@@ -131,6 +131,12 @@ fn a_question_finds_what_looking_at_every_item_does() {
                         n.starts_with("thing") && int(s, "id").is_some_and(|v| (2..=4).contains(&v))
                     }),
                 ),
+                (
+                    "thing 2, 3,Thing 99 -a=1",
+                    Box::new(|n, s| {
+                        (n == "thing 2" || n == "thing 3") && int(s, "int.a") != Some(1)
+                    }),
+                ),
                 ("class:1", Box::new(|_, s| int(s, "class") == Some(1))),
                 (
                     "\"name 1\"",
@@ -163,7 +169,7 @@ fn a_question_finds_what_looking_at_every_item_does() {
                     "seed {seed}, {at}: {name}"
                 );
             }
-            for (i, when) in [(12, When::New), (13, When::Later)] {
+            for (i, when) in [(13, When::New), (14, When::Later)] {
                 let question = format!("is:{}", when.word());
                 let want: BTreeSet<String> = all(&a)
                     .into_iter()

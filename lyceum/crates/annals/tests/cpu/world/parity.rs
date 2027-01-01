@@ -162,6 +162,7 @@ fn alike(seed: u64) -> Vec<(usize, String)> {
     found
 }
 
+/// Behaviour: edit-content.months.a-month-reads-as-the-world-is-built
 #[test]
 fn the_annals_say_of_any_world_what_its_fold_says() {
     const THREADS: u64 = 8;

@@ -18,12 +18,12 @@ use crate::changes::works::{at, rule, set};
 use crate::scratch::Scratch;
 use crate::words::names::SCHEMA;
 
-const MONTH: &str = "2001-01-a";
+pub(super) const MONTH: &str = "2001-01-a";
 const A: usize = 1;
 
 /// A world of ten bows and a smith; two bows and the smith stand in one landblock, two swords
 /// alone in another, and two more bows with a sword in a third.
-fn world() -> (Scratch, Annals) {
+pub(super) fn world() -> (Scratch, Annals) {
     let s = Scratch::new("reviews");
     s.put(
         "world.toml",
@@ -68,12 +68,12 @@ fn world() -> (Scratch, Annals) {
     s.put(&format!("patches/{MONTH}/packs/rows/rows.toml"), "");
     let schema = Schema::of_text(SCHEMA).unwrap();
     let lineage = lyceum_annals::repository::lineage(&s.path().join("world.toml")).unwrap();
-    let a = Annals::open(&lineage, schema, None, &|_: &LayerDef| Err(String::new())).unwrap();
+    let a = Annals::open(&lineage, schema, None, &|_: &LayerDef| Err("none".into())).unwrap();
     assert!(a.problems.is_empty(), "{:?}", a.problems);
     (s, a)
 }
 
-fn does(a: &Annals, whats: Vec<What>) -> Work {
+pub(super) fn does(a: &Annals, whats: Vec<What>) -> Work {
     let mut w = Work::by("someone");
     for what in whats {
         let act = at(MONTH, what);
@@ -249,7 +249,7 @@ fn what_a_rule_leaves_and_what_names_something_changed_is_told() {
     assert_eq!(named("class").len(), 4);
 }
 
-fn verdict(say: Say, why: &str, things: &[&str], field: Option<&str>) -> Verdict {
+pub(super) fn verdict(say: Say, why: &str, things: &[&str], field: Option<&str>) -> Verdict {
     Verdict {
         say,
         why: why.to_owned(),
@@ -317,42 +317,52 @@ fn an_answer_says_what_was_taken_left_asked_and_made_something_else() {
     let answer = Answer::of(sent, &view, &w, &Home::default());
     assert_eq!(
         answer.counts().said(),
-        "1 change taken, 1 left, 1 not looked at yet, 1 in part (2 things left, 1 in part), \
-         2 things taken as something else"
+        "1 change accepted, 1 rejected, 1 not reviewed yet, 1 partly accepted (2 entries \
+         rejected, 1 partly accepted), 2 entries accepted with edits, 1 question asked"
     );
+    // Nothing else waits, and that does.
+    let mut waits = answer.clone();
+    waits.acts.retain(|a| a.say.is_some());
+    assert_eq!(waits.counts().things.unsaid, 0);
+    assert!(!waits.counts().is_over());
+    waits
+        .acts
+        .iter_mut()
+        .for_each(|a| a.but.retain(|o| o.say != Say::Ask));
+    assert!(waits.counts().is_over(), "{}", waits.counts().said());
     let text = answer.markdown();
     assert_eq!(
         text.lines().skip(2).collect::<Vec<_>>().join("\n"),
         "\
-To revision 2: 1 change taken, 1 left, 1 not looked at yet, 1 in part (2 things left, 1 in part), \
-2 things taken as something else.
+Version 2: 1 change accepted, 1 rejected, 1 not reviewed yet, 1 partly accepted \
+(2 entries rejected, 1 partly accepted), 2 entries accepted with edits, 1 question asked.
 
 Thank you!
 
 ## 1. B + 5
 
-Taken (8 things in 2001-01-a)
-- left: Bow 7 (thing 7), Bow 8 (thing 8): It is strong enough.
-- asked: Bow 1 (thing 1), Int: b: Was it?
+5 entries accepted, 2 rejected, 1 partly accepted, in January 2001 (2001-01-a)
+- Rejected: Bow 7 (thing 7), Bow 8 (thing 8): It is strong enough.
+- Asked about: Bow 1 (thing 1), Int: b: Was it?
 
-## 2. Hammer (thing 40), new
+## 2. Hammer (thing 40) added
 
-Taken (1 thing in 2001-01-a)
+Accepted: 1 entry, in January 2001 (2001-01-a)
 
-## 3. Sword 9 (thing 9), taken out
+## 3. Sword 9 (thing 9) removed
 
-Left (1 thing in 2001-01-a): A smith still sells it.
+Rejected: 1 entry, in January 2001 (2001-01-a): A smith still sells it.
 
 ## 4. Sword 10 (thing 10): `Price`
 
-Not looked at yet (1 thing in 2001-01-a)
+Not reviewed yet: 1 entry, in January 2001 (2001-01-a)
 
-## Taken as something else
+## Accepted with edits
 
-- Hammer (thing 40), Int: b: 4, sent as 3 (2001-01-a)
-- Bow 2 (thing 2), Int: b: 26, sent as 25 (2001-01-a)
+- Hammer (thing 40), Int: b: 4, sent as 3, in January 2001 (2001-01-a)
+- Bow 2 (thing 2), Int: b: 26, sent as 25, in January 2001 (2001-01-a)
 
-Also changed with it: Smith (thing 20).",
+Also changed by the reviewer: Smith (thing 20).",
         "{text}"
     );
 
@@ -365,7 +375,7 @@ Also changed with it: Smith (thing 20).",
     assert!(Answer::read(b"format = 1\n").is_ok());
     assert!(Answer::read(b"what = 1")
         .unwrap_err()
-        .contains("isn't an answer"));
+        .contains("isn't a review file"));
 
     // What goes in says what waits, what became something else, and whom it is by.
     let message = Told::of(&a, &w, &[], &[]).message(&about, Some(&answer));
@@ -374,7 +384,9 @@ Also changed with it: Smith (thing 20).",
         "\
 January 2001: Bows that hit
 
-Follow-up: Bow 1 (thing 1), Int: b waits: Was it?
+Not included: Bow 7 (thing 7), Bow 8 (thing 8) of B + 5; Sword 9 (thing 9) removed.
+
+Follow-up: open question about Bow 1 (thing 1), Int: b: Was it?
 Follow-up: Hammer (thing 40), Int: b: 4, sent as 3
 Follow-up: Bow 2 (thing 2), Int: b: 26, sent as 25
 Co-authored-by: Ada"
@@ -387,9 +399,136 @@ Co-authored-by: Ada"
         .collect();
     w.judge(&a, &all);
     let answer = Answer::of(sent, &w.over(&a), &w, &Home::default());
-    assert_eq!(answer.counts().said(), "4 changes taken");
+    assert_eq!(answer.counts().said(), "4 changes accepted");
     assert_eq!(answer.follow_ups(), Vec::<String>::new());
     assert_eq!(a.layers[A].id, MONTH);
+}
+
+/// `work` as it was sent, with what it comes to in the world of `a`.
+fn answered(a: &Annals, theirs: &Work, now: &Work) -> Answer {
+    let (base, about) = (theirs.over(a), About::default());
+    let words = a.words().with(&base);
+    let sum = Sum::of(&base, theirs);
+    let sent = Sent {
+        about: &about,
+        view: &base,
+        words: &words,
+        work: theirs,
+        sum: &sum,
+    };
+    Answer::of(sent, &now.over(a), now, &Home::default())
+}
+
+#[test]
+fn what_a_later_change_makes_of_a_new_thing_is_that_ones() {
+    let (_s, a) = world();
+    let theirs = does(
+        &a,
+        vec![
+            What::Make {
+                item: "thing 30".to_owned(),
+                like: Some("thing 1".to_owned()),
+                fields: vec![crate::changes::works::turn("name", Some("Yew".into()))],
+            },
+            What::Rule(rule("of = 'int.b = 20'\ndo = [{ set = 'int.c', to = 5 }]")),
+            What::Rule(rule("of = 'name = Yew'\ndo = [{ set = 'int.b', to = 77 }]")),
+        ],
+    );
+    let view = theirs.over(&a);
+    let sum = Sum::of(&view, &theirs);
+    let thing = view.item("thing 30").unwrap();
+    let share = |n: usize| {
+        let of = sum.acts[n].iter().find(|p| p.changed.item == thing)?;
+        let read = |v: Option<lyceum_annals::store::ValueId>| v.map(|v| view.value(v).to_toml());
+        let fields = of.changed.fields.iter();
+        let fields = fields.map(|(f, was, now)| (view.name(*f), read(*was), read(*now)));
+        Some((of.changed.there, fields.collect::<Vec<_>>()))
+    };
+    assert_eq!(share(0), Some(((false, true), Vec::new())));
+    assert_eq!(share(1), None);
+    let turned = ("int.b", Some(10.into()), Some(77.into()));
+    assert_eq!(share(2), Some(((true, true), vec![turned])));
+    // It is counted, told and judged as any other.
+    let text = Told::of(&a, &theirs, &[], &[]).markdown(&About::default());
+    let last = text.split("\n## 3. ").nth(1).expect("the third change");
+    assert!(last.contains("(2001-01-a): 1 entry."), "{text}");
+    assert!(last.contains("77"), "{text}");
+    let mut now = theirs.clone();
+    now.receive();
+    let answer = answered(&a, &theirs, &now);
+    assert_eq!(
+        answer.acts.iter().map(|a| a.things).collect::<Vec<_>>(),
+        [1, 1, 1]
+    );
+    assert_eq!(answer.counts().acts.unsaid, 3);
+}
+
+#[test]
+fn a_change_that_leaves_a_name_the_server_needs_without_its_thing_is_told_so() {
+    let (_s, a) = world();
+    let checked = |w: &Work| {
+        let told = Told::of(&a, w, &[], &[]);
+        (told.refused(), told.markdown(&About::default()))
+    };
+    let heading = "Errors that stop the server from loading";
+    // The smith sells the thing, and it stands in two places.
+    let gone = does(&a, vec![out("thing 9")]);
+    let (n, text) = checked(&gone);
+    assert_eq!(n, 3, "{text}");
+    assert!(text.contains(heading), "{text}");
+    // With what named it gone too, nothing is refused.
+    let rest = ["thing 20", "spot 0x0003", "spot 0x0004", "spot 0x0008"].map(out);
+    let gone = does(&a, [out("thing 9")].into_iter().chain(rest).collect());
+    let (n, text) = checked(&gone);
+    assert_eq!((n, text.contains(heading)), (0, false), "{text}");
+    // Something that the server does without isn't there.
+    let odd = does(&a, vec![set("thing 1", &[("like", Some("77"))])]);
+    let (n, text) = checked(&odd);
+    assert_eq!((n, text.contains("Warnings")), (0, true), "{text}");
+}
+
+#[test]
+fn a_change_decided_thing_by_thing_is_decided() {
+    let (_s, a) = world();
+    let theirs = does(
+        &a,
+        vec![
+            set("thing 1", &[("int.b", Some("11"))]),
+            What::Rule(rule("of = 'int.c = 2'\ndo = [{ set = 'int.b', to = 5 }]")),
+            set("thing 1", &[("int.b", Some("12"))]),
+        ],
+    );
+    let mut w = theirs.clone();
+    w.receive();
+    let of = |say: Say, things: &[&str]| Verdict {
+        say,
+        things: things.iter().map(|t| (*t).to_owned()).collect(),
+        ..Verdict::default()
+    };
+    // The first does nothing, as the third says otherwise of all of it: nobody need say anything
+    // of that.
+    w.judge(&a, &[(1, of(Say::Take, &["thing 9", "thing 10"]))]);
+    w.judge(&a, &[(2, of(Say::Take, &["thing 1"]))]);
+    let answer = answered(&a, &theirs, &w);
+    assert!(answer.acts[0].is_idle(), "{:?}", answer.acts[0]);
+    let counts = answer.counts();
+    assert_eq!(
+        (counts.acts.taken, counts.acts.idle, counts.open),
+        (2, 1, 0)
+    );
+    assert_eq!(counts.said(), "2 changes accepted, 1 with no effect");
+    assert_eq!(answer.acts[1].said().0, "Accepted: 2 entries");
+    assert_eq!(Answer::read(&answer.file().unwrap()), Ok(answer));
+    // Of some taken and some left, it is in part.
+    w.judge(&a, &[(1, of(Say::Leave, &["thing 9"]))]);
+    let answer = answered(&a, &theirs, &w);
+    assert_eq!(answer.acts[1].one_say(), None);
+    assert_eq!(answer.counts().acts.part, 1);
+    // Without the third the first does something after all, and that is to be decided.
+    w.judge(&a, &[(2, of(Say::Leave, &["thing 1"]))]);
+    let answer = answered(&a, &theirs, &w);
+    assert!(!answer.acts[0].is_idle(), "{:?}", answer.acts[0]);
+    assert_eq!(answer.counts().open, 1);
 }
 
 #[test]
@@ -425,20 +564,20 @@ fn a_new_thing_is_told_by_what_it_was_made_like_and_what_it_is_had_from() {
     );
     let text = Told::of(&a, &w, &[], &[]).markdown(&About::default());
     let yew = "\
-- Yew Bow (thing 31): new, like Bow 3 (thing 3)
-  - `Name`: “Bow 3” becomes “Yew Bow”
-  - `Int: b`: 30 becomes 35
-  - `Int: c`: 1, removed
-  - had from Smith (thing 20)
+- Yew Bow (thing 31): added, copied from Bow 3 (thing 3)
+  - `Name`: “Bow 3” → “Yew Bow”
+  - `Int: b`: 30 → 35
+  - `Int: c`: 1 removed
+  - comes from Smith (thing 20)
 ";
     assert!(text.contains(yew), "{text}");
     let rock = "\
-- Rock (thing 32): new, like nothing there was
+- Rock (thing 32): added, created from scratch
   - `Name`: “Rock”
-  - nothing gives, sells, drops, makes or places it
+  - unused: nothing gives, sells, drops, crafts or places it
 ";
     assert!(text.contains(rock), "{text}");
-    let same = "Bow 4 (thing 33): new, like Bow 4 (thing 4)\n  - nothing is otherwise\n";
+    let same = "Bow 4 (thing 33): added, copied from Bow 4 (thing 4)\n  - no differences\n";
     assert!(text.contains(same), "{text}");
-    assert!(!text.contains("1 thing: new"), "{text}");
+    assert!(!text.contains("1 thing: added"), "{text}");
 }

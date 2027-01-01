@@ -65,7 +65,9 @@ const ui = {
   shutdownAt: {},          // per world: when a shutdown asked for from here ends, in ms
   folds: {},               // each folding section's state, by its id, once the person has opened or shut it
   confirmDelete: null,     // the world whose Delete world asks to be confirmed
-  lyceumDraft: null,       // { name, parent, era }: a new Lyceum world's form, until it is made
+  lyceumDraft: null,       // { name, parent, start, month, era }: a new Lyceum world's form, until it is made
+  lyMonths: null,          // the months of the Dereth here ({ world, months, eras }), or why they can't be read ({ world, why })
+  lyMaking: false,         // a new Lyceum world is being made
   lyFetching: null,        // the server world being fetched, until it is
   publishPick: {},         // per hosted world: the Lyceum (or Athenaeum) world chosen to publish to it ("" for another)
   athOpen: null,           // the Athenaeum world whose row is open
@@ -748,7 +750,7 @@ function serverRow(h) {
 }
 
 // What making a world's month is doing, in words.
-const MAKING = { looking: "Looking for the newest release", downloading: "Downloading", unpacking: "Unpacking", "backing-up": "Backing up its characters", building: "Making the world", checking: "Checking the world" };
+const MAKING = { looking: "Looking for the newest release", reading: "Reading the month", downloading: "Downloading", unpacking: "Unpacking", "backing-up": "Backing up its characters", building: "Making the world", checking: "Checking the world" };
 
 // A world whose month is being made: the step it is at, and the bytes of a download, painted again
 // in place as they come.
@@ -996,21 +998,24 @@ const othersAllowed = (s) => s.bind !== "127.0.0.1" && s.bind !== "::1";
 // same picker: the era as a button, then the month within it by a slider with an arrow at each
 // end. Only the months that can be hosted are there. What the one picked needs is shown under it.
 
-// Asks for the months, showing those read before meanwhile.
-async function readMonths() {
-  if (ui.months?.eras) startPick(); else ui.months = { reading: true };
+// Asks for the months of the world the open form is for, the person's own (`world`) or the official
+// one. The official one's that were read before are shown meanwhile; the person's own world may be
+// open at another month by now.
+async function readMonths(world = ui.serverDraft?.world?.path ?? null) {
+  if (!world && ui.months?.eras && ui.months.world === world) startPick(); else ui.months = { reading: true };
   render();
-  try { ui.months = await api("world_months"); } catch (e) { ui.months = { why: String(e) }; }
+  try { ui.months = { ...await api("world_months", { world }), world }; } catch (e) { ui.months = { why: String(e) }; }
   startPick();
   render();
 }
-// The new world's form starts on the first month of the last era.
+// The new world's form starts on the month the person's own world was last open at in Lyceum, or on
+// the first month of the last era.
 function startPick() {
   const draft = ui.serverDraft;
   if (!draft || !ui.months.eras || eraWith(draft.pick?.month)) return;
   const written = ui.months.eras.filter((e) => e.months.length);
-  draft.pick = { month: null };
-  pickMonth(draft.pick, written[written.length - 1]?.months[0]);
+  draft.pick = { month: null, world: draft.world?.path ?? null };
+  pickMonth(draft.pick, eraWith(ui.months.open) ? ui.months.open : written[written.length - 1]?.months[0]);
 }
 
 // A month picked, in a new world's form or in Settings: { id, to, month, last, needs, why }, with
@@ -1027,7 +1032,7 @@ async function pickMonth(pick, month) {
   Object.assign(pick, { month, last: { ...pick.last, [eraWith(month).name]: month }, needs: null, why: null });
   render();
   let said;
-  try { said = { needs: await api("month_needs", { month, id: pick.id ?? null }) }; } catch (e) { said = { why: String(e) }; }
+  try { said = { needs: await api("month_needs", { month, id: pick.id ?? null, world: pick.world ?? null }) }; } catch (e) { said = { why: String(e) }; }
   if (pick.month !== month) return;
   Object.assign(pick, said);
   render();
@@ -1084,7 +1089,12 @@ function monthNeedsRow(pick) {
   else {
     // A month's old copies and pictures are one line: its own data files.
     const own = n.downloads.filter((d) => ["capture", "picture"].includes(d.kind));
-    const parts = n.downloads.filter((d) => !own.includes(d)).map((d) => [d.what, d.bytes]);
+    const parts = [];
+    for (const { what, bytes } of n.downloads.filter((d) => !own.includes(d))) {
+      const same = parts.find((p) => p[0] === what);
+      if (same) same[1] = (same[1] ?? 0) + (bytes ?? 0);
+      else parts.push([what, bytes]);
+    }
     if (own.length) parts.push(["the month's data files", own.reduce((sum, d) => sum + (d.bytes ?? 0), 0)]);
     const list = parts.map(([what, bytes]) => `${what}${bytes ? ` (${bytesText(bytes)})` : ""}`).join(", ");
     const whole = parts.length > 1 ? bytesText(n.bytes) : "Nothing to download.";
@@ -1101,7 +1111,7 @@ const bytesText = (bytes) => (bytes >= 1073741824 ? gb(bytes) : mb(bytes));
 async function readMoves(id) {
   const move = { id, moves: null, why: null, pick: null, asking: false };
   ui.move = move;
-  await readMonths();
+  await readMonths(serverBy(id)?.world_release?.made_of?.world ?? null);
   if (ui.months.why) move.why = ui.months.why;
   else try { move.moves = await api("host_moves", { id }); } catch (e) { move.why = String(e); }
   render();
@@ -1132,14 +1142,14 @@ function monthRows(h, running, changed) {
 }
 
 // A new world plays its realm's Library's default data files and lets other players in.
-function newServerDraft() {
+function newServerDraft(called = "My world") {
   const game = realmGame();
   const dats = game === "auberean" ? defaultAc2Set()?.path ?? librarySets("auberean")[0]?.path ?? ""
     : defaultDats() ?? librarySets("modern")[0]?.path ?? "";
   // Named after the worlds of its own game: the other game's worlds are another list.
   const names = new Set((ui.snap.hosts ?? []).filter((h) => (h.game ?? "dereth") === game).map((h) => h.settings.name));
-  let name = "My world";
-  for (let n = 2; names.has(name); n += 1) name = `My world ${n}`;
+  let name = called;
+  for (let n = 2; names.has(name); n += 1) name = `${called} ${n}`;
   return { settings: { name, dats, bind: "0.0.0.0", accounts: true, era: "eor", ...freePorts(game) } };
 }
 
@@ -1165,17 +1175,19 @@ function datsField(id, s, locked, game = "dereth") {
 // What a new world asks: its name, an Empyrean world's month, its game data, its port, and two
 // choices, laid out as its Settings lay them out, and what its month needs downloaded. While the
 // months can't be read it asks its era, and says why.
-function newWorldFields(s, game = "dereth", pick = null) {
+function newWorldFields(s, game = "dereth", pick = null, own = null) {
   const months = game === "dereth" ? ui.months : null;
   const dats = formRow("new-dats", "GAME DATA", datsField("new-dats", s, false, game));
   const eras = ui.snap.eras.filter((e) => e.offered).map((e) => `<option value="${esc(e.name)}" ${s.era === e.name ? "selected" : ""}>${esc(e.label)}</option>`).join("");
   const plays = pick?.month ? monthPicker(pick) + monthDataRow(pick.needs?.dats, pick.needs ? `${pick.needs.data_files}, downloaded with it` : "")
     : months?.reading ? `<p class="month-picker reading muted">Reading the months…</p>`
+    : months && own ? `<p class="note warn">The months can't be read right now. ${esc(months.why ?? "")} <button class="btn mini-btn" data-act="months-again">Try again</button></p>`
     : months ? `${formRow("new-era", "ERA", `<select id="new-era" class="field" data-srv-field="era">${eras}</select>`)}
       <p class="note warn">The months can't be read right now. ${esc(months.why ?? "")} <button class="btn mini-btn" data-act="months-again">Try again</button></p>${dats}`
     : dats;
   return `<div class="form long-labels">
       ${formRow("new-name", "NAME", `<input id="new-name" class="field" data-srv-field="name" value="${esc(s.name)}">`)}
+      ${own ? `<span class="lab">MADE FROM</span><div class="plain" title="${esc(own.path)}">${esc(own.title)}, your own world</div>` : ""}
       ${plays}
       ${portRow("new-port", s, game)}
       ${checkRow("new-others", "ALLOW OTHER PLAYERS", "others", othersAllowed(s), { tip: TIP_OTHERS })}
@@ -1193,9 +1205,9 @@ function serverList() {
   // The other worlds the launcher finds on this computer are Asheron's Call's servers.
   const others = game === "dereth" ? ui.snap.local ?? [] : [];
   const draft = ui.serverDraft;
-  const waits = game === "dereth" && (draft?.pick ? !draft.pick.needs?.fits : !!ui.months?.reading);
+  const waits = game === "dereth" && (draft?.pick ? !draft.pick.needs?.fits : !!ui.months?.reading || !!draft?.world);
   const pending = draft
-    ? `<section class="panel pending"><header><h1>NEW WORLD</h1></header>${newWorldFields(draft.settings, game, draft.pick)}
+    ? `<section class="panel pending"><header><h1>NEW WORLD</h1></header>${newWorldFields(draft.settings, game, draft.pick, draft.world)}
       <div class="btns end" style="margin-top:12px"><button class="btn" data-act="srv-new-cancel">Cancel</button><button class="btn" data-act="srv-create" ${waits ? "disabled" : ""}>Make world</button></div></section>`
     : "";
   const rows = hosts.map(serverRow).join("")
@@ -1307,7 +1319,7 @@ function deleteRow(h, running) {
 // The world base a world plays, in words: the world release it follows, else ACE's world for its
 // era and the release it was made from (a Yalain world's, `Yalain` and the release of its world
 // database), its own world database, or nothing yet.
-const releaseName = (w) => (w.named ? `${esc(monthWords(w.named))} (${esc(w.release)})` : `${esc(w.name)} ${esc(w.release)}`);
+const releaseName = (w) => (w.made_of ? [w.made_of.title, w.named && monthWords(w.named)].filter(Boolean).map(esc).join(", ") : w.named ? `${esc(monthWords(w.named))} (${esc(w.release)})` : `${esc(w.name)} ${esc(w.release)}`);
 function worldBase(h) {
   const plays = h.plays ?? {};
   if (plays.database === "own") return `The world's own: <code>${esc(plays.pack)}</code>`;
@@ -1322,7 +1334,8 @@ function worldBase(h) {
 // world.toml, or (a Yalain world's) Athenaeum's, each its folder.
 function builderWorlds(h) {
   if (h.game === "auberean") return (ac2().worlds ?? []).map((w) => ({ path: w.path, name: worldName(`${w.path}/world.toml`) }));
-  return (comp("lyceum")?.worlds ?? []).map((w) => ({ path: w.path, name: worldName(w.path) }));
+  // One of months is hosted a month at a time, not published.
+  return (comp("lyceum")?.worlds ?? []).filter((w) => !w.months).map((w) => ({ path: w.path, name: worldName(w.path) }));
 }
 
 // The Lyceum world a world plays, or that it plays its world base unmodified; and the ways to
@@ -1333,6 +1346,13 @@ function lyceumBlock(h, running) {
   const builder = ath ? "Athenaeum" : "Lyceum";
   const p = h.publication;
   const lyceum = ath || ready("lyceum");
+  // A month of the person's own world takes what they changed since when they say so.
+  const of = h.world_release?.made_of;
+  if (of) {
+    const why = !lyceum ? "Download Lyceum first." : running ? "Stop the world first." : "Brings in what you have changed in your world since. Characters are kept.";
+    return `<div class="aligned"><div class="share-row"><span class="lab">MADE FROM</span><span title="${esc(of.world)}">${worldBase(h)}</span></div>
+      <div class="share-row"><button class="btn mini-btn" data-act="month-again" ${lyceum && !running && !h.busy ? "" : "disabled"} title="${esc(why)}">Make It Again</button><span class="muted small">With your changes since.</span></div></div>`;
+  }
   const busy = !!h.busy || (!ath && !!comp("lyceum")?.busy);
   const playing = p
     ? `${builder} world <b>${esc(p.key)}</b>${p.revision ? ` version <b>${p.revision}</b>` : ""}`
@@ -1390,7 +1410,7 @@ function serverPage() {
           ${offered ? `<p class="small warn">${server} ${esc(u.version)} is out. It is under Advanced.</p>` : ""}
           ${fold(`fold-connect-${h.id}`, "CONNECT", connectBlock({ kind: "host", id: h.id, name: h.settings.name, port: h.settings.port, bind: h.settings.bind, game: h.game }), true)}
           ${fold(`fold-console-${h.id}`, "CONSOLE", consoleBlock({ kind: "host", id: h.id, game: h.game, logs: h.logs, commands: h.status.phase === "running", exportable: true, empty: `Nothing yet. ${server}'s output shows here while the world runs.` }), true)}
-          ${fold(`fold-lyceum-${h.id}`, empyrean ? "LYCEUM" : "ATHENAEUM", lyceumBlock(h, running), !!h.publication)}
+          ${fold(`fold-lyceum-${h.id}`, empyrean ? "LYCEUM" : "ATHENAEUM", lyceumBlock(h, running), !!h.publication || !!h.world_release?.made_of)}
           ${fold(`fold-advanced-${h.id}`, "ADVANCED", advanced, !!offered)}
         </div>
       </section>
@@ -1449,9 +1469,11 @@ function editCopy(h) {
   return s;
 }
 
-// The form for a new world, an Empyrean one's on a month.
-function newWorld() {
-  ui.serverDraft = newServerDraft();
+// The form for a new world, an Empyrean one's on a month: of the person's own world `own`, when
+// that is what is hosted ({ path, title }), which is also what it is called at first.
+function newWorld(own = null) {
+  ui.serverDraft = newServerDraft(own?.title);
+  ui.serverDraft.world = own;
   if (realmGame() === "dereth") return readMonths();
   render();
 }
@@ -1689,19 +1711,27 @@ function factsText(facts) {
 // The servers a Lyceum world is exported for.
 const EXPORT_TARGETS = [["empyrean", "Empyrean"], ["ace", "ACE"], ["gdle", "GDLE"]];
 
-// A Lyceum world's row: its name with where it is under it, and Open; opened, what it changes,
+// The ways to edit world `w`: its content, and its land and dungeons, each where it can be.
+function editButtons(w, on, why = "") {
+  const button = (edit, label, does) => `<button class="btn" data-lyceum-world="${esc(w.path)}" data-edit="${edit}" ${on ? "" : "disabled"} title="${esc(why || does)}">${label}</button>`;
+  return (w.content ? button("content", "Edit Content", "Creatures, items, quests and where they are") : "")
+    + (w.land ? button("land", "Edit Land &amp; Dungeons", "The land, buildings and dungeons") : "");
+}
+
+// A Lyceum world's row: its name with where it is under it, and the ways to edit it; opened, what it changes,
 // and the ways to export it and to publish it to a world you host.
 function lyceumRow(w, on, busy) {
   const c = comp("lyceum");
   const open = ui.lyOpen === w.path;
+  const updating = c?.world_work?.world === w.path;
   // A Lyceum world is published to the Empyrean worlds you host.
   const hosts = (ui.snap.hosts ?? []).filter((h) => (h.game ?? "dereth") === "dereth");
-  const btns = `<button class="btn" data-lyceum-world="${esc(w.path)}" ${on && !busy ? "" : "disabled"}>Open</button>
+  const btns = `${editButtons(w, on && !busy && !updating, updating ? "This world is being updated." : "")}
     ${w.fetched ? `<button class="btn" data-ly-update="${esc(w.path)}" ${!busy && !c?.running && !c?.world_work ? "" : "disabled"} title="Update to the latest official world version.">Update</button>` : ""}
     ${w.outdated ? `<button class="btn" data-lyceum-upgrade="${esc(w.path)}" ${on && !busy && !c.running ? "" : "disabled"} title="Bring the world's files up to this Lyceum's format, keeping a backup">Upgrade</button>` : ""}`;
   const row = `<div class="row ly-row" data-ly-row="${esc(w.path)}"><span class="fold-mark">${open ? "▾" : "▸"}</span>
-      <div class="grow"><div class="name">${esc(worldName(w.path))}</div><div class="sub" title="${esc(w.path)}">${esc(w.fetched ?? parentOf(w.path))}</div>
-      ${w.outdated ? `<div class="sub warn">Its files are from an older Lyceum.</div>` : ""}
+      <div class="grow"><div class="name">${esc((w.months && w.title) || worldName(w.path))}</div><div class="sub" title="${esc(w.path)}">${esc(w.fetched ?? (w.begins ? `Starts from ${w.begins}` : parentOf(w.path)))}</div>
+      ${w.outdated ? `<div class="sub warn">Its files are in an earlier format.</div>` : ""}
       ${lyceumUpdateAsk(w)}${worldWork(w.path)}</div>
       <div class="btns">${btns}</div></div>`;
   if (!open) return row;
@@ -1711,6 +1741,16 @@ function lyceumRow(w, on, busy) {
   const host = hosts.find((h) => h.id === hostId);
   const hostOpts = hosts.map((h) => `<option value="${esc(h.id)}" ${h.id === hostId ? "selected" : ""}>${esc(h.settings.name)}</option>`).join("");
   const publishWhy = !hosts.length ? "Make a world in Empyrean first." : host && isRunning(host) ? `Stop ${host.settings.name} first.` : "";
+  // A world of months is opened, changed and sent on in Lyceum, and hosted a month at a time: it is
+  // neither exported nor published.
+  if (w.months) {
+    const why = !ready("empyrean") ? "Download Empyrean first." : !on ? "Download Lyceum first." : w.begins ? "Host it, with your changes." : "Host a month of it, with your changes.";
+    return `<div class="ly-world open">${row}<div class="ly-detail" data-stop>
+      ${w.begins ? `<p class="small muted">${esc(parentOf(w.path))}</p>` : ""}
+      ${w.made_from ? `<div class="strip"><span><b>MADE FROM</b>Dereth ${esc(w.made_from)}</span></div>` : ""}
+      <div class="ly-actions"><div class="share-row"><button class="btn mini-btn" data-act="ly-host" data-path="${esc(w.path)}" ${on && ready("empyrean") ? "" : "disabled"} title="${esc(why)}">Host This</button></div>
+      ${lyceumDeleteRow(w, busy, c?.running)}</div></div></div>`;
+  }
   const facts = [["ERA", eraLabel(w.era) ?? w.era], ["SAVED", w.saved ? dateOf(w.saved) : "never"]];
   const detail = `<div class="ly-detail" data-stop>
       <div class="strip">${facts.map(([k, v]) => `<span><b>${k}</b>${esc(v)}</span>`).join("")}</div>
@@ -1741,13 +1781,76 @@ async function updateLyceumWorld(world, overwrite) {
   if (r?.said) toast(r.said);
 }
 
+// What deleting a world does to the worlds that start from it, by their names.
+function startsText(starts) {
+  if (!starts.length) return "";
+  const names = starts.length === 1 ? starts[0] : `${starts.slice(0, -1).join(", ")} and ${starts[starts.length - 1]}`;
+  return ` ${names} ${starts.length === 1 ? "starts" : "start"} from it and can't be opened without it.`;
+}
+
 // A Lyceum world's Delete, confirmed in place.
 function lyceumDeleteRow(w, busy, running) {
   if (ui.lyDelete === w.path) {
-    return `<div class="share-row confirm"><span class="warn">Delete the Lyceum world ${esc(worldName(w.path))}?</span>
+    return `<div class="share-row confirm"><span class="warn">Delete the Lyceum world ${esc(worldName(w.path))}?${esc(startsText(w.starts))}</span>
       <button class="btn mini-btn" data-ly-delete="${esc(w.path)}">Delete</button><button class="btn mini-btn" data-act="ly-delete-cancel">Cancel</button></div>`;
   }
   return `<div class="share-row"><button class="btn mini-btn" data-ly-confirm-delete="${esc(w.path)}" ${busy || running ? "disabled" : ""} title="${running ? "Cannot delete while Lyceum is open" : ""}">Delete</button></div>`;
+}
+
+// What Dereth's files take.
+const DERETH_SIZE = "About 160 MB to download, and 740 MB on the disk";
+
+// What a new world can start from: a month of Dereth, New Dereth, or nothing.
+const starts = () => [
+  ["month", "A Month of Dereth", "The game as it was that month. Change its creatures, items and quests."],
+  ...(ui.snap.new_dereth ? [["newdereth", "New Dereth", "All of it. Change its land and dungeons too."]] : []),
+  ["empty", "Empty World", "The game's own land, with only what you put there."],
+];
+
+// A new Lyceum world's form, as it opens.
+const lyceumDraft = (start) => ({ name: "", parent: null, start, month: "", era: "eor" });
+
+// The new world's rows on what it starts from, and what that asks: which month, or which era's land.
+function startRows(d) {
+  if (d.start === "copy") return `<span class="lab">START FROM</span><div class="plain">All of Dereth's months, copied (740 MB)</div>`;
+  const cards = starts().map(([v, name, says]) => `<button type="button" id="ly-start-${v}" class="${d.start === v ? "on" : ""}" data-ly-start="${v}" aria-pressed="${d.start === v}"><b>${name}</b><span>${says}</span></button>`).join("");
+  let more = "";
+  if (d.start === "month") {
+    more = `<label class="lab" for="ly-month">MONTH</label>${ui.snap.dereth_here ? monthList(d) : derethNeeded()}`;
+  } else if (d.start === "empty") {
+    const eras = [["eor", "End of Retail"], ["infiltration", "Infiltration"]].map(([v, l]) => `<option value="${v}" ${d.era === v ? "selected" : ""}>${l}</option>`).join("");
+    more = `<label class="lab" for="ly-era">LAND</label><select id="ly-era" class="field" data-ly-field="era" style="max-width:260px">${eras}</select>`;
+  }
+  return `<span class="lab">START FROM</span><div class="era-cards start-cards" role="group" aria-label="Start from">${cards}</div>${more}`;
+}
+
+// Dereth's months by name, in the eras players know them by.
+function monthList(d) {
+  const m = ui.lyMonths;
+  if (m?.why) return `<div class="plain bad">${esc(m.why)}</div>`;
+  if (!m?.eras) return `<div class="plain muted">Reading the months…</div>`;
+  const said = (id) => { const x = m.months.find((y) => y.id === id); return `${x.when}${x.title ? `, ${x.title}` : ""}`; };
+  const groups = m.eras.filter((e) => e.months.length).map((e) => `<optgroup label="${esc(e.name)}">${e.months.map((id) => `<option value="${esc(id)}" ${id === d.month ? "selected" : ""}>${esc(said(id))}</option>`).join("")}</optgroup>`).join("");
+  return `<select id="ly-month" class="field" data-ly-field="month" style="max-width:420px"><option value="" ${d.month ? "" : "selected"} disabled>Choose a month</option>${groups}</select>`;
+}
+
+// A month needs Dereth's files: the way to get them, and how far that has got.
+function derethNeeded() {
+  const working = comp("lyceum")?.world_work;
+  const how = worldWork("Dereth");
+  return how ? `<div>${how}</div>`
+    : `<div class="pair"><span class="small">Dereth isn't on this computer yet. ${DERETH_SIZE}.</span><button class="btn" data-act="dereth-get" ${working ? "disabled" : ""}>Download</button></div>`;
+}
+
+// Read the months of the Dereth here for the new world's form, once for each Dereth.
+async function readLyMonths() {
+  const here = ui.snap.dereth_here;
+  if (!here || ui.lyMonths?.world === here.world) return;
+  ui.lyMonths = { world: here.world };
+  let said;
+  try { said = await api("dereth_months"); } catch (e) { said = { why: String(e) }; }
+  ui.lyMonths = { ...said, world: here.world };
+  render();
 }
 
 function makePage() {
@@ -1766,29 +1869,35 @@ function makePage() {
   const others = elsewhere.length
     ? `<h2>OTHER WORLDS</h2><div class="list">${elsewhere.map((w) => lyceumRow(w, on, busy)).join("")}</div>` : "";
   // The official worlds to fetch: those not in the folder for worlds yet.
-  const toFetch = (c?.offered ?? []).filter((o) => !worlds.some((w) => w.home && worldName(w.path) === o.folder));
+  // Dereth itself is kept in the Library, where it is opened as it is, copied, and worlds start from it.
+  const toCopy = (c?.offered ?? []).filter((o) => o.copied);
+  const here = ui.snap.dereth_here;
+  const free = !busy && !c?.world_work;
+  const copyRows = toCopy.map((o) => `<div class="row"><div class="grow"><div class="name">${esc(o.name)}</div>
+      <div class="sub about" ${here ? `title="${esc(here.world)}"` : ""}>${esc(here ? here.version : o.about)}</div>${worldWork(o.name)}</div>
+      <div class="btns">${here ? `${editButtons({ path: here.world, content: true }, on && free)}
+        <button class="btn" data-act="dereth-get" ${free ? "" : "disabled"} title="Update to the latest official world version.">Update</button>`
+        : `<button class="btn" data-act="dereth-get" ${on && free ? "" : "disabled"} title="${DERETH_SIZE}">Download</button>`}
+        <button class="btn" data-act="ly-copy" ${on && free ? "" : "disabled"} title="Copy all of its months into a world of your own">Make Your Own</button></div></div>`).join("");
+  const toFetch = (c?.offered ?? []).filter((o) => !o.copied && !worlds.some((w) => w.home && worldName(w.path) === o.folder));
   const fetchRows = toFetch.map((o) => `<div class="row"><div class="grow"><div class="name">${esc(o.name)}</div>
-      <div class="sub">${esc(o.about)}</div>${worldWork(o.name)}</div>
-      <div class="btns"><button class="btn" data-ly-fetch="${esc(o.name)}" ${on && !busy && c?.home && ui.lyFetching !== o.name ? "" : "disabled"}>${ui.lyFetching === o.name ? "Fetching…" : "Fetch"}</button></div></div>`).join("");
-  const officialRows = official.map((w) => lyceumRow(w, on, busy)).join("") + fetchRows;
+      <div class="sub about">${esc(o.about)}</div>${worldWork(o.name)}</div>
+      <div class="btns"><button class="btn" data-ly-fetch="${esc(o.name)}" ${on && !busy && c?.home && ui.lyFetching !== o.name ? "" : "disabled"}>${ui.lyFetching === o.name ? "Downloading…" : "Download"}</button></div></div>`).join("");
+  const officialRows = copyRows + official.map((w) => lyceumRow(w, on, busy)).join("") + fetchRows;
   const fetchable = officialRows ? `<h2>OFFICIAL WORLDS</h2><div class="list">${officialRows}</div>` : "";
   let pending = "";
   const d = ui.lyceumDraft;
   if (d) {
-    const folder = folderName(d.name);
     const where = d.parent ?? c?.home ?? "";
-    const eras = [["eor", "End of Retail"], ["infiltration", "Infiltration"]]
-      .concat(ui.snap.new_dereth ? [["newdereth", "New Dereth"]] : [])
-      .map(([v, l]) => `<option value="${v}" ${(d.era ?? "eor") === v ? "selected" : ""}>${l}</option>`).join("");
+    const ok = folderName(d.name) && !busy && !c?.world_work && !ui.lyMaking && (d.start !== "month" || d.month);
     pending = `<section class="panel pending"><header><h1>NEW WORLD</h1></header>
       <div class="form">
         <label class="lab" for="ly-name">NAME</label><input id="ly-name" class="field" data-ly-field="name" value="${esc(d.name)}">
+        ${startRows(d)}
         <label class="lab" for="ly-parent">FOLDER</label>
         <div class="pair"><input id="ly-parent" class="field" data-ly-field="parent" value="${esc(where)}"><button class="btn" data-act="ly-parent">Choose</button></div>
-        <label class="lab" for="ly-era">ERA</label>
-        <select id="ly-era" class="field" data-ly-field="era" style="max-width:260px">${eras}</select>
       </div>
-      <div class="btns end" style="margin-top:12px"><button class="btn" data-act="ly-cancel">Cancel</button><button class="btn" data-act="ly-create" ${folder && !busy ? "" : "disabled"}>Start Building</button></div></section>`;
+      <div class="btns end" style="margin-top:12px"><button class="btn" data-act="ly-cancel">Cancel</button><button class="btn" data-act="ly-create" ${ok ? "" : "disabled"}>${ui.lyMaking ? "Making…" : "Start Building"}</button></div></section>`;
   }
   // What the last action said (an upgrade's or an export's result), but not that the download is
   // ready, which the program's line already shows.
@@ -2916,14 +3025,14 @@ function downloadSaid(s) {
 }
 
 // A kind's buttons under its sets, right-aligned: Add Folder, and Download for each set on offer
-// of that kind. Under them, in line, the explainer a Download folds out, or how its download goes.
+// of that kind that wasn't downloaded yet. Under them, in line, the explainer a Download folds out, or how its download goes.
 // `game` is the Library Add Folder adds to, when it is not the realm's; `plain` says Download
 // alone, not which set.
 function setButtons(kind, { game = null, plain = false } = {}) {
   const offers = downloads().offers.filter((o) => o.kind === kind);
   const going = downloadGoing();
   const buttons = `<div class="btns end set-btns"><button class="btn" data-act="add-dats" ${game ? `data-game="${esc(game)}"` : ""}>${say("library.add", "Add Folder")}</button>`
-    + offers.map((o) => `<button class="btn" data-get-ask="${esc(o.id)}" title="${esc(mb(o.download))}" ${going ? "disabled" : ""}>Download${plain ? "" : ` ${esc(o.label)}`}</button>`).join("")
+    + offers.filter((o) => !o.held).map((o) => `<button class="btn" data-get-ask="${esc(o.id)}" title="${esc(mb(o.download))}" ${going ? "disabled" : ""}>Download${plain ? "" : ` ${esc(o.label)}`}</button>`).join("")
     + `</div>`;
   return buttons + setBelow(kind);
 }
@@ -2951,7 +3060,7 @@ function getBelow(offers, explain) {
   const going = downloadGoing();
   const s = downloads().status;
   const mine = s && offers.some((o) => o.id === s.id) ? s : null;
-  const asked = offers.find((o) => o.id === ui.libGet);
+  const asked = offers.find((o) => o.id === ui.libGet && !o.held);
   let below = "";
   if (mine) {
     const live = GETTING.includes(mine.stage);
@@ -3458,7 +3567,7 @@ async function saveInterface() {
 // ----- events -------------------------------------------------------------------------------------
 
 document.addEventListener("click", async (ev) => {
-  const t = ev.target.closest("[data-ath-open],[data-ath-export],[data-ath-publish],[data-ath-row],[data-ath-confirm-delete],[data-ath-delete],[data-srv-start],[data-srv-stop],[data-srv-prepare],[data-srv-prepare-ace],[data-month-era],[data-month-step],[data-month-cancel],[data-world-take],[data-world-cancel],[data-world-undo],[data-world-move],[data-srv-play],[data-srv-open],[data-srv-publish],[data-srv-republish],[data-srv-unpublish],[data-srv-service],[data-srv-config],[data-srv-folder],[data-srv-delete],[data-confirm-delete],[data-srv-export],[data-local-open],[data-local-start],[data-local-stop],[data-local-play],[data-local-forget],[data-reveal-local],[data-reveal-host],[data-copy],[data-copy-link],[data-check-outside],[data-allow-service],[data-send],[data-shutdown-cancel],[data-ly-row],[data-ly-export],[data-ly-publish],[data-ly-confirm-delete],[data-ly-delete],[data-srv-check],[data-srv-approve],[data-srv-cancel-update],[data-srv-rollback],[data-lyceum-world],[data-lyceum-upgrade],[data-ly-fetch],[data-ly-update],[data-get],[data-remove],[data-dismiss-update],[data-go],[data-act],[data-url],[data-home],[data-world],[data-filter],[data-unfav],[data-fav],[data-client],[data-default-set],[data-reset-set],[data-delete-set],[data-get-ask],[data-get-never],[data-get-start],[data-get-cancel],[data-get-clear],[data-remember],[data-forget-account],[data-play-account],[data-open-account],[data-show-password],[data-section],[data-open-world],[data-trash],[data-iface],[data-stop],[data-lib-fold],[data-art-row],[data-art-move],[data-art-update],[data-art-remove],[data-art-install],[data-art-source-remove],[data-plugin-install],[data-plugin-import],[data-plugin-update],[data-plugin-remove],[data-plugin-source-remove],[data-plugin-open],[data-plugin-folder-remove],[data-plugin-row],[data-plugin-fold],[data-realm-pick],[data-world-fav]");
+  const t = ev.target.closest("[data-ath-open],[data-ath-export],[data-ath-publish],[data-ath-row],[data-ath-confirm-delete],[data-ath-delete],[data-srv-start],[data-srv-stop],[data-srv-prepare],[data-srv-prepare-ace],[data-month-era],[data-month-step],[data-month-cancel],[data-world-take],[data-world-cancel],[data-world-undo],[data-world-move],[data-srv-play],[data-srv-open],[data-srv-publish],[data-srv-republish],[data-srv-unpublish],[data-srv-service],[data-srv-config],[data-srv-folder],[data-srv-delete],[data-confirm-delete],[data-srv-export],[data-local-open],[data-local-start],[data-local-stop],[data-local-play],[data-local-forget],[data-reveal-local],[data-reveal-host],[data-copy],[data-copy-link],[data-check-outside],[data-allow-service],[data-send],[data-shutdown-cancel],[data-ly-row],[data-ly-export],[data-ly-publish],[data-ly-confirm-delete],[data-ly-delete],[data-srv-check],[data-srv-approve],[data-srv-cancel-update],[data-srv-rollback],[data-lyceum-world],[data-ly-start],[data-lyceum-upgrade],[data-ly-fetch],[data-ly-update],[data-get],[data-remove],[data-dismiss-update],[data-go],[data-act],[data-url],[data-home],[data-world],[data-filter],[data-unfav],[data-fav],[data-client],[data-default-set],[data-reset-set],[data-delete-set],[data-get-ask],[data-get-never],[data-get-start],[data-get-cancel],[data-get-clear],[data-remember],[data-forget-account],[data-play-account],[data-open-account],[data-show-password],[data-section],[data-open-world],[data-trash],[data-iface],[data-stop],[data-lib-fold],[data-art-row],[data-art-move],[data-art-update],[data-art-remove],[data-art-install],[data-art-source-remove],[data-plugin-install],[data-plugin-import],[data-plugin-update],[data-plugin-remove],[data-plugin-source-remove],[data-plugin-open],[data-plugin-folder-remove],[data-plugin-row],[data-plugin-fold],[data-realm-pick],[data-world-fav]");
   if (!t) return;
   if (t.dataset.stop !== undefined && !ev.target.closest("[data-act]")) return;
   // A form's own submit button submits it (below).
@@ -3532,7 +3641,8 @@ document.addEventListener("click", async (ev) => {
   if (d.lyConfirmDelete) { ui.lyDelete = d.lyConfirmDelete; render(); return; }
   if (d.lyDelete) {
     ui.lyDelete = null;
-    await act("delete_lyceum_world", { world: d.lyDelete });
+    const told = (comp("lyceum")?.worlds ?? []).find((w) => w.path === d.lyDelete)?.starts ?? [];
+    await act("delete_lyceum_world", { world: d.lyDelete, told });
     if (!(comp("lyceum")?.worlds ?? []).some((w) => w.path === d.lyDelete)) { ui.lyOpen = null; render(); }
     return;
   }
@@ -3594,12 +3704,13 @@ document.addEventListener("click", async (ev) => {
   if (d.srvUnpublish) { await act("unpublish_host_world", { id: d.srvUnpublish }); return; }
   if (d.srvRepublish) { await act("publish_host_world", { id: d.srvRepublish, world: serverBy(d.srvRepublish)?.publication?.source ?? null }); return; }
   // Build a world.
-  if (d.lyceumWorld) { await act("open_lyceum", { world: d.lyceumWorld, dats: defaultDats(), classic: defaultClassicDats() }); return; }
+  if (d.lyStart && ui.lyceumDraft) { ui.lyceumDraft.start = d.lyStart; render(); readLyMonths(); return; }
+  if (d.lyceumWorld) { await act("open_lyceum", { world: d.lyceumWorld, edit: d.edit ?? null, dats: defaultDats(), classic: defaultClassicDats() }); return; }
   if (d.lyFetch) {
     ui.lyFetching = d.lyFetch; render();
     const world = await act("fetch_world_repository", { name: d.lyFetch });
     ui.lyFetching = null; render();
-    if (world) await act("open_lyceum", { world, dats: defaultDats(), classic: defaultClassicDats() });
+    if (world) await act("open_lyceum", { world, edit: null, dats: defaultDats(), classic: defaultClassicDats() });
     return;
   }
   if (d.lyUpdate) { await updateLyceumWorld(d.lyUpdate, d.overwrite === "1"); return; }
@@ -3705,6 +3816,8 @@ document.addEventListener("click", async (ev) => {
       await pickMonth(ui.move.pick, next);
       break;
     }
+    // Its steps and what comes of them are told at the top of the page.
+    case "month-again": document.querySelector("main .scroll")?.scrollTo(0, 0); await act("remake_host_month", { id: ui.serverId }); break;
     case "month-close": ui.move.pick = null; render(); break;
     case "month-ask": ui.move.asking = true; render(); break;
     case "month-keep": ui.move.asking = false; render(); break;
@@ -3726,25 +3839,46 @@ document.addEventListener("click", async (ev) => {
     case "delete-cancel": ui.confirmDelete = null; render(); break;
     case "ly-delete-cancel": ui.lyDelete = null; render(); break;
     case "ly-update-cancel": ui.lyUpdateAsk = null; render(); break;
-    case "ly-new": ui.lyceumDraft = { name: "", parent: null, era: "eor" }; render(); focusSoon("ly-name"); break;
+    case "ly-new": ui.lyceumDraft = lyceumDraft("month"); render(); focusSoon("ly-name"); readLyMonths(); break;
+    case "ly-copy": ui.lyceumDraft = lyceumDraft("copy"); render(); focusSoon("ly-name"); break;
+    case "dereth-get": {
+      const said = await act("fetch_dereth");
+      if (said) toast(said);
+      if (ui.lyceumDraft) readLyMonths();
+      break;
+    }
+    // The new world's form on the Empyrean page, for a month of this one.
+    case "ly-host": {
+      const w = comp("lyceum")?.worlds?.find((x) => x.path === d.path);
+      if (!w) break;
+      ui.screen = "server";
+      newWorld({ path: w.path, title: w.title ?? worldName(w.path) });
+      focusSoon("new-name");
+      break;
+    }
     case "ly-cancel": ui.lyceumDraft = null; render(); break;
     case "ly-parent": { const where = await act("choose_lyceum_parent"); if (where) { ui.lyceumDraft.parent = where; render(); } break; }
     case "ly-create": {
       const draft = ui.lyceumDraft;
+      if (ui.lyMaking) break;
+      ui.lyMaking = true;
+      render();
       try {
         // A world made here starts from nothing; the sample is the lyceum command's.
-        await api("new_lyceum_world", { name: draft.name, parent: draft.parent, empty: true, era: draft.era ?? "eor", dats: defaultDats(), classic: defaultClassicDats() });
+        const era = { empty: draft.era, copy: "months", newdereth: "newdereth" }[draft.start] ?? null;
+        await api("new_lyceum_world", { name: draft.name, parent: draft.parent, empty: true, era, month: draft.start === "month" ? draft.month : null, dats: defaultDats(), classic: defaultClassicDats() });
         ui.lyceumDraft = null;
+        ui.lyMaking = false;
         await pull();
         render();
-      } catch (error) { toast(String(error), true); await pull(); }
+      } catch (error) { ui.lyMaking = false; toast(String(error), true); await pull(); render(); }
       break;
     }
     case "srv-new-cancel": ui.serverDraft = null; render(); break;
     case "srv-create": {
       try {
-        const { settings, pick } = ui.serverDraft;
-        const id = pick?.month ? await api("create_month_host", { settings, month: pick.month })
+        const { settings, pick, world } = ui.serverDraft;
+        const id = pick?.month ? await api("create_month_host", { settings, month: pick.month, world: world?.path ?? null })
           : await api(realmGame() === "auberean" ? "create_yalain_host" : "create_host", { settings });
         ui.serverDraft = null;
         ui.serverId = id;
@@ -3993,7 +4127,7 @@ document.addEventListener("change", async (ev) => {
   if (t.dataset.lookPart) { await act("set_ac2_look_part", { part: t.dataset.lookPart, on: t.checked }); return; }
   if (t.dataset.lookCreature) { await act("set_ac2_look_creature", { creature: t.dataset.lookCreature, on: t.checked }); return; }
   if (t.id === "plugin-updates") { await act("set_plugin_updates", { setting: t.value }); return; }
-  if (t.tagName === "SELECT" && t.dataset.lyField && ui.lyceumDraft) { ui.lyceumDraft[t.dataset.lyField] = t.value; return; }
+  if (t.tagName === "SELECT" && t.dataset.lyField && ui.lyceumDraft) { ui.lyceumDraft[t.dataset.lyField] = t.value; render(); return; }
   if (t.dataset.publishPick) { ui.publishPick[t.dataset.publishPick] = t.value; render(); return; }
   if (t.dataset.lyExportPick) { ui.lyExport[t.dataset.lyExportPick] = t.value; return; }
   if (t.dataset.lyPublishPick) { ui.lyPublish[t.dataset.lyPublishPick] = t.value; render(); return; }
@@ -4587,7 +4721,10 @@ async function demoJump() {
     // message being written; `#server=others` the list with the other worlds on this computer, and
     // `#server=service` and `#server=folder` one of their pages; `#server=lyceum` a world's page with
     // its Lyceum section open, and `#server=published` one that plays a Lyceum world saved since;
-    // `#make=new` a new Lyceum world's form, and `#make=open` a Lyceum world's row open;
+    // `#make=new` a new Lyceum world's form before Dereth is here, `#make=month` once it is,
+    // `#make=empty` and `#make=copy` its other starts, `#make=every` a list with every kind of world,
+    // `#make=host` the form that hosts one that starts from a month, and `#make=open` a Lyceum
+    // world's row open;
     // `#server=making` a world whose month is being made, `#server=move` one being moved to another
     // from its settings, and `#server=offline` the new world's form with no months to be read.
     await api("check_components", { force: false });
@@ -4658,7 +4795,23 @@ async function demoJump() {
         document.querySelector('[data-act="month-move"]').click();
       }
     }
-    if (what === "make" && arg === "new") ui.lyceumDraft = { name: "Holtburg Hills", parent: null, era: "eor" };
+    if (what === "make" && ["new", "month", "empty", "copy"].includes(arg)) ui.lyceumDraft = { ...lyceumDraft({ empty: "empty", copy: "copy" }[arg] ?? "month"), name: "Winter Event" };
+    if (what === "make" && ["month", "every", "host"].includes(arg)) { await api("fetch_dereth"); await pull(); }
+    if (what === "make" && arg === "month") { await readLyMonths(); ui.lyceumDraft.month = ui.lyMonths.months.find((m) => m.written && m.date >= "2003")?.id ?? ""; }
+    if (what === "make" && ["every", "host"].includes(arg)) {
+      await api("fetch_world_repository", { name: "New Dereth" });
+      for (const [name, era, month] of [["Ashen Coast", "newdereth", null], ["Winter Event", null, "2003-06-heart-of-woe"]]) await api("new_lyceum_world", { name, era, month });
+      await api("dismiss_message", {});
+      await pull();
+      const begun = comp("lyceum").worlds.find((w) => w.begins);
+      ui.lyOpen = begun.path;
+      await api("get_component", { product: "empyrean" });
+      await pull();
+      if (arg === "host") {
+        ui.screen = "server";
+        await newWorld({ path: begun.path, title: begun.title });
+      }
+    }
     if (what === "make" && arg === "notes") { render(); document.getElementById("notes-lyceum")?.setAttribute("open", ""); }
   }
   else if (what === "world") await openWorld(arg || "eulmore");

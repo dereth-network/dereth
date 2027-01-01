@@ -279,8 +279,8 @@ pub fn get_capture(
             End::Cancelled => return Err(format!("{}: stopped", source.label)),
         }
     }
-    let name = source.file_name().ok_or("The capture lists no file.")?;
-    Ok(place.set.join(name))
+    let held = dereth_datfetch::files::capture_file(&library.join(CAPTURES), source);
+    held.ok_or_else(|| format!("{}: its file isn't there.", source.label))
 }
 
 /// Whether the capture `source` in `dir` is the file it is listed as: a data file whose iteration

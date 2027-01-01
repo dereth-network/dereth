@@ -31,6 +31,16 @@ impl Say {
         }
     }
 
+    /// How a person reads it.
+    #[must_use]
+    pub const fn shown(self) -> &'static str {
+        match self {
+            Self::Take => "accepted",
+            Self::Leave => "rejected",
+            Self::Ask => "asked about",
+        }
+    }
+
     /// As a file writes it.
     #[must_use]
     pub fn of(word: &str) -> Option<Self> {
@@ -200,13 +210,13 @@ impl Verdicts {
     /// What isn't one.
     pub(crate) fn read(v: &toml::Value) -> Result<Self, String> {
         let mut out = Self::default();
-        for v in v.as_array().ok_or("its verdicts aren't a list")? {
+        for v in v.as_array().ok_or("its decisions aren't a list")? {
             let text = |k: &str| v.get(k).and_then(toml::Value::as_str);
             let say = text("say").and_then(Say::of);
             let things = v.get("things").and_then(toml::Value::as_array);
             let things = things.into_iter().flatten().filter_map(toml::Value::as_str);
             out.say(Verdict {
-                say: say.ok_or("a verdict is one of taken, left and asked")?,
+                say: say.ok_or("a decision must be “taken”, “left” or “asked”")?,
                 why: text("why").unwrap_or_default().to_owned(),
                 things: things.map(str::to_owned).collect(),
                 field: text("field").map(str::to_owned),

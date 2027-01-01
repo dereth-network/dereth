@@ -6,16 +6,25 @@
 //!               [--weenies <sql> | --no-weenies] [--schema <json>] [--thumbnails <dir>]
 //!               [--repo <world.toml>] [--on <overlay>]
 //!               [--radius <n>]
-//!               [--empyrean <dir>] [--live-dir <dir>] [--live]
+//!               [--empyrean <dir>] [--live-dir <dir>] [--live] [--keep <dir>]
 //!               [--renderer vulkan|d3d12|wgpu]
 //!               [--headless] [--size <w>x<h>] [--frames <n>] [--script <file>]
 //!               [--capture-at <frame>:<png>]...
+//! lyceum-editor --months <world.toml> [--open <file>] [--empyrean <dir>] [--databases <dir>]
+//!     [--dats <dir>]…
 //! lyceum-editor --write-text [<toml>] [--overwrite]
 //! ```
 //!
+//! - `--months`: opens the world, or the one in the folder named, at any of its months, in the
+//!   workspace its content is changed and sent for review in ([`crate::months`]). `--databases` is
+//!   the folder of world databases, the import tool's own otherwise. Each `--dats` is a folder of
+//!   data files, of either layout, or of captures of them, for the land its map shows; it needs
+//!   none. `--open` is a file that someone sent: a change to the world, to look through, or the
+//!   answer to one that was sent.
 //! - `--dats`: the player's data files (the later set); the folder the client would find otherwise.
 //! - `--classic-dats`: the files from before Throne of Destiny (`portal.dat`, `cell.dat`), which an
 //!   Infiltration world is built on, when they are not beside the later ones.
+//! - `--keep`: the folder Edit Content, opened from the editor, keeps what it downloads in.
 //! - `--ac2-dats`: the player's Asheron's Call 2 install, which the AC2 dungeon kits a world's packs ask
 //!   for (`[[ac2-kit]]`) are made from.
 //! - `--pack`: the pack edits are written into; the world's last otherwise.
@@ -55,6 +64,8 @@ use std::path::PathBuf;
 pub struct Args {
     pub world: PathBuf,
     pub dats: Option<PathBuf>,
+    /// The folder Edit Content keeps what it downloads in, when it is opened from here.
+    pub keep: Option<PathBuf>,
     /// The files from before Throne of Destiny, when they are not beside the later ones.
     pub classic_dats: Option<PathBuf>,
     /// The player's Asheron's Call 2 install, which the AC2 dungeon kits a world asks for are made
@@ -95,10 +106,90 @@ pub const STREAM_BUDGET_MS: u32 = 4;
 pub const USAGE: &str = "\
 lyceum-editor <world.toml> [--dats <dir>] [--classic-dats <dir>] [--pack <name>]
               [--landblock <XXYY>] [--weenies <sql> | --no-weenies] [--schema <json>] [--thumbnails <dir>]
-              [--radius <n>] [--empyrean <dir>] [--live-dir <dir>] [--live]
+              [--radius <n>] [--empyrean <dir>] [--live-dir <dir>] [--live] [--keep <dir>]
               [--text <toml>] [--renderer vulkan|d3d12|wgpu] [--headless]
               [--size <w>x<h>]
               [--frames <n>] [--script <file>] [--capture-at <frame>:<png>]...";
+
+/// `--months`'s command line: the world whose months are opened, the server's programs, and the
+/// folder of world databases when it isn't the import tool's own.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Months {
+    pub world: PathBuf,
+    pub empyrean: Option<PathBuf>,
+    pub databases: Option<PathBuf>,
+    /// Folders of the game's data files, or of captures of them, for the land the map shows, before
+    /// those the editor knows of.
+    pub dats: Vec<PathBuf>,
+    /// The folder that data files downloaded to play a month stay in, when it isn't the import tool's
+    /// own.
+    pub keep: Option<PathBuf>,
+    /// A file someone sent, opened with the world: a change to look through, or an answer to one.
+    pub open: Option<PathBuf>,
+    /// The thing that is shown first, as the world's rows name it (`weenie 12`), and the month it is
+    /// seen in, by its layer's id.
+    pub at: lyceum_desk::At,
+}
+
+/// `--months`'s usage line.
+pub const MONTHS_USAGE: &str = "lyceum-editor --months <world.toml> [--open <file that was sent>] \
+     [--empyrean <dir>] [--databases <dir>] [--dats <dir>]… [--keep <dir>] \
+     [--at <thing>] [--month <layer>]";
+
+/// The switch that has the program be the game a month is played in.
+pub const GAME: &str = "--game";
+
+/// What the program can be started with, when `argv` (without its name) asks for that. The game it
+/// is started as has a command line of its own.
+#[must_use]
+pub fn help(argv: &[String]) -> Option<String> {
+    let game = argv.first().is_some_and(|a| a == GAME);
+    let asked = argv.iter().any(|a| a == "--help" || a == "-h");
+    (asked && !game).then(|| format!("{MONTHS_USAGE}\n{USAGE}"))
+}
+
+/// Read `argv` (without the program's name) as `--months`'s; `None` when it does not ask for them.
+///
+/// # Errors
+/// A `--months` command line with anything else in it, or no world.
+pub fn months(argv: &[String]) -> Option<Result<Months, String>> {
+    argv.iter()
+        .any(|a| a == "--months")
+        .then(|| read_months(argv).map_err(|e| format!("{e}\n{MONTHS_USAGE}")))
+}
+
+fn read_months(argv: &[String]) -> Result<Months, String> {
+    let mut m = Months::default();
+    let mut it = argv.iter();
+    while let Some(arg) = it.next() {
+        let mut value = || {
+            let next = it.next().map(PathBuf::from);
+            next.ok_or_else(|| format!("{arg} takes a value"))
+        };
+        match arg.as_str() {
+            "--months" => {}
+            "--empyrean" => m.empyrean = Some(value()?),
+            "--databases" => m.databases = Some(value()?),
+            "--dats" => m.dats.push(value()?),
+            "--keep" => m.keep = Some(value()?),
+            "--open" => m.open = Some(value()?),
+            "--at" => m.at.item = Some(value()?.to_string_lossy().into_owned()),
+            "--month" => m.at.month = Some(value()?.to_string_lossy().into_owned()),
+            other if other.starts_with("--") => {
+                return Err(format!("{other} does not go with --months"));
+            }
+            _ if !m.world.as_os_str().is_empty() => return Err("one world".into()),
+            other => m.world = PathBuf::from(other),
+        }
+    }
+    if m.world.as_os_str().is_empty() {
+        return Err("which world?".into());
+    }
+    if m.world.is_dir() {
+        m.world.push("world.toml");
+    }
+    Ok(m)
+}
 
 /// `--write-text`'s command line: where to write the built-in text (the settings folder's file when
 /// it names none), and whether a file already there is replaced.
@@ -151,6 +242,7 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
     let mut a = Args {
         world: PathBuf::new(),
         dats: None,
+        keep: None,
         classic_dats: None,
         ac2: None,
         pack: None,
@@ -199,6 +291,7 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
             "--no-weenies" => a.server_database = false,
             "--schema" => a.schema = Some(PathBuf::from(value(arg)?)),
             "--repo" => a.repo = Some(PathBuf::from(value(arg)?)),
+            "--keep" => a.keep = Some(PathBuf::from(value(arg)?)),
             "--on" => a.on = Some(PathBuf::from(value(arg)?)),
             "--thumbnails" => a.thumbnails = Some(PathBuf::from(value(arg)?)),
             "--radius" => {
@@ -336,6 +429,16 @@ mod tests {
     }
 
     #[test]
+    fn help_tells_of_worlds_of_months_too_and_leaves_the_games_own_alone() {
+        let help = |s: &[&str]| help(&s.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>());
+        let told = help(&["--months", "w", "--help"]).unwrap();
+        assert!(told.contains("--months <world.toml>") && told.contains("--headless"));
+        assert_eq!(help(&["-h"]), Some(told));
+        assert_eq!(help(&["w.toml"]), None);
+        assert_eq!(help(&[GAME, "--help"]), None);
+    }
+
+    #[test]
     fn a_window_builds_the_world_a_little_each_frame_and_a_run_off_screen_all_at_once() {
         let windowed = args(&["w.toml"]).unwrap();
         let cfg = runtime_config(&windowed).unwrap();
@@ -412,6 +515,50 @@ mod tests {
             Some(Err(_))
         ));
         assert!(matches!(w(&["--write-text", "--headless"]), Some(Err(_))));
+    }
+
+    #[test]
+    fn a_worlds_months_take_the_world_and_its_folders_and_nothing_else() {
+        let m = |s: &[&str]| months(&s.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>());
+        assert_eq!(m(&["w.toml"]), None);
+        let whole = "--months w.toml --empyrean e --databases d --dats old --dats new --keep k \
+                     --open c.zip";
+        let whole: Vec<_> = whole.split(' ').collect();
+        assert_eq!(
+            m(&whole),
+            Some(Ok(Months {
+                world: PathBuf::from("w.toml"),
+                empyrean: Some(PathBuf::from("e")),
+                databases: Some(PathBuf::from("d")),
+                dats: vec![PathBuf::from("old"), PathBuf::from("new")],
+                keep: Some(PathBuf::from("k")),
+                open: Some(PathBuf::from("c.zip")),
+                at: lyceum_desk::At::default(),
+            }))
+        );
+        // A folder means the world in it.
+        let dir = std::env::temp_dir();
+        let named = dir.display().to_string();
+        let read = m(&[&named, "--months"]).expect("months").expect("a world");
+        assert_eq!(read.world, dir.join("world.toml"));
+        for wrong in [
+            &["--months"][..],
+            &["--months", "a.toml", "b.toml"],
+            &["--months", "a.toml", "--radius", "3"],
+            &["--months", "a.toml", "--dats"],
+            &["--months", "a.toml", "--open"],
+            &["--months", "a.toml", "--empyrean"],
+            &["--months", "a.toml", "--keep"],
+        ] {
+            assert!(matches!(m(wrong), Some(Err(_))), "{wrong:?}");
+        }
+    }
+
+    #[test]
+    fn the_folder_for_what_edit_content_downloads_is_read() {
+        let argv = ["w.toml", "--keep", "library"].map(str::to_owned);
+        let read = parse(&argv).expect("it reads");
+        assert_eq!(read.keep, Some(PathBuf::from("library")));
     }
 
     #[test]

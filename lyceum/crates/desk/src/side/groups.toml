@@ -1,0 +1,74 @@
+# Where a form shows a field: in the group with the longest of these words that the field's name
+# has in it, as a person reads the name; of two as long, in the first. A field with none of them is
+# under "Other".
+#
+# Before all of that, right after what the thing is, come these: fields by their whole names, or
+# all of a table by its name and a dot, in the order they are shown in.
+
+[[first]]
+title = "Vitals and attributes"
+fields = [
+    "vital.MaxHealth", "vital.MaxStamina", "vital.MaxMana",
+    "attribute.Strength", "attribute.Endurance", "attribute.Coordination", "attribute.Quickness",
+    "attribute.Focus", "attribute.Self",
+]
+
+[[first]]
+title = "Skills"
+fields = ["skill."]
+
+[[group]]
+title = "General"
+words = ["type", "name", "class name", "plural name", "template", "title", "creature type", "item type", "heritage group", "gender", "sex", "level", "material type", "equipment set", "faction", "hatred", "friend type", "foe type", "society rank", "unique", "rare id", "pet class", "character title", "gem type", "gem count", "item workmanship", "set trigger", "contract"]
+
+[[group]]
+title = "Text"
+words = ["short desc", "long desc", "use", "use message", "inscription", "inscribable", "scribe", "activation talk", "activation failure", "appraisal", "display name", "town name", "book", "score", "uninscribe"]
+
+[[group]]
+title = "Value and burden"
+words = ["value", "encumbrance", "mass", "stack", "capacity", "structure", "burden", "bulk", "size mod", "coin", "time to rot", "retained", "ivoryable", "lifespan", "destroy on sell", "sellable", "rot proof", "items in material"]
+
+[[group]]
+title = "Weapon"
+words = ["weapon", "damage", "attack type", "attack height", "ammo", "combat", "critical", "crit", "slayer", "cleaving", "shield", "ignore armor", "ignore shield", "maximum velocity", "strength mod", "accuracy", "proc spell", "imbued", "imbue", "weapon length", "power level", "combat use", "missile", "overpower", "rating"]
+
+[[group]]
+title = "Armor and resistances"
+words = ["armor", "armor level", "armor mod", "armor type", "resist", "absorb", "resistance", "immune", "invincible", "attackable", "damage resist", "crit resist"]
+
+[[group]]
+title = "Magic"
+words = ["spell", "magic", "mana", "item mana", "mana rate", "spellcraft", "item difficulty", "item skill", "item allegiance", "enchantment", "cloak", "aetheria", "item xp", "item max level", "item total xp", "item base xp", "surge spell", "cooldown", "shared cooldown", "rare uses"]
+
+[[group]]
+title = "Requirements and use"
+words = ["wield", "use requires", "useable", "use radius", "attuned", "bonded", "valid locations", "clothing priority", "allowed wielder", "allowed activator", "target type", "account requirements", "heritage specific", "quest restriction", "item heritage", "advocate", "current wielded", "parent location", "placement position", "hook", "wield on use", "use level", "use creates", "use create", "use sends", "autowield", "unlimited use", "opens any lock", "key code", "lockpick mod", "healkit", "boost value", "booster", "restrict interaction", "requires backpack"]
+
+[[group]]
+title = "XP and regeneration"
+words = ["health rate", "stamina rate", "health", "stamina", "heartbeat", "level", "experience", "xp", "luminance", "death level", "kill quest", "regeneration", "life resist"]
+
+[[group]]
+title = "Behavior"
+words = ["ai", "tolerance", "targeting", "tactic", "awareness", "perception", "home radius", "wimpy", "wild attack", "focused", "crash and turn", "num move failures", "num follow failures", "num attack failures", "charge", "powerup", "never attack", "never fail", "npc", "allow give", "accept everything", "dont turn", "follow", "emote", "spam", "hear local", "activation response", "activation", "active", "immobile", "affecting", "hot", "hotspot", "affects", "visibility", "adminvision", "obvious radar", "showable on radar", "player killer", "pk", "olthoi pk", "olthoi", "channels"]
+
+[[group]]
+title = "Locks, doors and portals"
+words = ["lock", "locked", "lock code", "resist lockpick", "open", "default open", "default locked", "default on", "reset interval", "portal", "min level", "max level", "linked portal", "recall", "destination", "lifestone", "ignore portal", "chest", "house", "quest", "allegiance", "slumlord", "sanctuary", "portal ignores", "checkpoint"]
+
+[[group]]
+title = "Vendor"
+words = ["merchandise", "buy price", "sell price", "vendor", "alternate currency", "shop", "open for business", "magical items", "bought", "sold", "money"]
+
+[[group]]
+title = "Loot and spawns"
+words = ["generator", "generated", "treasure", "corpse", "death treasure", "inventory treasure", "wielded treasure", "create list", "inventory", "generate", "rare", "creation mutation", "tsys", "mutate", "luminance award", "xp override", "treasure item"]
+
+[[group]]
+title = "Appearance and sound"
+words = ["setup", "model part", "motion", "sound", "sound table", "palette", "icon", "shade", "scale", "translucency", "ui effects", "ui hidden", "radar blip", "physics effect", "physics script", "clothing base", "texture", "hair", "eyes", "skin", "head object", "animation", "combat table", "default script", "dyable", "lights", "no draw", "looks like", "held item", "restriction effect", "visual clothing", "layer priority", "obj desc", "placement"]
+
+[[group]]
+title = "Physics and location"
+words = ["physics", "physics state", "ethereal", "gravity", "collision", "collisions", "stuck", "friction", "elasticity", "inelastic", "edge slide", "house barriers", "location", "home", "instantiation", "rotation speed", "frozen", "facing"]

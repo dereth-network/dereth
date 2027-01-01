@@ -1,0 +1,443 @@
+//! The files a pack brings besides its rows, as part of a change: done and undone with it, read back,
+//! and written into the world whole or not at all.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use lyceum_annals::brought::{digest, path_of, Numbers, Place, Says, Store};
+use lyceum_annals::writing::{forget, resume, Ended};
+use lyceum_annals::{merges, pieces, whole as month, Annals, Unwritten, What, Work};
+
+use crate::changes::works::{at, reads, set, small};
+use crate::scratch::Scratch;
+use crate::world::drafts::open;
+
+const MONTH: &str = "2001-02-b";
+const LOOK: &str = "records/red_guard.toml";
+const PICTURE: &str = "art/red_guard.png";
+
+fn text(t: &str) -> Option<Says> {
+    Some(Says::Text(t.into()))
+}
+
+fn file(path: &str, now: Option<Says>) -> What {
+    What::File {
+        path: path.into(),
+        was: None,
+        now,
+        numbers: Numbers::new(),
+    }
+}
+
+fn numbered(path: &str, now: &str, name: &str, n: u32) -> What {
+    let of = BTreeMap::from([(name.to_owned(), n)]);
+    What::File {
+        path: path.into(),
+        was: None,
+        now: text(now),
+        numbers: BTreeMap::from([("clothing".to_owned(), of)]),
+    }
+}
+
+/// What the files packs bring say with `w` in, by their paths in their packs.
+fn brought(a: &Annals, w: &Work) -> Vec<(String, Option<Says>)> {
+    let view = w.over(a);
+    let all = view.places(usize::MAX).into_iter();
+    all.map(|p: Place| (p.path.clone(), view.brought(&p).expect("it can be read")))
+        .collect()
+}
+
+fn said(path: &str, t: &str) -> (String, Option<Says>) {
+    (path.into(), text(t))
+}
+
+fn does(a: &Annals, acts: impl IntoIterator<Item = What>) -> Work {
+    let mut w = Work::by("somebody");
+    for what in acts {
+        assert_eq!(w.act_on(a, at(MONTH, what)), Ok(true));
+    }
+    w
+}
+
+/// Every file of the world, but for what people keep of their work.
+fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut out = BTreeMap::new();
+    let mut todo = vec![dir.to_owned()];
+    while let Some(d) = todo.pop() {
+        for e in std::fs::read_dir(&d).expect("a folder") {
+            let p = e.expect("a file").path();
+            if p == dir.join("kept") {
+                continue;
+            }
+            if p.is_dir() {
+                todo.push(p);
+            } else {
+                let b = std::fs::read(&p).expect("a file");
+                out.insert(p, b);
+            }
+        }
+    }
+    out
+}
+
+/// A folder in the world's for what is kept of the work: its note, and its pictures.
+fn kept(s: &Scratch) -> (PathBuf, Store) {
+    let folder = s.path().join("kept");
+    std::fs::create_dir_all(folder.join("work")).expect("a folder");
+    (pieces::note(&folder, "it"), pieces::art(&folder))
+}
+
+#[test]
+fn a_file_is_done_undone_and_done_again_with_what_uses_it() {
+    let (_s, a) = small();
+    let both = What::Several(vec![
+        numbered(LOOK, "one", "red_guard", 0x1000_0001),
+        set("thing 5", &[("int.skill", Some("9"))]),
+    ]);
+    let mut w = does(&a, [both]);
+    let look = |w: &Work| reads(&w.over(&a), "thing 5", "int.skill", 4);
+    let before = look(&Work::by("somebody"));
+    assert_eq!(brought(&a, &w), [said(LOOK, "one")]);
+    assert_eq!(look(&w).as_deref(), Some("9"));
+    assert!(w.undo(&a).is_some());
+    assert_eq!((brought(&a, &w), look(&w)), (vec![], before.clone()));
+    assert!(w.redo(&a).is_some());
+    assert_eq!(brought(&a, &w), [said(LOOK, "one")]);
+    w.drop_act(&a, 0);
+    assert_eq!((brought(&a, &w), look(&w)), (vec![], before));
+}
+
+#[test]
+fn changes_of_one_file_come_to_one_act_each_undone_by_itself() {
+    let (_s, a) = small();
+    let mut w = does(
+        &a,
+        [
+            file(LOOK, text("one")),
+            file("records/other.toml", text("x")),
+            file(LOOK, text("two")),
+        ],
+    );
+    assert_eq!(w.acts().len(), 2);
+    let other = said("records/other.toml", "x");
+    assert_eq!(brought(&a, &w), [other.clone(), said(LOOK, "two")]);
+    assert!(w.undo(&a).is_some());
+    assert_eq!(brought(&a, &w), [other.clone(), said(LOOK, "one")]);
+    // One that is made and then removed was never there.
+    assert_eq!(w.act_on(&a, at(MONTH, file(LOOK, None))), Ok(true));
+    assert_eq!((w.acts().len(), brought(&a, &w)), (1, vec![other]));
+}
+
+#[test]
+fn only_a_change_set_with_files_is_of_the_newer_format_and_it_reads_back() {
+    let (_s, a) = small();
+    let plain = does(&a, [set("thing 1", &[("int.power", Some("3"))])]);
+    assert_eq!(plain.table()["format"].as_integer(), Some(1));
+    let sha256 = digest(b"a picture");
+    let w = does(
+        &a,
+        [
+            numbered(LOOK, "a = \"\"\"b\"\"\"\n", "red_guard", 0x1000_0001),
+            file(PICTURE, Some(Says::Bytes(sha256))),
+        ],
+    );
+    assert_eq!(w.table()["format"].as_integer(), Some(2));
+    let (again, moved) = Work::read(&a, &w.text()).expect("a change set");
+    assert!(moved.is_empty());
+    assert_eq!(brought(&a, &again), brought(&a, &w));
+    assert_eq!(again.text(), w.text());
+    let next = w.text().replace("format = 2", "format = 3");
+    let why = Work::read(&a, &next).map(|_| ()).unwrap_err();
+    assert!(why.contains("newer version of Lyceum"), "{why}");
+}
+
+#[test]
+fn only_a_packs_own_folders_take_files() {
+    for good in [LOOK, PICTURE, "art/castle/wall.glb"] {
+        assert_eq!(path_of(good), Ok(good));
+    }
+    for bad in [
+        "rows.toml",
+        "pack.toml",
+        "records/../pack.toml",
+        "records/deep/a.toml",
+        "records/a.png",
+        "art/a.exe",
+        "art/../../a.png",
+        "art//a.png",
+        "art/con.png",
+        "/art/a.png",
+        "art\\a.png",
+        "edits/a.toml",
+        "",
+    ] {
+        assert!(path_of(bad).is_err(), "{bad}");
+        let (_s, a) = small();
+        let refused = Work::by("x").act_on(&a, at(MONTH, file(bad, text("x"))));
+        assert!(refused.is_err(), "{bad}");
+    }
+}
+
+/// A look with its picture, and a thing that wears it.
+fn whole(a: &Annals, store: &Store) -> Work {
+    let picture = store.keep(b"a picture").expect("it is kept");
+    does(
+        a,
+        [What::Several(vec![
+            file(PICTURE, Some(Says::Bytes(picture))),
+            numbered(LOOK, "one", "red_guard", 0x1000_0001),
+            set("thing 5", &[("int.skill", Some("9"))]),
+        ])],
+    )
+}
+
+#[test]
+fn a_saved_file_is_in_its_pack_and_its_number_in_the_worlds_lockfile() {
+    let (s, a) = small();
+    let (note, store) = kept(&s);
+    let w = whole(&a, &store);
+    w.over(&a).write_with(&note, Some(&store)).expect("saved");
+    let b = open(&s);
+    let places: Vec<&Place> = b.brought().collect();
+    let paths: Vec<&str> = places.iter().map(|p| p.path.as_str()).collect();
+    assert_eq!(paths, [PICTURE, LOOK]);
+    let lock = std::fs::read_to_string(s.path().join("world.lock")).expect("a lockfile");
+    let lock: toml::Table = lock.parse().expect("it is TOML");
+    let n = lock["clothing"]["red_guard"].as_integer();
+    assert_eq!(n, Some(0x1000_0001));
+    // The next is changed over what is there, and another program's change of it isn't lost.
+    let mut next = Work::by("somebody");
+    let two = file(LOOK, text("two"));
+    assert_eq!(next.act_on(&b, at(MONTH, two)), Ok(true));
+    let at_look = b.packs[usize::from(places[1].pack)].dir.join(LOOK);
+    std::fs::write(&at_look, "theirs").expect("a file");
+    forget(&note);
+    let wrote = next.over(&b).write_with(&note, Some(&store));
+    assert_eq!(wrote, Err(Unwritten::Moved));
+    let (next, _) = Work::read(&open(&s), &next.text()).expect("a change set");
+    assert!(next.refused(0).is_some());
+    assert_eq!(std::fs::read(&at_look).expect("a file"), b"theirs");
+}
+
+#[test]
+fn a_file_another_program_adds_removes_or_changes_is_noticed() {
+    let (s, a) = small();
+    let dir = a.packs.last().expect("a pack").dir.clone();
+    let file = dir.join(PICTURE);
+    let put = |bytes: &str| {
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("a folder");
+        std::fs::write(&file, bytes).expect("a file");
+    };
+    assert!(a.is_as_read());
+    put("theirs");
+    assert!(!a.is_as_read());
+    let b = open(&s);
+    assert!(b.is_as_read());
+    put("theirs, longer");
+    assert!(!b.is_as_read());
+    std::fs::remove_file(&file).expect("a file");
+    assert!(!b.is_as_read());
+    // What no pack brings is nobody's concern.
+    std::fs::write(dir.join("art/notes.txt"), "x").expect("a file");
+    assert!(a.is_as_read());
+}
+
+#[test]
+fn a_number_that_is_another_records_is_refused() {
+    let (s, a) = small();
+    let (note, store) = kept(&s);
+    s.put("world.lock", "[clothing]\nblue_guard = 0x10000001\n");
+    let a = {
+        drop(a);
+        open(&s)
+    };
+    let before = files(s.path());
+    let w = whole(&a, &store);
+    let Err(Unwritten::Failed(why)) = w.over(&a).write_with(&note, Some(&store)) else {
+        panic!("it was written");
+    };
+    assert!(
+        why.contains("blue_guard has the number of red_guard"),
+        "{why}"
+    );
+    assert_eq!(files(s.path()), before);
+}
+
+/// Saving that stops after any of its files is ended by whoever comes next, with its pictures, or
+/// leaves nothing; and a merge is taken back with them.
+#[test]
+fn saving_that_was_stopped_is_ended_with_its_pictures() {
+    let paths: Vec<PathBuf> = {
+        let (s, a) = small();
+        let (note, store) = kept(&s);
+        let before = files(s.path());
+        let w = whole(&a, &store);
+        w.over(&a).write_with(&note, Some(&store)).expect("saved");
+        let after = files(s.path());
+        let new = after.iter().filter(|(p, b)| before.get(*p) != Some(b));
+        let new = new.map(|(p, _)| p.strip_prefix(s.path()).expect("within").to_owned());
+        new.collect()
+    };
+    let picture = |p: &Path| p.extension().is_some_and(|e| e == "png");
+    // Pictures are placed first.
+    let (first, then): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| picture(p));
+    assert_eq!(first.len(), 1);
+    let order: Vec<PathBuf> = first.into_iter().chain(then).collect();
+    for stopped in 0..=order.len() {
+        let (s, a) = small();
+        let (note, store) = kept(&s);
+        let before = files(s.path());
+        let w = whole(&a, &store);
+        w.over(&a).write_with(&note, Some(&store)).expect("saved");
+        let after = files(s.path());
+        for path in &order[stopped..] {
+            let path = s.path().join(path);
+            match before.get(&path) {
+                Some(b) => std::fs::write(&path, b).expect("a file"),
+                None => std::fs::remove_file(&path).expect("a file"),
+            }
+        }
+        let ended = resume(&note, s.path()).expect("it can be ended");
+        if stopped < 2 {
+            assert_eq!(ended, Some(Ended::Nothing), "after {stopped}");
+            assert_eq!(files(s.path()), before, "after {stopped}");
+            continue;
+        }
+        assert_eq!(ended, Some(Ended::Written(vec![])), "after {stopped}");
+        assert_eq!(files(s.path()), after, "after {stopped}");
+        // And back.
+        let folder = s.path().join("kept");
+        merges::keep(&folder, "it").expect("the merge is kept");
+        merges::undo(&folder, "it", s.path()).expect("it is taken back");
+        assert_eq!(files(s.path()), before, "after {stopped}");
+        // Nor are the folders there that they were put in.
+        let picture = s.path().join(&order[0]);
+        assert!(!picture.parent().expect("a folder").exists());
+    }
+}
+
+/// A picture that takes another's place, and one that goes: both can be taken back, and one that
+/// someone else changed since stays.
+#[test]
+fn a_replaced_or_removed_picture_can_be_had_back() {
+    let new = |store: &Store| Some(Says::Bytes(store.keep(b"another").expect("it is kept")));
+    for removed in [false, true] {
+        let (s, a) = small();
+        let (note, store) = kept(&s);
+        let w = whole(&a, &store);
+        w.over(&a).write_with(&note, Some(&store)).expect("saved");
+        forget(&note);
+        // The pictures of work that is over needn't be kept for it.
+        std::fs::remove_dir_all(s.path().join("kept/art")).expect("a folder");
+        let b = open(&s);
+        let before = files(s.path());
+        let now = if removed { None } else { new(&store) };
+        let next = does(&b, [file(PICTURE, now)]);
+        let at_picture = next.over(&b).art().swap_remove(0).0;
+        next.over(&b)
+            .write_with(&note, Some(&store))
+            .expect("saved");
+        let there = std::fs::read(&at_picture).ok();
+        assert_eq!(there.as_deref(), (!removed).then_some(&b"another"[..]));
+        let folder = s.path().join("kept");
+        merges::keep(&folder, "it").expect("the merge is kept");
+        std::fs::write(&at_picture, "theirs").expect("a file");
+        assert!(merges::undo(&folder, "it", s.path()).is_err());
+        assert_eq!(std::fs::read(&at_picture).expect("a file"), b"theirs");
+        match there {
+            Some(b) => std::fs::write(&at_picture, b).expect("a file"),
+            None => std::fs::remove_file(&at_picture).expect("a file"),
+        }
+        merges::undo(&folder, "it", s.path()).expect("it is taken back");
+        assert_eq!(files(s.path()), before);
+    }
+}
+
+#[test]
+fn a_picture_that_isnt_kept_keeps_the_whole_change_out() {
+    let (s, a) = small();
+    let (note, store) = kept(&s);
+    let w = whole(&a, &store);
+    let before = files(s.path());
+    std::fs::write(store.path(&digest(b"a picture")), "damaged").expect("a file");
+    let wrote = w.over(&a).write_with(&note, Some(&store));
+    assert!(matches!(wrote, Err(Unwritten::Failed(_))), "{wrote:?}");
+    assert_eq!(files(s.path()), before);
+}
+
+/// Saving was stopped, and someone else put a picture of theirs where one of it belongs before it
+/// was ended: theirs stays, and is named.
+#[test]
+fn a_picture_someone_else_placed_meanwhile_stays_and_is_named() {
+    let (s, a) = small();
+    let (note, store) = kept(&s);
+    let w = whole(&a, &store);
+    let picture = w.over(&a).art().swap_remove(0).0;
+    w.over(&a).write_with(&note, Some(&store)).expect("saved");
+    std::fs::write(&picture, "theirs").expect("a file");
+    let ended = resume(&note, s.path()).expect("it can be ended");
+    assert_eq!(ended, Some(Ended::Written(vec![picture.clone()])));
+    assert_eq!(std::fs::read(&picture).expect("a file"), b"theirs");
+}
+
+#[test]
+fn a_month_is_played_with_the_artwork_that_saving_would_leave() {
+    let (s, a) = small();
+    let (note, store) = kept(&s);
+    let (played, later) = (
+        s.path().join("kept/played"),
+        a.layer(MONTH).expect("it") + 1,
+    );
+    let none = Work::by("somebody");
+    assert!(!month::has_artwork(&none.over(&a), later));
+    // Saved before, and beside what isn't; and another that goes.
+    let png = store.keep(b"a picture").expect("kept");
+    let other = numbered("records/other.toml", "x", "other", 0x1000_0009);
+    let all = [other, file(PICTURE, Some(Says::Bytes(png.clone())))];
+    let saved = does(&a, all).over(&a).write_with(&note, Some(&store));
+    saved.expect("saved");
+    let a = open(&s);
+    let gone = What::File {
+        path: PICTURE.into(),
+        was: Some(Says::Bytes(png)),
+        now: None,
+        numbers: Numbers::new(),
+    };
+    let w = does(&a, [numbered(LOOK, "one", "red_guard", 0x1000_0001), gone]);
+    let view = w.over(&a);
+    let before = files(s.path());
+    std::fs::create_dir_all(&played).expect("a folder");
+    assert!(month::has_artwork(&view, later) && !month::has_artwork(&view, 0));
+    month::write_artwork(&view, later, &played, Some(&store)).expect("written");
+    assert_eq!(
+        files(s.path()),
+        before,
+        "the world's own folder is as it was"
+    );
+    let pack = view.places(usize::MAX).first().expect("a file").clone();
+    let pack = view.pack(pack.pack);
+    let own = played.join(MONTH).join(&pack.name);
+    let played_with = |p: &Path| -> BTreeMap<PathBuf, Vec<u8>> {
+        let all = files(p).into_iter();
+        let brought = all.filter(|(f, _)| f.parent() != Some(p));
+        brought
+            .map(|(f, b)| (f.strip_prefix(p).expect("in it").to_owned(), b))
+            .collect()
+    };
+    let (artwork, lock) = (
+        played_with(&own),
+        std::fs::read(played.join("world.lock")).expect("the numbers"),
+    );
+    assert_eq!(artwork.len(), 2, "{artwork:?}");
+    view.write_with(&note, Some(&store)).expect("saved");
+    assert_eq!(artwork, played_with(&pack.dir));
+    assert_eq!(
+        lock,
+        std::fs::read(a.root().join("world.lock")).expect("it")
+    );
+    // A month before it has none of it.
+    let first = s.path().join("kept/first");
+    std::fs::create_dir_all(&first).expect("a folder");
+    month::write_artwork(&view, 0, &first, Some(&store)).expect("written");
+    assert!(!first.join(MONTH).exists());
+}

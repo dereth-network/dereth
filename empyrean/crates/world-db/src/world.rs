@@ -220,7 +220,8 @@ fn read_layers(
 ) -> R<(Layers, Meta, Vec<Checkpoint>)> {
     let mut lineage =
         Lineage::read_world_file::<Ac1World>(&DiskStore, world_toml).map_err(|e| e.to_string())?;
-    let mut later_features = Vec::new();
+    let mut later_features = std::mem::take(&mut lineage.later);
+    let mut after = Vec::new();
     let mut cut = false;
     if let Some(id) = through {
         let end = lineage
@@ -231,25 +232,26 @@ fn read_layers(
         for layer in lineage.layers.drain(end + 1..) {
             cut = true;
             if let Some(features) = layer.features {
-                later_features.push((layer.id, features));
+                after.push((layer.id, features));
             }
         }
     }
+    later_features.splice(0..0, after);
     check_layer_changes(&lineage.layers)?;
-    let text = std::fs::read_to_string(world_toml).map_err(|e| e.to_string())?;
-    let file: toml::Table = toml::from_str(&text).map_err(|e| e.to_string())?;
-    let authored_classes = match file.get("ids").and_then(|i| i.get("classes")) {
-        None => None,
-        Some(v) => {
-            let span = v
-                .as_array()
-                .filter(|a| a.len() == 2)
-                .and_then(|a| Some((a[0].as_integer()?, a[1].as_integer()?)))
-                .and_then(|(a, b)| Some((u32::try_from(a).ok()?, u32::try_from(b).ok()?)))
-                .ok_or("world.toml: [ids] classes is [first, last]")?;
-            Some(span)
-        }
-    };
+    let file = base_table(&lineage)?;
+    let mut authored_classes = Vec::new();
+    // Each layer's classes are in the range of the world it is written in.
+    let mut worlds: Vec<&Path> = lineage.layers.iter().map(|l| l.world.as_path()).collect();
+    worlds.dedup();
+    for world in worlds {
+        let own = world_toml.parent() == Some(world);
+        let path = if own {
+            world_toml.to_path_buf()
+        } else {
+            world.join("world.toml")
+        };
+        authored_classes.extend(classes_of(&table_of(&path)?)?);
+    }
     let mut base_iterations = iterations_of(file.get("land"))?;
     let [base, patches @ ..] = lineage.layers.as_slice() else {
         return Err("world.toml: no base layer".into());
@@ -362,6 +364,35 @@ fn read_layers(
     }
     layers.keying = keying;
     Ok((layers, m, read))
+}
+
+/// The world file at `path`.
+fn table_of(path: &Path) -> R<toml::Table> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The world file that says of the base of `lineage`: its era, its date and its data files. The
+/// world's own, or that of the world it begins in ([`dereth_pack::begun`]).
+///
+/// # Errors
+/// A file that doesn't read.
+pub fn base_table(lineage: &Lineage) -> R<toml::Table> {
+    table_of(&lineage.base_file)
+}
+
+/// The classes the world file `file` gives weenies of its own, when it says.
+fn classes_of(file: &toml::Table) -> R<Option<(u32, u32)>> {
+    let Some(v) = file.get("ids").and_then(|i| i.get("classes")) else {
+        return Ok(None);
+    };
+    let span = v
+        .as_array()
+        .filter(|a| a.len() == 2)
+        .and_then(|a| Some((a[0].as_integer()?, a[1].as_integer()?)))
+        .and_then(|(a, b)| Some((u32::try_from(a).ok()?, u32::try_from(b).ok()?)))
+        .ok_or("world.toml: [ids] classes is [first, last]")?;
+    Ok(Some(span))
 }
 
 /// The data files' iterations a world file's `[land]` names for its base: each
@@ -564,7 +595,7 @@ fn check_layer_changes(layers: &[LayerDef]) -> R<()> {
     Ok(())
 }
 
-/// What layer `l` of the world whose file is `world` is called, and the day it began
+/// What layer `l` of the world whose base's file ([`base_table`]) is `world` is called, and the day it began
 /// (`YYYY-MM-DD`): a patch's own title and date, and for the base, which has no title of its own and
 /// is its era's first month, the era's name and `[base] date`, empty when the file gives none.
 ///
@@ -617,10 +648,7 @@ pub fn migrations_at(
         .position(|l| l.id == layer)
         .ok_or_else(|| format!("{}: no layer {layer}", world_toml.display()))?;
     let at = |e: String| format!("{}: {e}", world_toml.display());
-    let text = std::fs::read_to_string(world_toml).map_err(|e| at(e.to_string()))?;
-    let file: toml::Table = text
-        .parse()
-        .map_err(|e: toml::de::Error| at(e.to_string()))?;
+    let file = base_table(&lineage)?;
     let mut out = Vec::new();
     check_layer_changes(&lineage.layers[..=n])?;
     for l in &lineage.layers[..=n] {

@@ -16,6 +16,10 @@ path = "src/main.rs"
 # Everything the command does is the Foundry's, or for a world at any of its months the annals'.
 lyceum-foundry.workspace = true
 lyceum-annals.workspace = true
+# A month played: the server and the game, run as programs.
+lyceum-play.workspace = true
+# What a command says to a program.
+serde_json.workspace = true
 # The data files a world is built over.
 dereth-dat.workspace = true
 

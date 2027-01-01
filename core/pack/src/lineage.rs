@@ -166,9 +166,11 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use dereth_dat::PairIterations;
 use serde::Deserialize;
 use toml::Spanned;
 
+use crate::begun::{self, Begun, FromRow};
 use crate::conflict::{Override, Scope};
 use crate::dialect::{check_game, Dialect};
 use crate::error::{Error, Loc};
@@ -182,6 +184,9 @@ pub const BASE: &str = "base";
 /// The folder a world's patches are in, beside its world file.
 pub const PATCHES: &str = "patches";
 
+/// How many worlds may each begin in the next.
+const WITHIN: usize = 8;
+
 /// The folder a patch's packs are in, inside the patch's own.
 pub const PACKS: &str = "packs";
 
@@ -189,6 +194,14 @@ pub const PACKS: &str = "packs";
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lineage {
     pub layers: Vec<LayerDef>,
+    /// The world file that says of the base: its era, its date and its data files. The world's own,
+    /// or that of the world it begins in.
+    pub base_file: PathBuf,
+    /// The world it begins in, when it does ([`crate::begun`]).
+    pub begun: Option<Begun>,
+    /// The systems that patches of that world turn on or off after the month this one begins at, by
+    /// the patch's id: a system one of them turns on isn't on yet.
+    pub later: Vec<(String, Features)>,
 }
 
 /// One layer, as its files describe it.
@@ -198,6 +211,12 @@ pub struct LayerDef {
     pub id: String,
     /// Its folder: the world's for the base, `patches/<id>` for a patch.
     pub dir: PathBuf,
+    /// The folder of the world it is written in: this one's, or that of the world this one begins
+    /// in ([`crate::begun`]).
+    pub world: PathBuf,
+    /// The folder that says what data files it is played on: its own, or that of the layer below for
+    /// a patch that says nothing of them in a world that begins in another.
+    pub files: PathBuf,
     /// What a patch says of itself; `None` for the base.
     pub patch: Option<Patch>,
     /// Its packs' folders, in load order.
@@ -215,7 +234,8 @@ pub struct LayerDef {
     /// in the order it lists them; empty for the base and a patch with none.
     pub migrations: Vec<Migrate>,
     /// How the layer's month's data files are built (its `restore.toml`: a patch's in its folder,
-    /// the base's beside the world file); `None` for a layer with none.
+    /// the base's beside the world file); `None` for a layer with none, and for a dialect that
+    /// doesn't read them ([`Dialect::READS_RESTORES`]).
     pub restore: Option<Restore>,
 }
 
@@ -564,6 +584,7 @@ struct LineageOf {
     overrides: Vec<Spanned<OverrideRow>>,
     #[serde(default)]
     lineage: Vec<String>,
+    from: Option<Spanned<FromRow>>,
 }
 
 // Not `deny_unknown_fields`, which a flattened table defeats: every other key is checked to be
@@ -686,14 +707,25 @@ impl Lineage {
     }
 
     /// The layers a world file names, read from `store`, for a game whose world file says more
-    /// than [`World`] reads: only its `packs`, `[[override]]` and `lineage` are read here (and
-    /// `game`, which must be `D`'s), the rest left to the game's builder.
+    /// than [`World`] reads: only its `packs`, `[[override]]`, `lineage` and `[from]` are read here
+    /// (and `game`, which must be `D`'s), the rest left to the game's builder.
     ///
     /// # Errors
-    /// As [`Lineage::read`], and a world file that does not read.
+    /// As [`Lineage::read`], and a world file that does not read; for a world that begins in
+    /// another ([`crate::begun`]), one that isn't there, is another world or hasn't the month, and
+    /// packs of its own under it.
     pub fn read_world_file<D: Dialect>(
         store: &dyn SourceStore,
         path: &Path,
+    ) -> Result<Self, Error> {
+        Self::read_within::<D>(store, path, WITHIN)
+    }
+
+    /// [`Lineage::read_world_file`], of a world that begins in others at most `within` deep.
+    fn read_within<D: Dialect>(
+        store: &dyn SourceStore,
+        path: &Path,
+        within: usize,
     ) -> Result<Self, Error> {
         let text = store.read_to_string(path).map_err(|e| Error::io(path, e))?;
         crate::format::check::<D>(path, &text)?;
@@ -703,8 +735,64 @@ impl Lineage {
         let overrides = read_overrides::<D>(path, &text, &file.overrides)?;
         here(path, &file.packs)?;
         let dir = path.parent().unwrap_or(Path::new("."));
-        let packs = file.packs.iter().map(|p| dir.join(p)).collect();
-        Self::read::<D>(store, dir, packs, overrides, &file.lineage)
+        let Some(from) = file.from else {
+            let local = |p: &String| begun::local(dir, p);
+            let packs = file.packs.iter().map(local).collect::<Result<_, _>>();
+            let packs = packs.map_err(|why| Error::source(&Loc::new(path, 0), why))?;
+            let mut out = Self::read::<D>(store, dir, packs, overrides, &file.lineage)?;
+            out.base_file = path.to_path_buf();
+            return Ok(out);
+        };
+        let at = Loc::at(path, &text, from.span().start);
+        if !file.packs.is_empty() || !overrides.is_empty() {
+            return Err(Error::source(
+                &at,
+                "a world that starts from another has its packs in its updates",
+            ));
+        }
+        let Some(within) = within.checked_sub(1) else {
+            return Err(Error::source(
+                &at,
+                "too many worlds, each started from the next",
+            ));
+        };
+        let begun = Begun::of(store, path, from.into_inner())?;
+        let mut out = Self::read_within::<D>(store, &begun.world, within)?;
+        let Some(last) = out.position(&begun.month) else {
+            return Err(Error::source(
+                &at,
+                format!("{} has no month {}", begun.title, begun.month),
+            ));
+        };
+        let later = out.layers.drain(last + 1..);
+        let later = later.filter_map(|l| Some((l.id, l.features?)));
+        let later: Vec<_> = later.collect();
+        out.later.splice(0..0, later);
+        out.begun = Some(begun);
+        out.add::<D>(store, dir, &file.lineage)?;
+        for n in last + 1..out.layers.len() {
+            out.play_on_the_layer_below(store, n)?;
+        }
+        Ok(out)
+    }
+
+    /// Has the patch at `n` that names no data files play on those of the layer below it.
+    fn play_on_the_layer_below(&mut self, store: &dyn SourceStore, n: usize) -> Result<(), Error> {
+        let [.., below, layer] = &mut self.layers[..=n] else {
+            return Ok(());
+        };
+        let Some(patch) = &mut layer.patch else {
+            return Ok(());
+        };
+        if patch.iterations.is_empty() && layer.restore.is_none() {
+            layer.restore.clone_from(&below.restore);
+            layer.files.clone_from(&below.files);
+            patch.iterations = match &below.patch {
+                Some(b) => b.iterations.clone(),
+                None => base_iterations(store, &self.base_file)?,
+            };
+        }
+        Ok(())
     }
 
     /// The layers of a world in `dir`: the base of `packs` and `overrides`, then each patch of
@@ -724,9 +812,11 @@ impl Lineage {
         overrides: Vec<Override>,
         lineage: &[String],
     ) -> Result<Self, Error> {
-        let mut layers = vec![LayerDef {
+        let base = LayerDef {
             id: BASE.to_owned(),
             dir: dir.to_path_buf(),
+            world: dir.to_path_buf(),
+            files: dir.to_path_buf(),
             patch: None,
             packs,
             overrides,
@@ -734,18 +824,41 @@ impl Lineage {
             drift: Vec::new(),
             features: None,
             migrations: Vec::new(),
-            restore: read_restore::<D>(store, &dir.join("restore.toml"))?,
-        }];
+            restore: restore_in::<D>(store, dir)?,
+        };
+        let mut out = Self {
+            layers: vec![base],
+            base_file: dir.join("world.toml"),
+            begun: None,
+            later: Vec::new(),
+        };
+        out.add::<D>(store, dir, lineage)?;
+        Ok(out)
+    }
+
+    /// Adds each patch of `lineage`, from `dir/patches/<id>/`, over the layers there are.
+    ///
+    /// # Errors
+    /// As [`Lineage::read`].
+    fn add<D: Dialect>(
+        &mut self,
+        store: &dyn SourceStore,
+        dir: &Path,
+        lineage: &[String],
+    ) -> Result<(), Error> {
+        let layers = &mut self.layers;
         let world = Loc::new(&dir.join("world.toml"), 0);
-        let mut last_date: Option<String> = None;
-        for (i, id) in lineage.iter().enumerate() {
+        let mut last_date = (layers.last())
+            .and_then(|l| l.patch.as_ref())
+            .map(|p| p.date.clone());
+        for id in lineage {
             let Some(month) = month_of(id) else {
                 return Err(Error::source(
                     &world,
                     format!("lineage: {id:?} is not a patch: <yyyy-mm>-<name>, the name lowercase letters, digits and hyphens"),
                 ));
             };
-            if lineage[..i].contains(id) {
+            if layers.iter().any(|l| l.id == *id) {
                 return Err(Error::source(
                     &world,
                     format!("lineage: {id} is listed twice"),
@@ -766,7 +879,10 @@ impl Lineage {
                     format!("id: {:?}, but the patch's folder is {id}", file.id),
                 ));
             }
-            let before = if i == 0 { "" } else { lineage[i - 1].as_str() };
+            let before = match layers.last() {
+                Some(l) if l.patch.is_some() => l.id.as_str(),
+                _ => "",
+            };
             if file.after != before {
                 return Err(Error::source(
                     &whole,
@@ -887,10 +1003,12 @@ impl Lineage {
             };
             let features = read_features::<D>(store, &pdir.join("features.toml"))?;
             let migrations = read_migrations::<D>(store, &pdir.join("migrations.toml"))?;
-            let restore = read_restore::<D>(store, &pdir.join("restore.toml"))?;
+            let restore = restore_in::<D>(store, &pdir)?;
             layers.push(LayerDef {
+                files: pdir.clone(),
                 id: id.clone(),
                 dir: pdir,
+                world: dir.to_path_buf(),
                 patch: Some(Patch {
                     id: file.id,
                     title: file.title,
@@ -908,7 +1026,7 @@ impl Lineage {
                 restore,
             });
         }
-        Ok(Self { layers })
+        Ok(())
     }
 
     /// The layer `id`'s place in the lineage: 0 for the base.
@@ -916,6 +1034,68 @@ impl Lineage {
     pub fn position(&self, id: &str) -> Option<usize> {
         self.layers.iter().position(|l| l.id == id)
     }
+}
+
+/// The iterations of the base's data files, as the `[land]` of its world file `path` names them.
+fn base_iterations(store: &dyn SourceStore, path: &Path) -> Result<BTreeMap<String, u32>, Error> {
+    #[derive(Deserialize)]
+    struct Head {
+        #[serde(default)]
+        land: BTreeMap<String, toml::Value>,
+    }
+    let text = store.read_to_string(path).map_err(|e| Error::io(path, e))?;
+    let head: Head = toml::from_str(&text).map_err(|e| Error::toml(path, &text, &e))?;
+    Ok(iterations(head.land))
+}
+
+/// The iterations `table` names, by file (`portal` for `portal_iteration`).
+fn iterations(table: impl IntoIterator<Item = (String, toml::Value)>) -> BTreeMap<String, u32> {
+    let one = |(key, n): (String, toml::Value)| {
+        let file = key.strip_suffix("_iteration")?.to_owned();
+        Some((file, u32::try_from(n.as_integer()?).ok()?))
+    };
+    table.into_iter().filter_map(one).collect()
+}
+
+/// The data files that a layer's month is played on, or that its own are built over, where the
+/// layer says so in the folder `files` ([`LayerDef::files`]): each file's the one its `restore.toml`
+/// builds over, else the one its `patch.toml` names, or for the base the `[land]` of its world file
+/// `base` ([`Lineage::base_file`]). `None` where the portal or the cell file is named nowhere.
+///
+/// # Errors
+/// A file that does not read.
+pub fn pair_of(
+    store: &dyn SourceStore,
+    files: &Path,
+    base: &Path,
+) -> Result<Option<PairIterations>, Error> {
+    let read = |path: &Path| -> Result<Option<toml::Table>, Error> {
+        if !store.is_file(path) {
+            return Ok(None);
+        }
+        let text = store.read_to_string(path).map_err(|e| Error::io(path, e))?;
+        toml::from_str(&text)
+            .map(Some)
+            .map_err(|e| Error::toml(path, &text, &e))
+    };
+    let restore = read(&files.join("restore.toml"))?.unwrap_or_default();
+    let named = match read(&files.join("patch.toml"))? {
+        Some(patch) => iterations(patch),
+        None if store.is_file(base) => base_iterations(store, base)?,
+        None => BTreeMap::new(),
+    };
+    let built = |file: &str| {
+        let n = restore.get(file)?.get("base")?.as_integer()?;
+        u32::try_from(n).ok()
+    };
+    let one = |file: &str| built(file).or_else(|| named.get(file).copied());
+    let pair = one("portal").zip(one("cell"));
+    Ok(pair.map(|(portal, cell)| PairIterations {
+        portal,
+        cell,
+        // A world names the language file by its language too.
+        local: one("local").or_else(|| one("local_English")),
+    }))
 }
 
 /// The patch's systems at `path` (its `features.toml`), when it has the file.
@@ -964,6 +1144,15 @@ fn read_features<D: Dialect>(
         off: file.features_off,
         era: file.era,
     }))
+}
+
+/// The restore of the layer in the folder `dir`, when it has one and `D` reads them.
+fn restore_in<D: Dialect>(store: &dyn SourceStore, dir: &Path) -> Result<Option<Restore>, Error> {
+    if D::READS_RESTORES {
+        read_restore::<D>(store, &dir.join("restore.toml"))
+    } else {
+        Ok(None)
+    }
 }
 
 /// Whether `swaps` are pairs of two models, two surfaces or two room shapes, or for a `region` of two

@@ -1,0 +1,66 @@
+[package]
+name = "lyceum-window"
+description = "The world editor's window: a loop that sleeps until there is something to do, a painter for egui on wgpu, and the same without a window, for tests and pictures."
+version = "0.3.10" # Lyceum's own version, shared by its crates (not the workspace's)
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+autotests = false
+
+[features]
+# Tier switch only: no code is gated on it. It selects the `gpu` test binary, which needs a
+# graphics device.
+retail-dats = []
+
+[dependencies]
+# The toolkit whose frames are run and painted; its vertices are sent as they are.
+egui = { workspace = true, features = ["bytemuck"] }
+bytemuck = "1"
+# The device, shared by the painter and by what the program draws itself. `noop` is a device that
+# draws nothing, so that a painter's work is counted on a machine without a graphics card.
+wgpu = { version = "31", features = ["noop"] }
+pollster.workspace = true
+# The window and its events.
+winit = { workspace = true, features = ["rwh_06"] }
+# Text copied and pasted.
+dereth-clipboard.workspace = true
+# Links, opened in the person's browser.
+open = "5"
+# Files and folders, chosen in the system's own dialog. On Linux that is the desktop's, asked for
+# over its portal.
+rfd = { version = "0.16", default-features = false, features = ["xdg-portal", "async-std"] }
+# The window's place, kept between starts.
+serde.workspace = true
+serde_json.workspace = true
+# The pictures of a run without a window.
+png.workspace = true
+tracing.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+winit = { workspace = true, features = ["rwh_06", "x11", "wayland", "wayland-dlopen", "wayland-csd-adwaita"] }
+
+[dev-dependencies]
+# The gallery and the measurements show the editor's own widgets.
+lyceum-widgets.workspace = true
+
+[lints]
+workspace = true
+
+[[test]]
+name = "cpu"
+path = "tests/cpu/main.rs"
+
+# Requires the `retail-dats` feature.
+[[test]]
+name = "gpu"
+path = "tests/gpu/main.rs"
+required-features = ["retail-dats"]
+
+# The system's window, hidden. It has to be opened on the main thread, which cargo's harness keeps
+# to itself.
+[[test]]
+name = "desktop"
+path = "tests/desktop/main.rs"
+harness = false
+required-features = ["retail-dats"]

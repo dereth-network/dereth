@@ -36,6 +36,19 @@ fn content() -> Option<(PathBuf, PathBuf)> {
 /// Boots the server in `dir` with `extra` added to `[server]`, types `input` on its console, and
 /// lets it run for two seconds.
 fn run(dir: &Path, client: &Path, pack: &Path, port: u16, extra: &str, input: &str) -> Output {
+    run_with(&["--run-for", "2"], dir, client, pack, port, extra, input)
+}
+
+/// The same with the switches `switches`.
+fn run_with(
+    switches: &[&str],
+    dir: &Path,
+    client: &Path,
+    pack: &Path,
+    port: u16,
+    extra: &str,
+    input: &str,
+) -> Output {
     std::fs::write(
         dir.join("empyrean.toml"),
         format!(
@@ -47,7 +60,7 @@ fn run(dir: &Path, client: &Path, pack: &Path, port: u16, extra: &str, input: &s
     )
     .unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_empyrean-server"))
-        .args(["--run-for", "2"])
+        .args(switches)
         .current_dir(dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -95,6 +108,33 @@ fn a_console_reply_is_written_at_log_level_error() {
     assert!(
         !stderr.contains("Initializing CommandManager"),
         "Info is off once the configuration is read:\n{stderr}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A server that was told to ends once whoever started it is gone, with nothing else to end it.
+#[test]
+fn a_server_ends_with_its_input_when_it_was_told_to() {
+    let Some((client, pack)) = content() else {
+        return;
+    };
+    let dir = scratch("console-until-input-ends");
+    let out = run_with(
+        &["--until-input-ends"],
+        &dir,
+        &client,
+        &pack,
+        19_430,
+        "",
+        "serverstatus\n",
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stdout.contains("Server Status:"), "{stdout}");
+    assert!(
+        stderr.contains("The console's input ended") && stderr.contains("Shutting down..."),
+        "{stderr}"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -13,28 +13,25 @@ use dereth_desktop::Product as _;
 #[must_use]
 pub fn world_home(world: &Path) -> PathBuf {
     if lyceum_foundry::repo_world::is_repository(world) {
-        let whole = std::path::absolute(world).unwrap_or_else(|_| world.to_path_buf());
-        let folder = whole
-            .parent()
-            .and_then(|p| p.file_name())
-            .map_or_else(|| "world".to_owned(), |n| n.to_string_lossy().into_owned());
-        // FNV-1a of the path: the same folder for the same repository, run after run.
-        let hash = whole
-            .to_string_lossy()
-            .bytes()
-            .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-                (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-            });
-        return dereth_client_runtime::platform::files::cache_dir()
-            .unwrap_or_else(std::env::temp_dir)
-            .join("lyceum-worlds")
-            .join(format!("{folder}-{:08x}", hash >> 32));
+        return kept(world);
     }
     world
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."))
         .to_path_buf()
+}
+
+/// The folder of the user's cache for the world repository `world`: what can be made again of it.
+#[must_use]
+pub fn kept(world: &Path) -> PathBuf {
+    lyceum_foundry::months::folder(&cache(), world)
+}
+
+/// The folder of the user's cache.
+#[must_use]
+pub fn cache() -> PathBuf {
+    dereth_client_runtime::platform::files::cache_dir().unwrap_or_else(std::env::temp_dir)
 }
 
 /// The land a world repository was last opened over, as the editor's settings remember it.

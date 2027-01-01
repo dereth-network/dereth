@@ -1,15 +1,18 @@
 //! Where a thing can be met in a month: at its own place when it is one that stands somewhere, and
-//! for a class wherever one of it does, or something that brings one forth.
+//! for a class wherever one of it does, or something that brings one forth. And which place a value
+//! says that is one.
 
 use std::collections::{BTreeMap, HashSet};
 
 use rayon::prelude::*;
 
 use crate::draft::View;
+use crate::meaning::{fold, PointOf};
 use crate::refs::{Refs, Use};
 use crate::run::{Read, State};
 use crate::store::ItemId;
 use crate::value::Val;
+use crate::words::Spot;
 
 /// A point of the world.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -53,6 +56,43 @@ pub fn own(view: &View<'_>, item: ItemId, at: usize) -> Option<Point> {
         cell: value(view, &state, cell)?.int()?.try_into().ok()?,
         at: point.try_into().ok()?,
     })
+}
+
+/// The point of the world that the value `v` at `spot` says, in a row whose other fields `row`
+/// gives: a cell with the point in it that is said beside it, or a table which has one. `None` for
+/// what says no place, and for one that is nowhere.
+#[must_use]
+pub fn said<'v, R: Read>(
+    read: &R,
+    spot: Spot<'_>,
+    v: Val<'v>,
+    row: &dyn Fn(&str) -> Option<Val<'v>>,
+) -> Option<Point> {
+    let point = |path: &[String], cell: Option<i64>, beside: &dyn Fn(&PointOf) -> Option<_>| {
+        let meaning = &read.annals().schema.meaning;
+        let mut places = meaning.places(spot.kind, spot.name);
+        let place = places.find(|p| !p.key && p.leads(path))?;
+        let of = place.says.iter().find_map(|s| s.naming()?.point.as_ref())?;
+        let cell = u32::try_from(cell?).ok().filter(|c| *c != 0)?;
+        Some(Point {
+            cell,
+            at: beside(of)?,
+        })
+    };
+    if let Val::Table(t) = v {
+        let mut path = spot.path.to_vec();
+        path.push(String::new());
+        return t.iter().find_map(|(name, v)| {
+            if let Some(last) = path.last_mut() {
+                *last = fold(name);
+            }
+            point(&path, v.int(), &|of| of.of(&|f| t.get(f)))
+        });
+    }
+    match spot.beside {
+        Some(t) => point(spot.path, v.int(), &|of| of.of(&|f| t.get(f))),
+        None => point(spot.path, v.int(), &|of| of.of(row)),
+    }
 }
 
 /// The classes `from`, and after them every class that brings one of them forth in the month at
@@ -112,6 +152,6 @@ pub fn met(view: &View<'_>, refs: &Refs, by: &str, item: ItemId, at: usize) -> V
 }
 
 /// The value of `field` in `state`.
-fn value<'v>(view: &'v View<'_>, state: &State, field: &str) -> Option<Val<'v>> {
+pub(crate) fn value<'v>(view: &'v View<'_>, state: &State, field: &str) -> Option<Val<'v>> {
     Some(view.value(state.get(view.name_id(field)?)?.value))
 }

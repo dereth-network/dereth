@@ -6,6 +6,10 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use dereth_pack::lineage::LayerDef;
+use lyceum_annals::repository::lineage;
+use lyceum_annals::typing::Sort;
+use lyceum_annals::value::Val;
+use lyceum_annals::words::Spot;
 use lyceum_annals::{
     Annals, Ask, Checked, Draft, Fault, Hand, ItemId, Months, Read, Refs, Schema, View, Words,
     Wrong,
@@ -18,7 +22,8 @@ use crate::toy::{self, Chance};
 /// The toy game's rows and what they say. A spot holds a thing, and links to another in its own
 /// landblock. A thing's wares are things, or, when its `c` is 1, the spot of the number where there
 /// is one; its `a` is a craft, of which one goes when the new ones come; its `b` is a thing it gives
-/// while there is trade. What it does sets a number of those.
+/// while there is trade, and is what it looks like too. What it does sets a number of those. One with
+/// the craft 1 needs a `c`, and one like the third a number of any sort.
 pub const SCHEMA: &str = r#"{
   "rows": {
     "rules": { "item": "rules", "file": "rules.toml", "key": [], "fields": {},
@@ -43,13 +48,13 @@ pub const SCHEMA: &str = r#"{
   "meanings": {
     "spot": [
       { "path": "cell", "names": ["landblock {value >> 16:04X}"] },
-      { "path": "class", "names": ["thing {value}"], "gives": true },
+      { "path": "class", "names": ["thing {value}"], "gives": true, "refused": true },
       { "path": "link", "names": ["spot {value:#06X}"], "gives": true, "alike": "{cell >> 16:04X}" }
     ],
     "thing": [
       { "path": "wares[].class", "names": ["spot {value:#06X}", "thing {value}"], "gives": true,
         "when": [{ "row": "int.c", "is": [1] }] },
-      { "path": "wares[].class", "names": ["thing {value}"], "gives": true },
+      { "path": "wares[].class", "names": ["thing {value}"], "gives": true, "refused": true },
       { "path": "int.a", "enum": "Craft" },
       { "path": "int.b", "names": ["thing {value}"], "gives": true, "loose": true,
         "when": [{ "rule": "features.trade", "is": [true] }] },
@@ -60,12 +65,93 @@ pub const SCHEMA: &str = r#"{
   },
   "titles": { "thing": ["{name}"], "spot": ["{class:title} in {cell >> 16:04X}"] },
   "given": { "thing": [], "spot": [{ "field": "class", "is": [2] }] },
+  "bodies": { "thing": "int.b" },
+  "needs": { "thing": [
+    { "field": "int.c", "is": [1, 2], "when": [{ "field": "int.a", "is": [1] }],
+      "unless": { "int.b": [0] },
+      "says": ["can't be sold until its {field} is set", "can't be sold until their {field} is set"] },
+    { "table": "int", "when": [{ "field": "like", "is": [3] }],
+      "says": ["breaks until it has numbers", "break until they have numbers"] }
+  ] },
   "made": { "thing {value}": [3] },
   "echoes": { "thing": [{ "field": "name", "of": "like", "apart": ["Name"],
                           "when": [{ "field": "int.c", "is": [2] }] }] },
   "stands": { "spot": { "cell": "cell", "at": "at", "what": "class",
                         "unless": [{ "field": "int.a", "is": [2] }] } }
 }"#;
+
+/// Things that name a mix by its number: a world may have one of its own, and the server has some.
+const MIXES: &str = r#"{
+  "rows": {
+    "thing": { "item": "thing {id}", "file": "thing/{id:03}.toml", "key": ["id"],
+               "fields": { "id": "int", "mix": "int" } },
+    "mix": { "item": "mix {id}", "file": "mix/{id:03}.toml", "key": ["id"],
+             "fields": { "id": "int", "name": "text" } }
+  },
+  "enums": { "Mixes": { "0": "0", "1": "1", "2": "2" } },
+  "words": { "Mixes": { "0": "nothing", "1": "apples", "2": "60% pears, 40% plums" } },
+  "meanings": { "thing": [
+    { "path": "mix", "names": ["mix {value}"], "gives": true, "loose": true, "own": "Mixes" }
+  ] },
+  "titles": { "mix": ["{name}"], "thing": ["Thing {id}"] }
+}"#;
+
+#[test]
+fn what_the_server_has_of_its_own_is_said_where_the_world_has_no_such_item() {
+    let own = "[[mix]]\nid = 2\nname = \"The world's own\"\n";
+    let things: String = (0..=3)
+        .map(|n| format!("[[thing]]\nid = {}\nmix = {n}\n", n + 1))
+        .collect();
+    let s = Scratch::new("own-mixes");
+    s.put("base/pack.toml", "name = \"base\"\nformat_version = 1\n");
+    s.put("base/rows.toml", &things);
+    let patch = "id = \"2000-01-one\"\ntitle = \"One\"\ndate = \"2000-01-10\"\nafter = \"\"\n\
+                 packs = [\"own\"]\n";
+    s.put("patches/2000-01-one/patch.toml", patch);
+    let pack = "name = \"one-own\"\nformat_version = 1\n";
+    s.put("patches/2000-01-one/packs/own/pack.toml", pack);
+    s.put("patches/2000-01-one/packs/own/rows.toml", own);
+    let world =
+        "format_version = 1\nname = \"toy\"\npacks = [\"base\"]\nlineage = [\"2000-01-one\"]\n";
+    s.put("world.toml", world);
+    let annals_of = |s: &Scratch| {
+        let schema = Schema::of_text(MIXES).unwrap();
+        let lineage = lineage(&s.path().join("world.toml")).unwrap();
+        let annals = Annals::open(&lineage, schema, None, &|_| Err("none".into())).unwrap();
+        assert!(annals.problems.is_empty(), "{:?}", annals.problems);
+        annals
+    };
+    let annals = annals_of(&s);
+    let words = Words::of(&annals);
+    let kind = annals.schema.kind("thing").unwrap();
+    let said = |mix: i64, at: usize| {
+        let spot = Spot::whole(kind, "mix");
+        words.value(&annals, spot, Val::Int(mix), &|_| None, at)
+    };
+    let text = |mix, at| said(mix, at).map(|w| (w.text, w.item.is_some()));
+    assert_eq!(text(1, 0), Some(("apples".to_owned(), false)));
+    // A world's own mix stands in the place of the server's.
+    assert_eq!(text(2, 1), Some(("The world's own".to_owned(), true)));
+    // A number neither has says no more than itself.
+    assert_eq!(text(3, 1), Some(("3".to_owned(), false)));
+    // It is found by its words.
+    let meaning = &annals.schema.meaning;
+    assert_eq!(meaning.number(kind, "mix", "Apples"), Some(1));
+    // In a world with mixes of its own what is named is a thing, and in one without it a word.
+    let is_word = |annals: &Annals| {
+        let words = Words::of(annals);
+        matches!(
+            words.sort(annals, Spot::whole(kind, "mix"), &|_| None),
+            Sort::Word(_)
+        )
+    };
+    assert!(!is_word(&annals));
+    s.put(
+        "patches/2000-01-one/packs/own/rows.toml",
+        "[[thing]]\nid = 9\n",
+    );
+    assert!(is_word(&annals_of(&s)));
+}
 
 const SYSTEMS: [&str; 2] = ["new_crafts", "trade"];
 
@@ -478,6 +564,18 @@ impl<'a> Whole<'a> {
                     add(item, "", format!("twice {other}"), String::new());
                 }
             }
+            if item.starts_with("thing ") && number(row, "int.b") == 0 {
+                add(item, "int.b", "modelless".to_owned(), "int.b".to_owned());
+            }
+            // Only a 0 that is written spares it.
+            let spared = row.contains_key("int.b") && number(row, "int.b") == 0;
+            let lacks = !spared && ![1, 2].contains(&number(row, "int.c"));
+            if number(row, "int.a") == 1 && lacks {
+                add(item, "int.c", "lacks 0".to_owned(), "int.c".to_owned());
+            }
+            if number(row, "like") == 3 && !row.keys().any(|f| f.starts_with("int.")) {
+                add(item, "", "lacks 1".to_owned(), "int".to_owned());
+            }
             let must = match item.split(' ').next().unwrap() {
                 "thing" => item != "thing 3",
                 "spot" => number(row, "class") == 2,
@@ -511,13 +609,15 @@ fn months(m: &Months) -> BTreeSet<usize> {
 /// `f`, as [`Whole`] has it.
 fn key(read: &impl Read, f: &Fault) -> Key {
     let what = match &f.wrong {
-        Wrong::NotThere { name } => format!("no {name}"),
+        Wrong::NotThere { name, .. } => format!("no {name}"),
         Wrong::NotInGame { of, value } => format!("{of} {value}"),
         Wrong::Apart { to } => format!("apart {}", read.item_name(*to)),
         Wrong::Misnamed { of } => format!("misnamed {}", read.item_name(*of)),
         Wrong::Twice { with } => format!("twice {}", read.item_name(*with)),
         Wrong::NotInFiles { record, .. } => format!("{record:?}"),
         Wrong::Ungiven => "ungiven".to_owned(),
+        Wrong::NoModel => "modelless".to_owned(),
+        Wrong::Unfinished { need } => format!("lacks {need}"),
     };
     let field = f.field.map_or("", |n| read.name(n));
     (read.item_name(f.item).to_owned(), field.to_owned(), what)
@@ -646,20 +746,24 @@ fn alike(read: &impl Read, refs: &Refs, words: &Words, whole: &Whole<'_>, said: 
 
 /// The things a person may mean by `text`, found and by hand.
 fn found(read: &impl Read, words: &Words, whole: &Whole<'_>, at: usize, text: &str, said: &str) {
-    for kind in ["thing", "spot"] {
-        let place = read.annals().schema.kind(kind).unwrap();
-        let sought = text.trim().to_lowercase();
-        let number = i64::from_str_radix(&sought, 16)
-            .ok()
-            .map(|n| called(kind, n));
+    let sought = text.trim().to_lowercase();
+    let number = i64::from_str_radix(&sought, 16).ok();
+    for kinds in [&["thing"][..], &["spot"], &["thing", "spot"]] {
+        let places = kinds.iter().map(|k| read.annals().schema.kind(k).unwrap());
+        let places: Vec<u8> = places.collect();
         let mut hand = Vec::new();
         let ever = |name: &&String| (0..whole.months.len()).any(|m| whole.there(name, m));
-        for name in items().iter().filter(|i| i.starts_with(kind)).filter(ever) {
-            let item = read.find_item(place, name).unwrap();
+        let own = |name: &&String| kinds.iter().any(|k| name.starts_with(k));
+        for name in items().iter().filter(own).filter(ever) {
+            let item = places
+                .iter()
+                .find_map(|p| read.find_item(*p, name))
+                .unwrap();
+            let is = |n: i64| kinds.iter().any(|k| called(k, n) == *name);
             let title = whole.title(name, at).to_lowercase();
             let words: Vec<&str> = title.split(' ').collect();
             let mut ends = (0..words.len()).map(|n| words[n..].join(" "));
-            let rank = if number.as_ref() == Some(name) {
+            let rank = if number.is_some_and(is) {
                 0
             } else if title == sought {
                 1
@@ -672,13 +776,15 @@ fn found(read: &impl Read, words: &Words, whole: &Whole<'_>, at: usize, text: &s
             } else {
                 continue;
             };
-            hand.push((rank, !whole.there(name, at), title.len(), item));
+            // What the month hasn't got comes after all it has, but for the one of that number.
+            let away = rank > 0 && !whole.there(name, at);
+            hand.push((away, rank, title.len(), item));
         }
         hand.sort_unstable();
         let hand: Vec<ItemId> = hand.into_iter().map(|h| h.3).collect();
-        let found = words.find(read, place, text, at, usize::MAX);
-        assert_eq!(found, hand, "{said}: {kind} {text:?} at {at}");
-        let one = words.find(read, place, text, at, 1);
+        let found = words.find(read, &places, text, at, usize::MAX);
+        assert_eq!(found, hand, "{said}: {kinds:?} {text:?} at {at}");
+        let one = words.find(read, &places, text, at, 1);
         assert_eq!(one.as_slice(), &hand[..hand.len().min(1)]);
     }
 }
@@ -972,15 +1078,17 @@ fn a_question_that_names_nothing_says_so() {
     };
     for (question, slips) in [
         ("a = smithing uses:\"thing 1\" has:skill", &[][..]),
-        ("quality > 3", &["nothing has a field called quality"]),
+        ("quality > 3", &["there's no field called quality"]),
+        ("thing 1, 2", &[]),
+        ("thing 1, 99, 98", &["there's nothing called thing 99"]),
         // One another kind has is none here, but for a thing's own number.
-        ("kind:spot a > 3", &["a spot has no a"]),
+        ("kind:spot a > 3", &["a spot has no field called a"]),
         ("kind:spot,thing a > 3 number = 1", &[]),
         (
             "no:qualm uses:wizardry light",
             &[
-                "nothing has a field called qualm",
-                "nothing is called wizardry",
+                "there's no field called qualm",
+                "there's nothing called wizardry",
             ],
         ),
     ] {
@@ -999,18 +1107,11 @@ fn one(seed: u64, seen: &mut Seen) {
     let was = Whole::of(&a, &switches);
     let said = format!("seed {seed}");
     alike(&a, &refs, &words, &was, &said);
-    let every = |read: &dyn Fn(&str) -> Option<ItemId>| -> Vec<ItemId> {
-        items().iter().filter_map(|i| read(i)).collect()
-    };
     let ever = |whole: &Whole<'_>| -> BTreeMap<Key, BTreeSet<usize>> {
         let all = whole.faults().into_iter();
         all.map(|(k, at)| (k, at.into_keys().collect())).collect()
     };
-    let all = every(&|n| a.item(n));
-    let faults: Vec<Fault> = all
-        .iter()
-        .flat_map(|i| refs.faults(&a, &words, *i))
-        .collect();
+    let faults = refs.all_faults(&a, &words);
     same_faults(&a, &faults, &ever(&was), &was.faults(), &said);
 
     let mut c = Chance::new(seed ^ 0xC3C3);
@@ -1031,11 +1132,7 @@ fn one(seed: u64, seen: &mut Seen) {
         let now = Whole::of(&view, &switches);
         alike(&view, &refs, &words, &now, &said);
         same_check(&view, &refs, &words, (&was, &now), seen, &said);
-        let all = every(&|n| view.item(n));
-        let faults: Vec<Fault> = all
-            .iter()
-            .flat_map(|i| refs.faults(&view, &words, *i))
-            .collect();
+        let faults = refs.all_faults(&view, &words);
         same_faults(&view, &faults, &ever(&now), &now.faults(), &said);
     }
 }
@@ -1066,15 +1163,85 @@ fn what_names_what_and_what_a_change_breaks_is_what_reading_everything_says() {
                 assert!(all.contains_key(&what), "{what}: {all:?}");
             }
         }
+        // What one looks like and lives by is its own affair alone.
+        for what in ["modelless", "lacks"] {
+            let what = format!("{how} {what}");
+            assert!(all.contains_key(&what), "{all:?}");
+            let what = format!("{what}, elsewhere");
+            assert!(!all.contains_key(&what), "{all:?}");
+        }
     }
 }
 
-/// Behaviour: none (tooling: which faults of a world are its known worlds' own).
 #[test]
-fn a_fault_is_a_world_on_files_too_when_that_says_the_same_then() {
+fn what_only_comes_with_another_is_told_apart_from_what_nobody_gives() {
+    let mut told = BTreeSet::new();
+    for seed in 1..=20 {
+        let s = Scratch::new("alone");
+        let (a, _) = made(seed, &s);
+        let (refs, words) = (Refs::of(&a), Words::of(&a));
+        let all = refs.all_faults(&a, &words).into_iter();
+        for f in all.filter(|f| f.wrong == Wrong::Ungiven) {
+            let kind = a.item_name(f.item).split(' ').next().unwrap().to_owned();
+            told.insert((kind, f.say(&a, &refs, &words)));
+        }
+    }
+    let told: Vec<_> = told.iter().map(|(k, w)| (k.as_str(), w.as_str())).collect();
+    let spot = "it only appears when something links to it, and nothing does";
+    let thing = "nothing gives, sells, drops, crafts or places it";
+    assert_eq!(told, [("spot", spot), ("thing", thing)]);
+}
+
+/// Behaviour: none (tooling: what the editor calls wrong).
+#[test]
+fn a_field_that_works_without_its_system_is_not_told_as_out_of_the_game() {
+    let kept = SCHEMA.replacen(
+        "\"meanings\":",
+        "\"kept\": { \"thing\": [\"int.a\"] }, \"meanings\":",
+        1,
+    );
+    let s = Scratch::new("kept");
+    s.put("base/pack.toml", "name = \"base\"\nformat_version = 1\n");
+    let rows = "[[rules]]\nfeatures = { new_crafts = true }\n[[thing]]\nid = 1\nint = { a = 1 }\n";
+    s.put("base/rows.toml", rows);
+    let world = "format_version = 1\nname = \"toy\"\npacks = [\"base\"]\nlineage = []\n";
+    s.put("world.toml", world);
+    let told = |schema: &str| {
+        let lineage = lineage(&s.path().join("world.toml")).unwrap();
+        let schema = Schema::of_text(schema).unwrap();
+        let a = Annals::open(&lineage, schema, None, &|_| Err("none".into())).unwrap();
+        assert!(a.problems.is_empty(), "{:?}", a.problems);
+        let all = a.refs().all_faults(&a, a.words());
+        all.iter()
+            .filter(|f| matches!(f.wrong, Wrong::NotInGame { .. }))
+            .count()
+    };
+    assert_eq!([told(SCHEMA), told(&kept)], [1, 0]);
+}
+
+/// Behaviour: none (tooling: how what is wrong with several things is said).
+#[test]
+fn several_things_nobody_gives_are_told_as_several() {
+    let s = Scratch::new("unused");
+    let a = on_file(&s, "[[thing]]\nid = 1\n[[thing]]\nid = 2\n", "", "", &[]);
+    let all = a.refs().all_faults(&a, a.words()).into_iter();
+    let all: Vec<Fault> = all.filter(|f| f.wrong == Wrong::Ungiven).collect();
+    let draft = Draft::default();
+    let view = View {
+        annals: &a,
+        draft: &draft,
+    };
+    let said = |all: &[Fault]| lyceum_annals::wrongs::said(&view, a.refs(), a.words(), all).0;
+    let nothing = "nothing gives, sells, drops, crafts or places";
+    assert_eq!(said(&all), format!("2 things: {nothing} them"));
+    assert_eq!(said(&all[..1]), format!("thing 1: {nothing} it"));
+}
+
+/// A world of two months, of which the second stands on a known world: the rows of the base, those
+/// the first month brings, and those of the known world. What is `kept` stays past that as it was.
+fn on_file(s: &Scratch, base: &str, dated: &str, known: &str, kept: &[&str]) -> Annals {
     const A: &str = "2001-01-one";
     const B: &str = "2001-02-two";
-    let s = Scratch::new("on-file");
     s.put(
         "world.toml",
         &format!(
@@ -1087,43 +1254,54 @@ fn a_fault_is_a_world_on_files_too_when_that_says_the_same_then() {
             &format!("format_version = 1\nid = \"{id}\"\ntitle = \"{id}\"\ndate = \"{}-01\"\nafter = \"{after}\"\npacks = [{packs}]\n", &id[..7]),
         );
     }
-    // Thing 9 there never is, and thing 8 comes with the known world.
-    s.put(
-        "base/rows.toml",
-        "[[thing]]\nid = 1\nwares = [{ class = 9 }]\n[[thing]]\nid = 2\nlike = 9\n[[thing]]\nid = 5\nlike = 1\n",
-    );
-    s.put(
-        &format!("patches/{A}/packs/dated/rows.toml"),
-        "[[thing]]\nid = 3\nwares = [{ class = 1 }, { class = 9 }]\n[[thing]]\nid = 4\nlike = 8\n[[thing]]\nid = 5\nlike = 9\n",
-    );
+    s.put("base/rows.toml", base);
+    s.put(&format!("patches/{A}/packs/dated/rows.toml"), dated);
     s.put(
         &format!("patches/{B}/checkpoint.toml"),
         "source = \"KNOWN\"\nrevision = \"1\"\n",
     );
-    s.put(
-        &format!("patches/{B}/drift.toml"),
-        "[[drift]]\nitem = \"thing 5\"\ntake = \"keep\"\n[[drift]]\nitem = \"thing 3\"\ntake = \"keep\"\n",
-    );
-    s.put(
-        &format!("known/{B}/rows.toml"),
-        "[[thing]]\nid = 1\nwares = [{ class = 9 }]\n[[thing]]\nid = 2\nlike = 1\n[[thing]]\nid = 3\nwares = [{ class = 9 }]\n[[thing]]\nid = 4\nlike = 8\n[[thing]]\nid = 5\nlike = 1\n[[thing]]\nid = 8\n",
-    );
+    let kept = kept.iter();
+    let kept: String = kept
+        .map(|k| format!("[[drift]]\nitem = \"{k}\"\ntake = \"keep\"\n"))
+        .collect();
+    s.put(&format!("patches/{B}/drift.toml"), &kept);
+    s.put(&format!("known/{B}/rows.toml"), known);
     let schema = Schema::of_text(SCHEMA).unwrap();
     let lineage = lyceum_annals::repository::lineage(&s.path().join("world.toml")).unwrap();
     let known = |l: &LayerDef| Ok(s.path().join("known").join(&l.id));
     let a = Annals::open(&lineage, schema, None, &known).unwrap();
     assert!(a.problems.is_empty(), "{:?}", a.problems);
-    let all = a.refs().all_faults(&a, a.words());
-    let missing = all.iter().filter(|f| f.wrong.word() == "missing");
-    let mut told: Vec<(&str, BTreeSet<usize>, Vec<usize>)> = missing
+    a
+}
+
+/// The faults of `a` of the kind `word`: whose, when, and the known worlds that have them too.
+fn told<'a>(a: &'a Annals, word: &str) -> Vec<(&'a str, BTreeSet<usize>, Vec<usize>)> {
+    let all = a.refs().all_faults(a, a.words());
+    let all = all.iter().filter(|f| f.wrong.word() == word);
+    let mut told: Vec<_> = all
         .map(|f| {
             let first = usize::from(f.months.first().unwrap());
             (a.item_name(f.item), months(&f.months), a.on_file(f, first))
         })
         .collect();
     told.sort();
+    told
+}
+
+/// Behaviour: none (tooling: which faults of a world are its known worlds' own).
+#[test]
+fn a_fault_is_a_world_on_files_too_when_that_says_the_same_then() {
+    let s = Scratch::new("on-file");
+    // Thing 9 there never is, and thing 8 comes with the known world.
+    let a = on_file(
+        &s,
+        "[[thing]]\nid = 1\nwares = [{ class = 9 }]\n[[thing]]\nid = 2\nlike = 9\n[[thing]]\nid = 5\nlike = 1\n",
+        "[[thing]]\nid = 3\nwares = [{ class = 1 }, { class = 9 }]\n[[thing]]\nid = 4\nlike = 8\n[[thing]]\nid = 5\nlike = 9\n",
+        "[[thing]]\nid = 1\nwares = [{ class = 9 }]\n[[thing]]\nid = 2\nlike = 1\n[[thing]]\nid = 3\nwares = [{ class = 9 }]\n[[thing]]\nid = 4\nlike = 8\n[[thing]]\nid = 5\nlike = 1\n[[thing]]\nid = 8\n",
+        &["thing 5", "thing 3"],
+    );
     assert_eq!(
-        told,
+        told(&a, "missing"),
         [
             // In both known worlds from the start.
             ("thing 1", BTreeSet::from([0, 1, 2]), vec![0, 2]),
@@ -1136,5 +1314,97 @@ fn a_fault_is_a_world_on_files_too_when_that_says_the_same_then() {
             // Kept past a known world that says otherwise.
             ("thing 5", BTreeSet::from([1, 2]), Vec::new()),
         ]
+    );
+}
+
+/// Behaviour: none (tooling: what is told of a thing nobody could see).
+#[test]
+fn a_thing_without_a_model_is_told_until_it_has_one() {
+    let s = Scratch::new("no-model");
+    let a = on_file(
+        &s,
+        "[[thing]]\nid = 1\n[[thing]]\nid = 2\nint.b = 1\n[[thing]]\nid = 3\nint.b = 0\n[[thing]]\nid = 4\nint.b = 1\n[[thing]]\nid = 5\n",
+        "[[thing]]\nid = 1\nint.b = 2\n[[thing]]\nid = 4\nint.b = 0\n",
+        "[[thing]]\nid = 1\nint.b = 2\n[[thing]]\nid = 2\nint.b = 1\n[[thing]]\nid = 3\nint.b = 0\n[[thing]]\nid = 4\nint.b = 1\n[[thing]]\nid = 5\n",
+        &["thing 4"],
+    );
+    assert_eq!(
+        told(&a, "no-model"),
+        [
+            // The first month gives it one.
+            ("thing 1", BTreeSet::from([0]), vec![0]),
+            // The number 0 is none.
+            ("thing 3", BTreeSet::from([0, 1, 2]), vec![0, 2]),
+            // The first month takes it, and that is kept past a known world that has it.
+            ("thing 4", BTreeSet::from([1, 2]), Vec::new()),
+            ("thing 5", BTreeSet::from([0, 1, 2]), vec![0, 2]),
+        ]
+    );
+    let all = a.refs().all_faults(&a, a.words());
+    let all = all.into_iter().filter(|f| f.wrong == Wrong::NoModel);
+    let (one, several): (Vec<_>, Vec<_>) = all.partition(|f| a.item_name(f.item) == "thing 1");
+    let draft = Draft::default();
+    let view = View {
+        annals: &a,
+        draft: &draft,
+    };
+    let said = |all: &[Fault]| lyceum_annals::wrongs::said(&view, a.refs(), a.words(), all).0;
+    assert_eq!(
+        said(&one),
+        "thing 1: no model, so it can't appear in the game until its Int: b is set"
+    );
+    assert_eq!(
+        said(&several),
+        "3 things: no model, so they can't appear in the game until their Int: b is set"
+    );
+}
+
+/// Behaviour: none (tooling: what is told of a thing that is only half made).
+#[test]
+fn a_thing_is_told_to_be_unfinished_while_it_lacks_what_one_like_it_needs() {
+    let s = Scratch::new("unfinished");
+    let known = "[[thing]]\nid = 1\nint.a = 1\n[[thing]]\nid = 2\nint.a = 1\nint.c = 2\n[[thing]]\nid = 3\nint.a = 1\nint.b = 0\n[[thing]]\nid = 4\nlike = 3\n[[thing]]\nid = 5\nlike = 3\nskill.x = { sac = 1 }\n[[thing]]\nid = 6\nint.a = 1\n";
+    let a = on_file(
+        &s,
+        known,
+        "[[thing]]\nid = 1\nint.c = 1\n[[thing]]\nid = 4\nint.b = 1\n",
+        known,
+        &[],
+    );
+    assert_eq!(
+        told(&a, "unfinished"),
+        [
+            // The first month gives it what it needs; one that is written to be spared needs
+            // nothing, and it isn't.
+            ("thing 1", BTreeSet::from([0]), vec![0]),
+            ("thing 4", BTreeSet::from([0]), vec![0]),
+            // An entry of another table won't do.
+            ("thing 5", BTreeSet::from([0, 1, 2]), vec![0, 2]),
+            ("thing 6", BTreeSet::from([0, 1, 2]), vec![0, 2]),
+        ]
+    );
+    let all = a.refs().all_faults(&a, a.words()).into_iter();
+    let all: Vec<_> = all.filter(|f| f.wrong.word() == "unfinished").collect();
+    let draft = Draft::default();
+    let view = View {
+        annals: &a,
+        draft: &draft,
+    };
+    let said = |things: &[&str]| {
+        let these = all.iter().filter(|f| things.contains(&a.item_name(f.item)));
+        let these: Vec<_> = these.cloned().collect();
+        lyceum_annals::wrongs::said(&view, a.refs(), a.words(), &these).0
+    };
+    assert_eq!(
+        said(&["thing 1"]),
+        "thing 1: can't be sold until its Int: c is set"
+    );
+    assert_eq!(
+        said(&["thing 1", "thing 6"]),
+        "2 things: can't be sold until their Int: c is set"
+    );
+    assert_eq!(
+        said(&["thing 4", "thing 5"]),
+        "2 things: break until they have numbers"
     );
 }

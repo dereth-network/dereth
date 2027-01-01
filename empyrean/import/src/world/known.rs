@@ -19,6 +19,13 @@ use dereth_pack::store::DiskStore;
 use empyrean_world_db::world::Ac1World;
 use sha2::{Digest as _, Sha256};
 
+use super::restores::Scratch;
+
+/// How often a finished folder is moved into place while others put theirs there.
+const TRIES: usize = 50;
+const PAUSE: std::time::Duration = std::time::Duration::from_millis(20);
+const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
 const USAGE: &str = "usage: empyrean-import world known --world <world.toml> --out <folder> [--layer <id>] [--dumps <folder>]";
 
 /// What the folder says of itself.
@@ -32,9 +39,12 @@ fn said(world: &Path, layer: &str, dumps: Option<&Path>) -> Result<Option<String
     let Some((pin, _, _)) = empyrean_world_db::world::checkpoint_of(world, layer, dumps)? else {
         return Ok(None);
     };
-    let dir = world.parent().unwrap_or(Path::new("."));
-    let keys = std::fs::read(dir.join("patches").join(layer).join("keys.toml"))
-        .map_err(|e| format!("{layer}: keys.toml: {e}"))?;
+    let lineage =
+        Lineage::read_world_file::<Ac1World>(&DiskStore, world).map_err(|e| e.to_string())?;
+    let of = lineage.layers.iter().find(|l| l.id == layer);
+    let dir = of.map_or_else(PathBuf::new, |l| l.dir.clone());
+    let keys =
+        std::fs::read(dir.join("keys.toml")).map_err(|e| format!("{layer}: keys.toml: {e}"))?;
     let keys: String = Sha256::digest(&keys)
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -80,7 +90,7 @@ fn gathered(files: BTreeMap<String, String>) -> BTreeMap<String, String> {
 /// A world, pin or dump that doesn't read, and a folder that can't be written.
 pub fn write(world: &Path, layer: &str, dumps: Option<&Path>, dir: &Path) -> Result<bool, String> {
     let said = said(world, layer, dumps)?.ok_or_else(|| format!("{layer} is no checkpoint"))?;
-    if stands(dir, &said) {
+    if std::fs::read_to_string(dir.join(SAID)).is_ok_and(|t| t == said) {
         return Ok(false);
     }
     // Only a folder this wrote is written over.
@@ -93,41 +103,66 @@ pub fn write(world: &Path, layer: &str, dumps: Option<&Path>, dir: &Path) -> Res
     }
     let files = empyrean_world_db::world::known_files(world, layer, dumps)?
         .ok_or_else(|| format!("{layer} is no checkpoint"))?;
-    placed(dir, &gathered(files), &said)?;
-    Ok(true)
+    put(dir, &gathered(files), &said)
 }
 
-/// Whether the known world in `dir` is the one `said` describes.
-fn stands(dir: &Path, said: &str) -> bool {
-    std::fs::read_to_string(dir.join(SAID)).is_ok_and(|t| t == said)
-}
-
-/// Writes `files` beside `dir`, then moves them into place, so `dir` never holds half a world.
-/// Several programs may make the same world at once: each writes a folder of its own, and the
-/// first to finish is kept.
-fn placed(dir: &Path, files: &BTreeMap<String, String>, said: &str) -> Result<(), String> {
-    let part = dir.with_extension(format!("part-{}", std::process::id()));
+/// `files` put in `dir`, with `said` of them; whether they weren't there already. They are written
+/// beside the folder and moved into place, so a folder is never half a world, and two programs that
+/// write the same one at once don't write in each other's files.
+fn put(dir: &Path, files: &BTreeMap<String, String>, said: &str) -> Result<bool, String> {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let io = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
-    if part.exists() {
-        std::fs::remove_dir_all(&part).map_err(|e| io(&part, e))?;
-    }
-    std::fs::create_dir_all(&part).map_err(|e| io(&part, e))?;
+    let name = dir.file_name().unwrap_or_default().to_string_lossy();
+    let beside = dir.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(beside).map_err(|e| io(beside, e))?;
+    clear(beside, &format!(".{name}-"));
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let part = beside.join(format!(".{name}-{}-{n}", std::process::id()));
+    let scratch = Scratch(part);
+    let part = &scratch.0;
+    std::fs::create_dir(part).map_err(|e| io(part, e))?;
     for (name, text) in files {
         let path = part.join(name);
         std::fs::write(&path, text).map_err(|e| io(&path, e))?;
     }
-    std::fs::write(part.join(SAID), said).map_err(|e| io(&part, e))?;
-    if dir.exists() && !stands(dir, said) {
-        std::fs::remove_dir_all(dir).map_err(|e| io(dir, e))?;
+    std::fs::write(part.join(SAID), said).map_err(|e| io(part, e))?;
+    let there = || std::fs::read_to_string(dir.join(SAID)).is_ok_and(|t| t == said);
+    let mut moved = Ok(());
+    // Another program may put the folder there in between, now and then again.
+    for _ in 0..TRIES {
+        if there() {
+            return Ok(false);
+        }
+        // What is there goes in one step too; there may be nothing.
+        let gone = Scratch(part.with_extension("gone"));
+        let _ = std::fs::rename(dir, &gone.0);
+        moved = std::fs::rename(part, dir);
+        if moved.is_ok() {
+            return Ok(true);
+        }
+        // Someone else's is there, or is looked at just now.
+        std::thread::sleep(PAUSE);
     }
-    if !stands(dir, said) {
-        match std::fs::rename(&part, dir) {
-            Ok(()) => return Ok(()),
-            Err(_) if stands(dir, said) => {}
-            Err(e) => return Err(io(dir, e)),
+    if there() {
+        return Ok(false);
+    }
+    moved.map(|()| true).map_err(|e| io(dir, e))
+}
+
+/// Removes what programs that were stopped left in `beside` of folders whose names begin with
+/// `begins`: those nothing was written in for a day.
+fn clear(beside: &Path, begins: &str) {
+    let old = |e: &std::fs::DirEntry| {
+        let written = e.metadata().and_then(|m| m.modified()).ok();
+        written.and_then(|t| t.elapsed().ok()) > Some(DAY)
+    };
+    let all = std::fs::read_dir(beside).into_iter().flatten().flatten();
+    for e in all {
+        if e.file_name().to_string_lossy().starts_with(begins) && old(&e) {
+            // What can't be removed is tried again next time.
+            let _ = std::fs::remove_dir_all(e.path());
         }
     }
-    std::fs::remove_dir_all(&part).map_err(|e| io(&part, e))
 }
 
 /// `empyrean-import world known`.
@@ -189,38 +224,6 @@ pub fn run(args: &[String]) -> Result<bool, String> {
 mod tests {
     use super::*;
 
-    /// Another program's half-written copy isn't built on, and a copy that is already there and
-    /// whole is kept.
-    #[test]
-    fn two_programs_that_make_one_known_world_leave_a_whole_one() {
-        let root = std::env::temp_dir().join(format!("known-worlds-{}", std::process::id()));
-        let dir = root.join("2005-02-first");
-        let other = root.join("2005-02-first.part");
-        std::fs::create_dir_all(&other).unwrap();
-        std::fs::write(other.join("quest-000.toml"), "half").unwrap();
-        let files = |text: &str| BTreeMap::from([("weenie-000.toml".to_owned(), text.to_owned())]);
-        let names = |d: &Path| -> Vec<String> {
-            let mut names: Vec<String> = std::fs::read_dir(d)
-                .unwrap()
-                .map(|e| e.unwrap().file_name().into_string().unwrap())
-                .collect();
-            names.sort();
-            names
-        };
-
-        placed(&dir, &files("old"), "old").unwrap();
-        placed(&dir, &files("new"), "new").unwrap();
-        placed(&dir, &files("late"), "new").unwrap();
-
-        let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
-        assert_eq!(read("weenie-000.toml"), "new");
-        assert_eq!(read(SAID), "new");
-        assert_eq!(names(&dir).len(), 2);
-        assert_eq!(names(&other), ["quest-000.toml"]);
-        assert_eq!(names(&root), ["2005-02-first", "2005-02-first.part"]);
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-
     #[test]
     fn rows_files_of_a_kind_are_put_together_a_few_megabytes_to_a_file() {
         let row = |n: usize| {
@@ -261,5 +264,34 @@ mod tests {
         };
         assert_eq!(classes("weenie-000.toml"), [1, 2]);
         assert_eq!(classes("weenie-001.toml"), [3]);
+    }
+
+    #[test]
+    fn two_programs_that_write_the_same_world_leave_it_whole() {
+        let root = std::env::temp_dir().join(format!("known-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root = Scratch(root);
+        let dir = root.0.join("known/month");
+        let files = |text: &str| -> BTreeMap<String, String> {
+            let file = |n: usize| (format!("weenie-{n:03}.toml"), format!("{text} {n}"));
+            (0..40).map(file).collect()
+        };
+        assert_eq!(put(&dir, &files("old"), "old"), Ok(true));
+        assert_eq!(put(&dir, &files("old"), "old"), Ok(false));
+        // What is in the folder now is of other pins: both make it anew.
+        let new = files("new");
+        std::thread::scope(|s| {
+            let all: Vec<_> = (0..4)
+                .map(|_| s.spawn(|| put(&dir, &new, "new").unwrap()))
+                .collect();
+            assert!(all.into_iter().any(|t| t.join().unwrap()));
+        });
+        assert_eq!(std::fs::read_to_string(dir.join(SAID)).unwrap(), "new");
+        for (name, text) in &new {
+            assert_eq!(&std::fs::read_to_string(dir.join(name)).unwrap(), text);
+        }
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), new.len() + 1);
+        // Nothing is left beside it.
+        assert_eq!(std::fs::read_dir(dir.parent().unwrap()).unwrap().count(), 1);
     }
 }

@@ -198,6 +198,15 @@ pub struct Offer {
     pub notes: String,
 }
 
+/// The host's own world, which a hosted world's month is made from in place of the official one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MadeOf {
+    /// Its world file.
+    pub world: PathBuf,
+    /// What it is called.
+    pub title: String,
+}
+
 /// What a world keeps of its world repository ([`RECORD`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -208,6 +217,10 @@ pub struct Record {
     /// era's line names; `None` for a world that plays that line.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub month: Option<String>,
+    /// The host's own world that month is made from, when it isn't the official one: no release
+    /// changes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub made_of: Option<MadeOf>,
     /// What the month it serves is called and when it began, once a release has said.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub named: Option<Month>,
@@ -331,6 +344,8 @@ pub struct View {
     pub release: Option<String>,
     /// For a world kept on a month: that month's id.
     pub month: Option<String>,
+    /// The host's own world its month is made from, when it is.
+    pub made_of: Option<MadeOf>,
     /// The month it serves, by its name and date, once known.
     pub named: Option<Month>,
     /// The change log entries of the release the layer last changed in.
@@ -369,6 +384,7 @@ pub fn view(dir: &Path) -> Option<View> {
             .flatten(),
         release: r.served.as_ref().map(|s| s.release.clone()),
         month: r.month,
+        made_of: r.made_of,
         named: r.named,
         notes: r.notes,
         offered: r.offer.as_ref().map(|o| o.to.release.clone()),
@@ -485,12 +501,14 @@ pub fn on_month(
 ) -> Result<(), String> {
     let _held = host_updates::hold(dir)?;
     let _ = std::fs::remove_file(dir.join(CANDIDATE));
+    let was = record(dir);
     let record = Record {
         month: Some(served.layer.clone()),
+        made_of: was.made_of,
         named,
         served: Some(served),
         notes,
-        checked: record(dir).checked,
+        checked: was.checked,
         ..Record::default()
     };
     save(dir, &record)
@@ -1093,7 +1111,16 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
 /// The newest release of `repository`: its manifest, checked against the SHA-256 GitHub publishes
 /// and against the release it is of, and its notes.
 pub(crate) fn newest(net: &dyn Releases, repository: &str) -> Result<(Manifest, String), String> {
-    let a = answer(&net.release(repository, None)?)?;
+    published(net, repository, None)
+}
+
+/// The release of `repository` tagged `tag`, or the newest, read as [`newest`] reads it.
+pub(crate) fn published(
+    net: &dyn Releases,
+    repository: &str,
+    tag: Option<&str>,
+) -> Result<(Manifest, String), String> {
+    let a = answer(&net.release(repository, tag)?)?;
     let bytes = net.bytes(&a.manifest, MANIFEST_LIMIT)?;
     if a.digest.as_deref().is_some_and(|d| d != sha256_hex(&bytes)) {
         return Err(format!(
@@ -1240,6 +1267,12 @@ fn check_held(
     automatic: bool,
     take: Option<&str>,
 ) -> Result<(), String> {
+    // The host's own world changes when they change it, and is made again when they say so.
+    if r.made_of.is_some() {
+        r.offer = None;
+        r.message = None;
+        return Ok(());
+    }
     let hold = hold_of(text, dir);
     if let Some(hold) = hold {
         r.offer = None;

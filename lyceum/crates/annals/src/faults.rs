@@ -1,6 +1,7 @@
 //! What is wrong around a person's changes: a thing that names another the world hasn't got that
 //! month, a skill used before the game has it, two of one creature on one spot, a scroll whose
-//! name isn't its spell's, a link to something in another landblock, a thing nobody gives.
+//! name isn't its spell's, a link to something in another landblock, a thing nobody gives, a
+//! creature without a model.
 //!
 //! An untouched world has many of these, and they aren't the person's business: each is looked for
 //! in the world with the changes in and in the world without them, in every month, and only what
@@ -17,8 +18,9 @@ use crate::months::Months;
 use crate::records::Record;
 use crate::refs::Refs;
 use crate::run::Read;
+use crate::schema::Schema;
 use crate::store::{Annals, ItemId, NameId, Row, RowId, ValueId};
-use crate::track::Track;
+use crate::track::{Held, Track};
 use crate::value::Val;
 use crate::words::{month, Words};
 
@@ -38,8 +40,9 @@ pub struct Fault {
 /// What can be wrong.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Wrong {
-    /// The value names something the world hasn't got then.
-    NotThere { name: String },
+    /// The value names something the world hasn't got then; `refused`: the server refuses a world
+    /// for that.
+    NotThere { name: String, refused: bool },
     /// The value is one of the enum `of` that the game hasn't got then, such as a skill.
     NotInGame { of: String, value: i64 },
     /// The value links to something that stands in another landblock.
@@ -53,6 +56,11 @@ pub enum Wrong {
     NotInFiles { record: Record, has: Months },
     /// Nothing gives, sells, drops, makes or places it.
     Ungiven,
+    /// It has no model, so the game can't show one anywhere.
+    NoModel,
+    /// It lacks something else one of its kind is only half made without: which, by its place
+    /// among what the kind needs.
+    Unfinished { need: usize },
 }
 
 impl Wrong {
@@ -67,11 +75,31 @@ impl Wrong {
             Self::Twice { .. } => "twice",
             Self::NotInFiles { .. } => "not-in-files",
             Self::Ungiven => "ungiven",
+            Self::NoModel => "no-model",
+            Self::Unfinished { .. } => "unfinished",
+        }
+    }
+
+    /// Whether no server can be made of a world with this in it: its tool refuses the world.
+    #[must_use]
+    pub const fn is_refused(&self) -> bool {
+        match self {
+            Self::NotThere { refused, .. } => *refused,
+            Self::Apart { .. } => true,
+            _ => false,
         }
     }
 }
 
 impl Fault {
+    /// Whether no server can be made of the world for this. One that begins with a world on file
+    /// is taken as that world's own.
+    #[must_use]
+    pub fn is_refused(&self, annals: &Annals) -> bool {
+        let known = |l: u16| annals.checkpoints.contains(&l);
+        self.wrong.is_refused() && self.months.runs().any(|(from, _)| !known(from))
+    }
+
     /// `all`, those that are the same thing wrong of the same field together, the most first.
     #[must_use]
     pub fn alike(all: Vec<Self>) -> Vec<Vec<Self>> {
@@ -168,7 +196,9 @@ impl Refs {
     pub fn all_faults<R: Read>(&self, read: &R, words: &Words) -> Vec<Fault> {
         let a = read.annals();
         let kinds = 0..u8::try_from(a.schema.kinds.len()).unwrap_or(u8::MAX);
-        let all: Vec<ItemId> = kinds.flat_map(|k| a.of_kind(k)).copied().collect();
+        let mut all: Vec<ItemId> = kinds.flat_map(|k| a.of_kind(k)).copied().collect();
+        // With those that only changes make.
+        all.extend(words.columns.made());
         all.par_iter()
             .with_min_len(64)
             .flat_map_iter(|i| self.faults(read, words, *i))
@@ -198,6 +228,30 @@ impl Annals {
             let Some(n) = known(fault.item, layer) else {
                 return false;
             };
+            if fault.wrong == Wrong::NoModel {
+                let row = &self.rows_of(fault.item)[n];
+                let place = u32::try_from(n).unwrap_or(0);
+                let (names, values) = self.fields(row, RowId(self.first_row(fault.item) + place));
+                let mut own = names.iter().zip(values);
+                return !own.any(|(f, v)| {
+                    Some(NameId(*f)) == fault.field && is_set(self.value(ValueId(*v)))
+                });
+            }
+            if let Wrong::Unfinished { need } = fault.wrong {
+                let kind = self.schema.meaning.kind(self.kind_of(fault.item));
+                let Some(need) = kind.and_then(|k| k.needs.get(need)) else {
+                    return false;
+                };
+                let row = &self.rows_of(fault.item)[n];
+                let place = u32::try_from(n).unwrap_or(0);
+                let (names, values) = self.fields(row, RowId(self.first_row(fault.item) + place));
+                let own = |f: &str| {
+                    let mut all = names.iter().zip(values);
+                    let own = all.find(|(n, _)| self.name(NameId(**n)) == f)?;
+                    Some(self.value(ValueId(*own.1)))
+                };
+                return need.is_lacked(&own, names.iter().map(|n| self.name(NameId(*n))));
+            }
             let there = match (fault.field, &said) {
                 (None, _) => true,
                 (Some(_), Some(None) | None) => false,
@@ -224,7 +278,7 @@ impl Annals {
             };
             there
                 && match &fault.wrong {
-                    Wrong::NotThere { name } => {
+                    Wrong::NotThere { name, .. } => {
                         let kinds = 0..u8::try_from(self.schema.kinds.len()).unwrap_or(u8::MAX);
                         let all = kinds.filter_map(|k| self.item_of(k, name));
                         !all.into_iter().any(|i| known(i, layer).is_some())
@@ -457,10 +511,17 @@ impl<R: Read> Side<'_, R> {
         let echoes = self.meaning().kind(kind).map_or(&[][..], |k| &k.echoes);
         let own = echoes.iter().flat_map(Echo::fields);
         let own: Vec<NameId> = own.filter_map(|f| read.find_name(f)).collect();
+        let needs = self.meaning().kind(kind).and_then(|k| k.body.as_deref());
+        let body = needs.and_then(|f| read.find_name(f));
+        let half = self.meaning().kind(kind).map_or(&[][..], |k| &k.needs);
         let (names, dated) = refs.asked();
         let mut track = Track::default();
         track.of(read, item, |n| {
-            names.wants(kind, n) || dated.wants(kind, n) || own.contains(&n)
+            names.wants(kind, n)
+                || dated.wants(kind, n)
+                || own.contains(&n)
+                || Some(n) == body
+                || half.iter().any(|h| h.asks(read.name(n)))
         });
         names.each(read, refs.rules(), item, &track, None, &mut |s| {
             let Some(naming) = s.saying.naming() else {
@@ -480,8 +541,8 @@ impl<R: Read> Side<'_, R> {
                             add(&mut out, field, || s.path(read), Wrong::Apart { to }, apart);
                         }
                         (false, ..) if naming.needs(name) => {
-                            let name = name.to_owned();
-                            let wrong = Wrong::NotThere { name };
+                            let (name, refused) = (name.to_owned(), naming.refused);
+                            let wrong = Wrong::NotThere { name, refused };
                             add(&mut out, field, || s.path(read), wrong, months.clone());
                         }
                         _ => {}
@@ -493,6 +554,9 @@ impl<R: Read> Side<'_, R> {
             let Some((of, value)) = self.meaning().enum_value(s.saying, s.value) else {
                 return;
             };
+            if self.meaning().keeps(kind, read.name(s.field)) {
+                return;
+            }
             if let Some(has) = refs.in_game(self.meaning(), of, value) {
                 let of = of.to_owned();
                 let wrong = Wrong::NotInGame { of, value };
@@ -500,6 +564,27 @@ impl<R: Read> Side<'_, R> {
                 add(&mut out, Some(s.field), || s.path(read), wrong, months);
             }
         });
+        if let Some(needs) = needs {
+            let has = |h: &&Held| Some(h.name) == body && is_set(read.value(h.value));
+            let has = track.held.iter().filter(has);
+            let without = has.fold(track.months(), |left, h| {
+                left.less(&Months::run(h.from, h.until))
+            });
+            // By the world's own names: with the changes and without them it is the same field.
+            let field = read.annals().find_name(needs);
+            let path = || needs.to_owned();
+            add(&mut out, field, path, Wrong::NoModel, without);
+        }
+        for (need, half) in half.iter().enumerate() {
+            let without = when(&track, |at| {
+                let held = track.held.iter().filter(|h| h.from <= at && at < h.until);
+                let row = |f: &str| Some(read.value(track.at(read.find_name(f)?, at)?));
+                half.is_lacked(&row, held.map(|h| read.name(h.name)))
+            });
+            let field = read.annals().find_name(&half.field);
+            let path = || half.field.clone();
+            add(&mut out, field, path, Wrong::Unfinished { need }, without);
+        }
         for e in echoes {
             self.misnamed(kind, e, &track, &mut out);
         }
@@ -586,22 +671,13 @@ impl<R: Read> Side<'_, R> {
     /// The months of `track` in which `tests` hold of the item it is of.
     fn hold_in(&self, track: &Track, tests: &[Test]) -> Months {
         let read = self.read;
-        let held = track.held.iter().flat_map(|h| [h.from, h.until]);
-        let there = track.there.iter().flat_map(|r| [r.0, r.1]);
-        let mut cuts: Vec<u16> = held.chain(there).collect();
-        cuts.sort_unstable();
-        cuts.dedup();
-        let mut out = Months::default();
-        for w in cuts.windows(2) {
+        when(track, |at| {
             let row = |f: &str| {
-                let v = track.at(read.find_name(f)?, w[0])?;
+                let v = track.at(read.find_name(f)?, at)?;
                 Some(read.value(v))
             };
-            if tests.iter().all(|t| t.holds(None, &row, &|_| false)) {
-                out.add(w[0], w[1]);
-            }
-        }
-        out.and(&track.months())
+            tests.iter().all(|t| t.holds(None, &row, &|_| false))
+        })
     }
 
     /// The months in which `tests`, of fields kept of the kind of `item`, hold of it: as it is
@@ -751,6 +827,70 @@ impl<R: Read> Side<'_, R> {
     }
 }
 
+/// The months of `track` in which `is` so, asked once for each run of them that are alike.
+fn when(track: &Track, is: impl Fn(u16) -> bool) -> Months {
+    let held = track.held.iter().flat_map(|h| [h.from, h.until]);
+    let there = track.there.iter().flat_map(|r| [r.0, r.1]);
+    let mut cuts: Vec<u16> = held.chain(there).collect();
+    cuts.sort_unstable();
+    cuts.dedup();
+    let mut out = Months::default();
+    for w in cuts.windows(2).filter(|w| is(w[0])) {
+        out.add(w[0], w[1]);
+    }
+    out.and(&track.months())
+}
+
+/// What is said of a thing of the kind at `kind` that lacks what is at `need` of what its kind
+/// needs, or of `several`, in the month at `at`.
+pub(crate) fn unfinished<R: Read>(
+    read: &R,
+    words: &Words,
+    (kind, at): (u8, usize),
+    need: usize,
+    several: bool,
+) -> String {
+    let says = read.annals().schema.meaning.kind(kind);
+    let Some(need) = says.and_then(|k| k.needs.get(need)) else {
+        return String::new();
+    };
+    let field = words.field(read, kind, &need.field, at);
+    need.says[usize::from(several)].replace("{field}", &field)
+}
+
+/// Whether a field that says `v` names anything: the number 0 is none.
+fn is_set(v: Val<'_>) -> bool {
+    v.int() != Some(0)
+}
+
+/// What is said of a thing of the kind at `kind` without a model, or of `several`, in the month at
+/// `at`: with what sets it, which no row of the world may have yet.
+pub(crate) fn no_model<R: Read>(
+    read: &R,
+    words: &Words,
+    (kind, at): (u8, usize),
+    several: bool,
+) -> String {
+    let says = read.annals().schema.meaning.kind(kind);
+    let field = says.and_then(|k| k.body.as_deref()).unwrap_or_default();
+    let field = words.field(read, kind, field, at);
+    match several {
+        false => format!("no model, so it can't appear in the game until its {field} is set"),
+        true => format!("no model, so they can't appear in the game until their {field} is set"),
+    }
+}
+
+/// What is said of a thing of the kind at `kind` that nothing gives, or of `several`. What stands
+/// somewhere needs nothing, unless it is one that only comes with another.
+pub(crate) fn ungiven(schema: &Schema, kind: u8, several: bool) -> &'static str {
+    match (schema.land(kind).is_some(), several) {
+        (false, false) => "nothing gives, sells, drops, crafts or places it",
+        (false, true) => "nothing gives, sells, drops, crafts or places them",
+        (true, false) => "it only appears when something links to it, and nothing does",
+        (true, true) => "they only appear when something links to them, and nothing does",
+    }
+}
+
 /// Whether two points are the same spot.
 fn near(a: Option<Val<'_>>, b: Option<Val<'_>>) -> bool {
     let (Some(a), Some(b)) = (a.and_then(Val::list), b.and_then(Val::list)) else {
@@ -817,18 +957,18 @@ impl Fault {
             }
         };
         match &self.wrong {
-            Wrong::NotThere { name } => {
+            Wrong::NotThere { name, .. } => {
                 let kinds = 0..u8::try_from(annals.schema.kinds.len()).unwrap_or(u8::MAX);
                 let item = kinds.filter_map(|k| read.find_item(k, name)).next();
                 let has = item.map(|i| refs.there(i)).unwrap_or_default();
                 let when = when(
                     &has,
-                    "the world never has",
-                    "isn't there until",
-                    "was taken out in",
+                    "doesn't exist",
+                    "doesn't exist until",
+                    "was removed in",
                 );
                 let name = item.map_or_else(|| name.clone(), called);
-                format!("{path} names {name}, which {when}")
+                format!("{path} refers to {name}, which {when}")
             }
             Wrong::NotInGame { of, value } => {
                 let meaning = &annals.schema.meaning;
@@ -836,28 +976,43 @@ impl Fault {
                 let none = Months::NONE;
                 let when = when(
                     refs.in_game(meaning, of, *value).unwrap_or(&none),
-                    "the game doesn't have",
-                    "the game doesn't have until",
-                    "left the game in",
+                    "isn't in the game",
+                    "isn't in the game until",
+                    "was removed from the game in",
                 );
                 let word = word.unwrap_or_else(|| value.to_string());
-                format!("{path} says {word}, which {when}")
+                // A field that is called as the value needs no other word for it.
+                match path.strip_suffix(word.as_str()) {
+                    Some(of) if of.ends_with(' ') => format!("{path} {when}"),
+                    _ => format!("{path} is set to {word}, which {when}"),
+                }
             }
             Wrong::Apart { to } => {
-                format!("{path} links to {}, in another landblock", called(*to))
+                format!(
+                    "{path} links to {}, which is in another landblock",
+                    called(*to)
+                )
             }
-            Wrong::Misnamed { of } => format!("{path} isn't the name of {}", called(*of)),
-            Wrong::Twice { with } => format!("{} stands on the same spot", called(*with)),
+            Wrong::Misnamed { of } => format!("{path} doesn't match the name of {}", called(*of)),
+            Wrong::Twice { with } => format!("same position as {}", called(*with)),
             Wrong::NotInFiles { record, has } => {
                 let when = when(
                     has,
-                    "the client's files never have",
-                    "the client's files don't have until",
-                    "left the client's files in",
+                    "isn't in the DAT files",
+                    "isn't in the DAT files until",
+                    "was removed from the DAT files in",
                 );
                 format!("{path} is 0x{:08X}, which {when}", record.id())
             }
-            Wrong::Ungiven => "nothing gives, sells, drops, makes or places it".to_owned(),
+            Wrong::Ungiven => ungiven(&annals.schema, read.kind_of(self.item), false).to_owned(),
+            Wrong::NoModel => {
+                let of = (read.kind_of(self.item), usize::from(from));
+                no_model(read, words, of, false)
+            }
+            Wrong::Unfinished { need } => {
+                let of = (read.kind_of(self.item), usize::from(from));
+                unfinished(read, words, of, *need, false)
+            }
         }
     }
 }

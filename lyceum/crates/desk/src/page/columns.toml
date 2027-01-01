@@ -1,0 +1,45 @@
+# What a list shows of its things when nobody chose: of things of one kind, and of one type of it,
+# these fields as far as the things have them, by the words a person calls them. What a question
+# asks of comes before them, and what tells the things apart after them.
+#
+# And by which fields ("apart") a person tells things of one name from each other, where some are
+# offered: as few of them as do.
+
+[weenie]
+apart = ["Type", "Level", "Class name"]
+all = ["Type", "Level", "Value"]
+"Creature" = ["Creature type", "Level", "Max health", "Heavy weapons", "Finesse weapons", "Missile weapons", "War magic", "XP override", "Death treasure type"]
+"Cow" = ["Creature type", "Level", "Max health"]
+"Vendor" = ["Creature type", "Level", "Merchandise item types", "Buy price", "Sell price"]
+"Melee Weapon" = ["Weapon skill", "Damage", "Damage variance", "Damage type", "Weapon time", "Wield skill type", "Wield difficulty", "Value"]
+"Missile Launcher" = ["Weapon skill", "Damage mod", "Weapon time", "Maximum velocity", "Wield skill type", "Wield difficulty", "Value"]
+"Missile" = ["Weapon skill", "Damage", "Damage variance", "Damage type", "Wield difficulty", "Value"]
+"Ammunition" = ["Ammo type", "Damage", "Damage variance", "Damage type", "Value"]
+"Caster" = ["Item spellcraft", "Item max mana", "Elemental damage mod", "Wield skill type", "Wield difficulty", "Value"]
+"Clothing" = ["Clothing priority", "Armor level", "Encumbrance val", "Wield difficulty", "Value"]
+"Scroll" = ["Spell", "Value"]
+"Gem" = ["Spell", "Item cur mana", "Value", "Use"]
+"Portal" = ["Destination", "Min level", "Max level", "Quest restriction"]
+"Book" = ["Value", "Long desc"]
+"Food" = ["Boost value", "Booster enum", "Value"]
+"Key" = ["Key code", "Structure", "Value"]
+"Chest" = ["Lock code", "Resist lockpick", "Regeneration interval"]
+"Door" = ["Lock code", "Resist lockpick"]
+
+[spell]
+all = ["Stat mod type", "Stat mod key", "Stat mod val", "E type", "Base intensity", "Variance", "Wcid"]
+
+[placement]
+all = ["Weenie", "Cell", "At", "Link child"]
+
+[quest]
+all = ["Min delta", "Max solves", "Message"]
+
+[event]
+all = ["Start time", "End time", "State"]
+
+[cook_book]
+all = ["Recipe", "Source", "Target"]
+
+[recipe]
+all = ["Skill", "Difficulty", "Success wcid", "Success message", "Fail wcid"]

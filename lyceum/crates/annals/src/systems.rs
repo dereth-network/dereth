@@ -66,8 +66,7 @@ impl Systems {
     /// Those of `lineage`, whose base's file says the era it starts in.
     pub fn of(lineage: &Lineage, meaning: &Meaning) -> Self {
         let mut out = Self::default();
-        let base = lineage.layers.first().map(|l| l.dir.join("world.toml"));
-        let base = base.and_then(|p| std::fs::read_to_string(p).ok());
+        let base = std::fs::read_to_string(&lineage.base_file).ok();
         let base = base.and_then(|t| t.parse::<toml::Table>().ok());
         if let Some(era) = base.as_ref().and_then(|t| t.get("era")?.as_str()) {
             out.eras.push((0, era.to_owned()));
@@ -92,6 +91,12 @@ impl Systems {
             }
             out.eras
                 .extend(f.era.iter().map(|e| (layer_place(n), e.clone())));
+        }
+        // One that the world this one begins in turns on later isn't on yet, whatever the era says.
+        for name in (lineage.later.iter()).flat_map(|(_, f)| f.on.iter().chain(&f.off)) {
+            let was = || meaning.era(&first, &format!("{SYSTEMS}{name}"));
+            (out.dated.entry(name.clone()))
+                .or_insert_with(|| vec![(0, was() == Some(Val::Bool(true)))]);
         }
         out
     }

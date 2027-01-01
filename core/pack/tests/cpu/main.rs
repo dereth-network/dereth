@@ -10,6 +10,7 @@ use dereth_pack::pack::{PackHeader, Remove};
 use dereth_pack::store::{DiskStore, SourceStore};
 use dereth_pack::{Dialect, Error, Loc, Lock, Numbering, SymbolKind, World};
 
+mod begun;
 mod layers;
 
 /// The test's game: two record kinds, a counted kind a world may start elsewhere, a counted kind

@@ -317,6 +317,7 @@ impl EditorApp {
         self.delete_dungeon_question(ui.ctx(), &mut pass.actions);
         self.delete_weenie_question(ui.ctx(), &mut pass.actions);
         self.which_is_kept_question(ui.ctx(), &mut pass.actions);
+        self.changed_notice(ui.ctx(), &mut pass.actions);
         self.creator_dialog(ui.ctx(), &mut pass.actions);
         pass
     }
@@ -440,11 +441,11 @@ impl EditorApp {
                     }
                     self.settings_menu(ui, out);
                     ui.separator();
-                    self.world_data_button = None;
-                    if self.show_world_data {
-                        self.world_data_menu(ui, out);
-                        ui.separator();
+                    self.world_data_menu(ui, out);
+                    if self.content.elsewhere {
+                        self.content_button(ui, out, None);
                     }
+                    ui.separator();
                     let save = tip(
                         tool_button(ui, Icon::Save, false, self.session.unsaved()),
                         t.get("top.save"),
@@ -488,13 +489,13 @@ impl EditorApp {
     }
 
     /// The world's data, each in its tab: a world repository's rows and rules, and any world's
-    /// starting areas and tables. Hidden unless [`world_data_switch`] is on.
+    /// starting areas and tables. Rows and rules are in it only while [`rows_switch`] is on.
     fn world_data_menu(&mut self, ui: &mut egui::Ui, out: &mut Vec<UiAction>) {
         use egui::containers::menu::MenuButton;
         let t = self.text.table();
         let shown = crate::docks::world_data(
-            self.rows.repo.is_some(),
-            self.session.mirror().is_some() && self.rows.rules.is_some(),
+            self.offers_rows() && self.rows.repo.is_some(),
+            self.offers_rows() && self.session.mirror().is_some() && self.rows.rules.is_some(),
         );
         let (r, _) = MenuButton::from_button(
             egui::Button::selectable(false, t.get("top.world_data")).min_size(BUTTON),
@@ -550,6 +551,15 @@ impl EditorApp {
                 out.push(UiAction::TopDown);
             }
             ui.checkbox(&mut self.panels.show_hints, t.get("views.hints"));
+            if self.content.elsewhere {
+                let mut shown = self.content.shown;
+                if ui
+                    .checkbox(&mut shown, t.get("content.show_tools"))
+                    .changed()
+                {
+                    out.push(UiAction::ContentTools(shown));
+                }
+            }
             SubMenuButton::from_button(egui::Button::new(t.get("views.ui_scale")).right_text(">"))
                 .ui(ui, |ui| {
                     let now = self.gui.scale();
@@ -785,10 +795,13 @@ impl EditorApp {
         let list = self.spawn_list();
         // New..., and how many are shown, right-aligned.
         ui.horizontal(|ui| {
-            let new = ui.button(t.get("spawn.new"));
-            self.panels.new_button = Some(new.rect);
-            if new.clicked() {
-                out.push(UiAction::NewWeenie(None));
+            self.panels.new_button = None;
+            if !self.content.hides() {
+                let new = ui.button(t.get("spawn.new"));
+                self.panels.new_button = Some(new.rect);
+                if new.clicked() {
+                    out.push(UiAction::NewWeenie(None));
+                }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(t.fill(
@@ -2958,14 +2971,14 @@ enum Icon {
     Menu,
 }
 
-/// The environment variable that shows the World data menu while its editors are not ready to
-/// ship: set to anything but empty or `0`.
-pub const WORLD_DATA_SWITCH: &str = "LYCEUM_WORLD_DATA";
+/// The environment variable that shows Rows and Rules in the World data menu while they are not
+/// ready to ship: set to anything but empty or `0`.
+pub const ROWS_SWITCH: &str = "LYCEUM_WORLD_DATA";
 
-/// Whether the top bar offers the World data menu (rows, rules, starting areas, tables), reading
-/// the environment through `env`: only when [`WORLD_DATA_SWITCH`] is set.
-pub fn world_data_switch(env: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
-    env(WORLD_DATA_SWITCH).is_some_and(|v| !v.is_empty() && v != "0")
+/// Whether the World data menu offers a world repository's rows and rules, reading the environment
+/// through `env`: only when [`ROWS_SWITCH`] is set.
+pub fn rows_switch(env: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
+    env(ROWS_SWITCH).is_some_and(|v| !v.is_empty() && v != "0")
 }
 
 /// The size of a button of the bar of tools.
@@ -3350,12 +3363,12 @@ mod tests {
         assert!(next.keys.is_empty());
     }
 
-    /// The World data menu is hidden unless its switch is set to something other than `0`.
+    /// Rows and rules are offered only while their switch is set to something other than `0`.
     #[test]
-    fn the_world_data_menu_is_offered_only_while_its_switch_is_set() {
+    fn rows_and_rules_are_offered_only_while_their_switch_is_set() {
         let with = |value: Option<&str>| {
-            world_data_switch(|n| {
-                assert_eq!(n, WORLD_DATA_SWITCH);
+            rows_switch(|n| {
+                assert_eq!(n, ROWS_SWITCH);
                 value.map(Into::into)
             })
         };

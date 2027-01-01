@@ -100,6 +100,22 @@ impl WorldLand {
     }
 }
 
+/// Whether world repository `world` stands on a land of its own, which its `[land]` names by its
+/// format or its built files, rather than on the game's.
+#[must_use]
+pub fn is_own(world: &Path) -> bool {
+    std::fs::read_to_string(world)
+        .ok()
+        .and_then(|t| toml::from_str::<toml::Table>(&t).ok())
+        .and_then(|t| {
+            let land = t.get("land")?.as_table()?;
+            Some(land.keys().any(|k| {
+                k == "land_format" || k == "content_sha256" || k.ends_with("_overlay_sha256")
+            }))
+        })
+        .unwrap_or(false)
+}
+
 /// The land world `world` (a `world.toml`) asks for; `None` for a world with no `[land]`.
 ///
 /// # Errors
@@ -770,6 +786,24 @@ mod tests {
                 let _ = std::fs::remove_dir_all(&self.0);
             }
         }
+    }
+
+    #[test]
+    fn a_land_with_a_format_or_built_files_is_the_worlds_own() {
+        let dir = tempdir::Dir::new();
+        let path = dir.0.join("world.toml");
+        for (land, own) in [
+            ("[land]\nland_format = 1", true),
+            ("[land]\ncell_overlay_sha256 = \"00\"", true),
+            ("[land]\ncontent_sha256 = \"00\"", true),
+            // The game's own files, which a month of it is played on.
+            ("[land]\ncell_iteration = 1593\ncell_sha256 = \"00\"", false),
+            ("", false),
+        ] {
+            std::fs::write(&path, format!("lineage = []\n{land}\n")).unwrap();
+            assert_eq!(is_own(&path), own, "{land}");
+        }
+        assert!(!is_own(&dir.0.join("none.toml")));
     }
 
     const FORMAT_2: &str = "format_version = 2\nkey = \"a-world\"\n[land]\nland_format = 3\n\

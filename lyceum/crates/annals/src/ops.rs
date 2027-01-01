@@ -108,7 +108,7 @@ impl Draft {
             let name = view.item_name(item);
             let was = Timeline::of(&view, item, last(annals));
             if was.present_at(at) {
-                return Err(format!("there is a {name} already"));
+                return Err(format!("{name} already exists"));
             }
             let after = was.present.iter().find(|(l, p)| usize::from(*l) > at && *p);
             // The only one there can be of its kind is the same one whenever it comes.
@@ -116,7 +116,7 @@ impl Draft {
             let only = annals.schema.kinds[kind].keys.is_empty();
             if let (Some((l, _)), true) = (after, like != Some(item) && !only) {
                 let month = month(&annals.layers[usize::from(*l)]);
-                return Err(format!("{name} comes in {month}"));
+                return Err(format!("{name} is already added in {month}"));
             }
             let mut fields: Vec<(NameId, Option<ValueId>)> = Vec::new();
             if let Some(like) = like {
@@ -126,7 +126,7 @@ impl Draft {
                     .find(|s| s.present)
                     .ok_or_else(|| {
                         format!(
-                            "{} isn't there in {}",
+                            "{} doesn't exist in {}",
                             view.item_name(like),
                             month(&annals.layers[at])
                         )
@@ -196,9 +196,11 @@ impl Draft {
             let next = if alike(step.value, old) && (list || repeats(step.layer)) {
                 new
             } else {
+                // Nothing stands at some of one place and some of another.
+                let whole = annals.schema.is_one(view.kind_of(item), view.name(name));
                 let lists = |v: Option<ValueId>| {
                     v.map(|v| view.value(v))
-                        .filter(|v| matches!(v, Val::List(_)))
+                        .filter(|v| matches!(v, Val::List(_)) && !whole)
                         .map(entries)
                 };
                 // A list that wasn't there, or is no more, is an empty one.
@@ -279,7 +281,7 @@ impl Draft {
             let from = was
                 .first()
                 .map(usize::from)
-                .ok_or_else(|| format!("{} is in no month", view.item_name(item)))?;
+                .ok_or_else(|| format!("{} isn't in any month", view.item_name(item)))?;
             if from == to {
                 return Ok(());
             }
@@ -289,7 +291,7 @@ impl Draft {
             let as_it_is = view.state(item, from.max(to));
             if !as_it_is.present {
                 return Err(format!(
-                    "{} is taken out again before {}",
+                    "{} is removed again before {}",
                     view.item_name(item),
                     month(&annals.layers[to])
                 ));

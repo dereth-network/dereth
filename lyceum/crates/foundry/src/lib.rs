@@ -9,13 +9,14 @@
 //! record's decoder and the world builder's encoders), `dereth-terrain` (the ground under a static
 //! placed on it), `dereth-scenery` (the world's scenery layer, its records
 //! and its growth, which the scenery brush paints), `dereth-landscape` (the world's grid of vertices the brushes, the map and the
-//! terrain edits work in), `dereth-gltf` (a model's glTF scene, read), `dereth-primitives` (ids and frames), `dereth-physics` (the collision a model's
+//! terrain edits work in), `dereth-artwork` (the records a pack brings, read, numbered and made), `dereth-gltf` (the scene a model of one's own is read from), `dereth-primitives` (ids and frames), `dereth-physics` (the collision a model's
 //! fit is checked against), `dereth-world-data` (a setup's bounds), `dereth-rules` (what a weenie's
 //! look is made from), `dereth-animation` (a setup's parts dressed in it), `dereth-scene` (the map picture
 //! drawn again from the world's land on publish), `png`, `toml_edit` (a source
 //! edited in place), and `serde_json` (the server's names for the content forms). **Used by**
 //! Lyceum: its command line, `lyceum` (`lyceum-cli`), and its editor (`lyceum-editor`), whose
-//! editing logic it is.
+//! editing logic it is, and what shows a world's months (`lyceum-desk`), which
+//! changes looks with it.
 //!
 //! **Must never** write a player's data files: a build writes an overlay folder and SQL files,
 //! a bake writes copies, and the originals are only read.
@@ -61,11 +62,15 @@
 
 pub mod ac2_kit;
 pub mod bake;
+pub mod begin;
 pub mod brush;
 pub mod follow;
+/// The records a pack brings, read, numbered and made: what the world's hosts make them with too.
+pub use dereth_artwork::{clothing, model_import, pictures, symbol};
 pub use dereth_builder::bsp;
 pub mod buildings;
 pub mod cells;
+pub mod clothing_edit;
 pub mod compile;
 pub mod conflict;
 pub mod content;
@@ -98,13 +103,12 @@ pub mod looks;
 pub mod loot;
 pub mod map;
 pub mod mirror;
-pub mod model_import;
 pub mod models;
 pub mod months;
 pub mod moves;
 pub mod names;
 pub mod pick;
-pub mod pictures;
+pub mod picture_import;
 pub mod pieces;
 pub mod placement_sql;
 pub mod publish;
@@ -117,8 +121,10 @@ pub mod room;
 pub mod row_sql;
 pub mod rules;
 pub mod sample;
+pub mod scene_import;
 pub mod scratch;
 pub mod script;
+pub mod shared;
 pub mod source;
 pub mod sql;
 pub mod sql_ids;
@@ -127,7 +133,6 @@ pub mod stamp;
 pub use dereth_world_data::stab;
 pub mod start_points;
 pub mod starter_areas;
-pub mod symbol;
 pub mod table_edit;
 pub mod table_views;
 pub mod tables;

@@ -12,6 +12,7 @@
 //! had while that other changes.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rayon::prelude::*;
 
@@ -21,7 +22,7 @@ use crate::find::Fields;
 use crate::meaning::folds_to;
 use crate::run::{Read, State};
 use crate::scores::settle;
-use crate::store::ItemId;
+use crate::store::{ItemId, NameId};
 use crate::value::{encode, same_text, Val};
 
 /// One change for everything a question is about.
@@ -102,6 +103,20 @@ pub enum Deed {
     Bring,
 }
 
+/// A rule that writes more text than this, over all it is about, isn't done: one that puts a long text
+/// into everything there is would take all the memory there is.
+const MOST_TEXT: usize = 500_000_000;
+
+/// How long the texts in `v` are together.
+pub(crate) fn letters(v: &toml::Value) -> usize {
+    match v {
+        toml::Value::String(s) => s.len(),
+        toml::Value::Array(a) => a.iter().map(letters).sum(),
+        toml::Value::Table(t) => t.iter().map(|(k, v)| k.len() + letters(v)).sum(),
+        _ => 0,
+    }
+}
+
 /// What a rule would do to one thing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Would {
@@ -130,11 +145,16 @@ pub struct Plan {
     pub left: Vec<ItemId>,
 }
 
+/// How long a rule may make a text, in bytes: many times what anybody writes in one.
+const LONGEST: usize = 16 << 10;
+
 /// A deed with its fields looked up.
 struct Ready<'a> {
     deed: &'a Deed,
     /// The fields it changes.
     field: Fields,
+    /// Those of them that nobody named: texts inside of what was named.
+    inside: BTreeSet<(NameId, Vec<String>)>,
     /// The fields it reads.
     from: Fields,
     /// The layer it reads them at.
@@ -148,6 +168,15 @@ impl Rule {
     /// A question that doesn't read, a deed on a field nothing has, or one that looks at a layer
     /// there isn't.
     pub fn plan(&self, view: &View<'_>, at: usize) -> Result<Plan, String> {
+        self.plan_within(view, at, MOST_TEXT)
+    }
+
+    /// [`Self::plan`], where no more than `most` letters are written.
+    ///
+    /// # Errors
+    /// As [`Self::plan`].
+    #[doc(hidden)]
+    pub fn plan_within(&self, view: &View<'_>, at: usize, most: usize) -> Result<Plan, String> {
         let ask = Ask::read(&self.of, &view.annals.schema)?;
         let deeds: Vec<Ready<'_>> = self
             .deeds
@@ -161,14 +190,26 @@ impl Rule {
         let (left, about): (Vec<ItemId>, Vec<ItemId>) = found
             .into_iter()
             .partition(|i| self.but.contains(view.item_name(*i)));
-        let done: Vec<Option<Would>> = about
+        let text = AtomicUsize::new(0);
+        let done: Vec<Result<Option<Would>, String>> = about
             .par_chunks(256)
             .map(|run| {
                 let mut state = State::default();
                 run.iter()
                     .map(|item| {
                         view.fold_item(*item, at, &mut state, &mut |_| {});
-                        would(view, *item, &state, &deeds)
+                        if text.load(Ordering::Relaxed) > most {
+                            return Err(format!(
+                                "it writes more than {} letters",
+                                crate::tell::number(most)
+                            ));
+                        }
+                        let w = would(view, *item, &state, &deeds)?;
+                        if let Some(Fate::Reads(fields)) = w.as_ref().map(|w| &w.what) {
+                            let all = fields.iter().filter_map(|(_, v)| v.as_ref());
+                            text.fetch_add(all.map(letters).sum(), Ordering::Relaxed);
+                        }
+                        Ok(w)
                     })
                     .collect::<Vec<_>>()
             })
@@ -181,7 +222,7 @@ impl Rule {
             ..Plan::default()
         };
         for (item, w) in about.into_iter().zip(done) {
-            match w {
+            match w? {
                 Some(w) => out.changes.push(w),
                 None => out.so_already.push(item),
             }
@@ -193,7 +234,7 @@ impl Rule {
 impl<'a> Ready<'a> {
     fn new(deed: &'a Deed, view: &View<'_>, at: usize) -> Result<Self, String> {
         let schema = &view.annals.schema;
-        let none = |said: &str| format!("nothing has a field called {said}");
+        let none = |said: &str| format!("there's no field called {said}");
         let look = |said: &str| {
             let n = Fields::called(view, said);
             (!n.is_empty()).then_some(n).ok_or_else(|| none(said))
@@ -206,6 +247,7 @@ impl<'a> Ready<'a> {
             can.then_some(n).ok_or_else(|| none(said))
         };
         let mut at = at;
+        let mut inside = BTreeSet::new();
         let (field, from) = match deed {
             Deed::Set { field, .. } => (new(field)?, Fields::default()),
             Deed::Copy { field, from } => (new(field)?, look(from)?),
@@ -213,7 +255,7 @@ impl<'a> Ready<'a> {
                 at = view
                     .annals
                     .layer(month)
-                    .ok_or_else(|| format!("the world has no month called {month}"))?;
+                    .ok_or_else(|| format!("the world has no month {month}"))?;
                 let whole = Fields::of_table(view, field);
                 let of = if whole.is_empty() {
                     look(field)?
@@ -226,23 +268,51 @@ impl<'a> Ready<'a> {
                 look(field)?,
                 by.as_deref().map(look).transpose()?.unwrap_or_default(),
             ),
-            Deed::Reckon { field, .. }
-            | Deed::Words { field, .. }
-            | Deed::Entries { field, .. }
-            | Deed::Swap { field, .. } => (look(field)?, Fields::default()),
+            Deed::Words { field, .. } => {
+                let named = look(field)?;
+                let all = texts(view, &named);
+                let new = all.all.iter().filter(|f| !named.all.contains(f));
+                inside = new.cloned().collect();
+                (all, Fields::default())
+            }
+            Deed::Reckon { field, .. } | Deed::Entries { field, .. } | Deed::Swap { field, .. } => {
+                (look(field)?, Fields::default())
+            }
             Deed::Rename { .. } | Deed::TakeOut | Deed::Bring => <_>::default(),
         };
         Ok(Self {
             deed,
             field,
+            inside,
             from,
             at,
         })
     }
 }
 
+/// `fields`, with every text in them in the place of one that isn't a text itself, such as a list
+/// of what someone says and does.
+fn texts(view: &View<'_>, fields: &Fields) -> Fields {
+    let schema = &view.annals.schema;
+    let kinds = 0..u8::try_from(schema.kinds.len()).unwrap_or(u8::MAX);
+    let inside = |(n, path): &(NameId, Vec<String>)| {
+        let of = |k| schema.texts_in(k, view.name(*n), path);
+        let all: BTreeSet<Vec<String>> = kinds.clone().flat_map(of).collect();
+        all.into_iter().map(|way| (*n, way)).collect::<Vec<_>>()
+    };
+    Fields {
+        all: fields.all.iter().flat_map(inside).collect(),
+        ..fields.clone()
+    }
+}
+
 /// What `deeds` do to `item` as `state` has it; `None` when it is so already.
-fn would(view: &View<'_>, item: ItemId, state: &State, deeds: &[Ready<'_>]) -> Option<Would> {
+fn would(
+    view: &View<'_>,
+    item: ItemId,
+    state: &State,
+    deeds: &[Ready<'_>],
+) -> Result<Option<Would>, String> {
     let mut fields: BTreeMap<String, Option<toml::Value>> = BTreeMap::new();
     for d in deeds {
         let what = match d.deed {
@@ -250,10 +320,10 @@ fn would(view: &View<'_>, item: ItemId, state: &State, deeds: &[Ready<'_>]) -> O
             Deed::TakeOut if state.present => Fate::Out,
             _ => continue,
         };
-        return Some(Would { item, what });
+        return Ok(Some(Would { item, what }));
     }
     if !state.present {
-        return None;
+        return Ok(None);
     }
     for d in deeds {
         match d.deed {
@@ -263,13 +333,17 @@ fn would(view: &View<'_>, item: ItemId, state: &State, deeds: &[Ready<'_>]) -> O
             Deed::As { .. } => {
                 let then = view.state(item, d.at);
                 if then.present {
-                    for (n, _) in d.field.0.iter().filter(|(_, path)| path.is_empty()) {
+                    for (n, _) in d
+                        .field
+                        .of(view.kind_of(item))
+                        .filter(|(_, path)| path.is_empty())
+                    {
                         let v = then.get(*n).map(|s| view.value(s.value).to_toml());
                         fields.insert(view.name(*n).to_owned(), v);
                     }
                 }
             }
-            _ => done(view, item, state, d, &mut fields),
+            _ => done(view, item, state, d, &mut fields)?,
         }
     }
     let said = fields.iter_mut().map(|(f, v)| (f.as_str(), v));
@@ -296,10 +370,10 @@ fn would(view: &View<'_>, item: ItemId, state: &State, deeds: &[Ready<'_>]) -> O
             _ => true,
         }
     });
-    (!fields.is_empty()).then(|| Would {
+    Ok((!fields.is_empty()).then(|| Would {
         item,
         what: Fate::Reads(fields.into_iter().collect()),
-    })
+    }))
 }
 
 /// One deed on the fields it names, put in `fields`.
@@ -309,7 +383,7 @@ fn done(
     state: &State,
     d: &Ready<'_>,
     fields: &mut BTreeMap<String, Option<toml::Value>>,
-) {
+) -> Result<(), String> {
     let (schema, kind) = (&view.annals.schema, view.kind_of(item));
     let row = |f: &str| Some(view.value(state.get(view.name_id(f)?)?.value));
     // What a table that is one number to a person is to a deed.
@@ -318,7 +392,7 @@ fn done(
         score.of(v, &row).map(toml::Value::Integer)
     };
     let read = |from: &Fields| {
-        from.0.iter().find_map(|(n, path)| {
+        from.of(kind).find_map(|(n, path)| {
             let mut first = score(view.name(*n), path, view.value(state.get(*n)?.value));
             if first.is_some() {
                 return first;
@@ -337,7 +411,7 @@ fn done(
     {
         let old = if by.is_some() { &d.from } else { &d.field };
         if !in_sense(view, item, state, old, sense) {
-            return;
+            return Ok(());
         }
     }
     // The value a field takes whatever it had, for a deed that gives one.
@@ -346,22 +420,18 @@ fn done(
         Deed::Copy { .. } => Some(read(&d.from)),
         Deed::Trade {
             by: Some(_), list, ..
-        } => {
-            let Some(was) = read(&d.from) else { return };
-            match traded(&was, list) {
-                Some(v) => Some(Some(v)),
-                None => return,
-            }
-        }
+        } => match read(&d.from).and_then(|was| traded(&was, list)) {
+            Some(v) => Some(Some(v)),
+            None => return Ok(()),
+        },
         _ => None,
     };
     if let Some(given) = given {
-        let here = d.field.0.iter().find(|(n, _)| state.get(*n).is_some());
+        let here = d.field.of(kind).find(|(n, _)| state.get(*n).is_some());
         // A field it hasn't got yet: the one its kind of thing can have.
         let target = here.or_else(|| {
             d.field
-                .0
-                .iter()
+                .of(kind)
                 .find(|(n, path)| path.is_empty() && schema.can_have(kind, view.name(*n)))
         });
         let (name, path): (String, &[String]) = match (target, d.deed) {
@@ -369,10 +439,10 @@ fn done(
             (None, Deed::Set { field, .. } | Deed::Copy { field, .. }) => {
                 match schema.field_of(kind, field) {
                     Some(whole) => (whole, &[]),
-                    None => return,
+                    None => return Ok(()),
                 }
             }
-            _ => return,
+            _ => return Ok(()),
         };
         if path.is_empty() {
             fields.insert(name, given);
@@ -383,9 +453,10 @@ fn done(
                 fields.insert(name, Some(whole));
             }
         }
-        return;
+        return Ok(());
     }
-    for (n, path) in &d.field.0 {
+    for way in d.field.of(kind) {
+        let (n, path) = way;
         if state.get(*n).is_none() {
             continue;
         }
@@ -398,16 +469,82 @@ fn done(
             encode(&whole, &mut b);
             whole = score(&name, path, Val::read(&b)).unwrap_or(whole);
         }
-        within(&mut whole, path, &mut |leaf| changed(d.deed, leaf));
+        let mut names = match d.inside.contains(way) {
+            true => names_in(view, (kind, &name), &whole, path, &row),
+            false => Vec::new(),
+        }
+        .into_iter();
+        let mut wrong = None;
+        within(&mut whole, path, &mut |leaf| {
+            if !names.next().unwrap_or(false) {
+                let done = changed(d.deed, leaf);
+                wrong = wrong.take().or(done.err());
+            }
+        });
+        if let Some(why) = wrong {
+            return Err(format!("{}: {why}", view.item_name(item)));
+        }
         fields.insert(name, Some(whole));
     }
+    Ok(())
+}
+
+/// Of each value `path` leads to in `whole`, which a thing of `kind` whose row has the fields `row`
+/// gives has in its field `name`: whether it says something of the world, such as which quest is
+/// meant, and nothing to anyone who reads it.
+fn names_in<'r>(
+    view: &View<'_>,
+    (kind, name): (u8, &str),
+    whole: &toml::Value,
+    path: &[String],
+    row: &dyn Fn(&str) -> Option<Val<'r>>,
+) -> Vec<bool> {
+    fn walk(
+        v: &toml::Value,
+        beside: Option<&toml::Table>,
+        path: &[String],
+        see: &mut impl FnMut(&toml::Value, Option<&toml::Table>),
+    ) {
+        let Some((first, rest)) = path.split_first() else {
+            return see(v, beside);
+        };
+        match v {
+            toml::Value::Array(a) => a.iter().for_each(|v| walk(v, beside, path, see)),
+            toml::Value::Table(t) => {
+                let named = t.iter().filter(|(k, _)| folds_to(k, first));
+                named.for_each(|(_, v)| walk(v, Some(t), rest, see));
+            }
+            _ => {}
+        }
+    }
+    let mut places = view.annals.schema.meaning.places(kind, name);
+    let Some(place) = places.find(|p| !p.key && p.leads(path)) else {
+        return Vec::new();
+    };
+    let kept = |v: toml::Value| {
+        let mut b = Vec::new();
+        encode(&v, &mut b);
+        b
+    };
+    let mut out = Vec::new();
+    walk(whole, None, path, &mut |v, beside| {
+        let (v, beside) = (
+            kept(v.clone()),
+            beside.map(|t| kept(toml::Value::Table(t.clone()))),
+        );
+        let beside = beside.as_ref().and_then(|b| Val::read(b).table());
+        let says = place.said(Val::read(&v), beside, row, &|_| false);
+        out.push(says.is_some());
+    });
+    out
 }
 
 /// Whether the field of `fields` that `item` has is a value of the enum called `sense` there.
 fn in_sense(view: &View<'_>, item: ItemId, state: &State, fields: &Fields, sense: &str) -> bool {
     let meaning = &view.annals.schema.meaning;
     let row = |f: &str| Some(view.value(state.get(view.name_id(f)?)?.value));
-    let mut whole = fields.0.iter().filter(|(_, path)| path.is_empty());
+    let whole = fields.of(view.kind_of(item));
+    let mut whole = whole.filter(|(_, path)| path.is_empty());
     whole.any(|(n, _)| {
         let of = (view.kind_of(item), view.name(*n));
         let v = state.get(*n).map(|s| view.value(s.value));
@@ -456,7 +593,7 @@ fn within(v: &mut toml::Value, path: &[String], f: &mut impl FnMut(&mut toml::Va
 }
 
 /// `v` as a deed that changes what is there leaves it.
-fn changed(deed: &Deed, v: &mut toml::Value) {
+fn changed(deed: &Deed, v: &mut toml::Value) -> Result<(), String> {
     match deed {
         Deed::Reckon {
             times,
@@ -487,7 +624,16 @@ fn changed(deed: &Deed, v: &mut toml::Value) {
         }
         Deed::Words { old, new, .. } => {
             if let toml::Value::String(s) = v {
-                if !old.is_empty() && s.contains(old.as_str()) {
+                let times = match old.as_str() {
+                    "" => 0,
+                    old => s.matches(old).count(),
+                };
+                let long = (s.len() - times * old.len()).saturating_add(times * new.len());
+                if long > LONGEST.max(s.len()) {
+                    let most = crate::tell::number(LONGEST);
+                    return Err(format!("the text would be longer than {most} characters"));
+                }
+                if times > 0 {
                     *s = s.replace(old.as_str(), new);
                 }
             }
@@ -509,6 +655,7 @@ fn changed(deed: &Deed, v: &mut toml::Value) {
         }
         _ => {}
     }
+    Ok(())
 }
 
 /// The entries `all` with those `list` has first as it has them second, all of them at once, so

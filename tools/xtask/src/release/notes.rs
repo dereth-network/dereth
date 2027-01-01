@@ -376,7 +376,19 @@ fn athenaeum_path_group(path: &str) -> Option<Group> {
 
 /// The heading a world builder path's folder implies, when it implies one.
 fn lyceum_path_group(path: &str) -> Option<Group> {
-    if path.starts_with("lyceum/editor/") {
+    let window = [
+        "editor",
+        "crates/desk",
+        "crates/looks",
+        "crates/stage",
+        "crates/widgets",
+        "crates/window",
+    ];
+    let is = |of: &&str| {
+        path.strip_prefix("lyceum/")
+            .is_some_and(|p| p.starts_with(*of))
+    };
+    if window.iter().any(is) {
         Some(Group::Editor)
     } else if path.starts_with("lyceum/crates/foundry/") || path.starts_with("lyceum/cli/") {
         Some(Group::Foundry)

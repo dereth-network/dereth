@@ -325,6 +325,9 @@ When the server runs in a terminal, it reads commands at the `empyrean>> ` promp
   (`sql/treasure_death/00037.sql` and the like), and the world draws from the new rows at once.
 - `roll-treasure <id> [times]` draws a loot table (its death treasure, else its wielded treasure)
   up to 1000 times and lists what each draw made. Nothing it makes enters the world.
+- `try-conversation <asked.json> <answered.json>` tries what a character says and does to a player
+  of a chosen level, quests and items, as Lyceum asks it to, and writes what came of it. It is
+  tried in a world of its own, and nothing of it is kept.
 
 **The admin channel.** A program on the same computer can use the console too, which is how the
 Dereth launcher passes commands to a world it did not start, a service among them. At each start

@@ -212,23 +212,28 @@ fn what_is_typed_is_the_value_its_field_takes() {
         assert_eq!(typed(name, text).as_deref(), Ok(value), "{name}: {text}");
     }
     for (name, text, why) in [
-        ("craft", "wizardry", "Craft is never called wizardry"),
-        ("metal", "iron, wood", "Metal is never called iron, wood"),
+        ("craft", "wizardry", "wizardry isn't a valid Craft"),
+        ("metal", "iron, wood", "iron, wood isn't a valid Metal"),
         ("picture", "red", "red isn't a whole number"),
         ("weight", "heavy", "heavy isn't a number"),
-        ("flaming", "maybe", "maybe is neither yes nor no"),
-        ("made", "long ago", "long ago isn't a time"),
-        ("wearer", "foot", "Wearer is never called foot"),
-        ("like", "wide blade", "nothing is called wide blade"),
+        ("flaming", "maybe", "maybe isn't yes or no"),
+        ("made", "long ago", "long ago isn't a valid time"),
+        ("wearer", "foot", "foot isn't a valid Wearer"),
+        ("like", "wide blade", "there's nothing called wide blade"),
         (
             "like",
             "door blade",
-            "2 things are called door blade: give the number, such as 2 or 3",
+            "2 entries are called door blade. Enter an ID, such as 2 or 3.",
         ),
-        ("at", "1, 2", "it takes 3 values, not 2"),
-        ("at", "1, 2,", "there is nothing between two commas"),
-        ("drops", "iron", "it doesn't read as a value of a file"),
-        ("drops", "[{ shape = 2 }]", "it has no part called shape"),
+        ("at", "1, 2", "needs 3 values, not 2"),
+        ("at", "1, 2,", "a value is missing between two commas"),
+        (
+            "drops",
+            "iron",
+            "that isn't a valid list or table. Check its brackets, quotes and \
+                           commas.",
+        ),
+        ("drops", "[{ shape = 2 }]", "there's no field called shape"),
         (
             "drops",
             "[{ many = 2.5 }]",
@@ -275,7 +280,7 @@ fn a_value_reads_as_its_words_and_a_list_as_what_is_in_it() {
             "Smithing, Smithing, Smithing, Smithing, Smithing, Smithing and 2 more",
         ),
         ("skill.Smithing", "{ level = 30, share = 0.0 }", "level 30"),
-        ("skill.Smithing", "{ level = 0 }", "nothing"),
+        ("skill.Smithing", "{ level = 0 }", "none"),
     ] {
         assert_eq!(of(name, value).text, reads, "{name}: {value}");
     }

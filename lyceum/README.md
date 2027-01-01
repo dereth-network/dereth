@@ -12,6 +12,11 @@ pyreal in the foundries.)
 | [`crates/foundry/`](crates/foundry/) | `lyceum-foundry` | the Foundry: the pack format, the compiler and its checks, the edits, the indoor cells, bake and import |
 | [`cli/`](cli/) | `lyceum-cli` | the `lyceum` command |
 | [`crates/annals/`](crates/annals/) | `lyceum-annals` | a world of months read whole: what everything was in any month, and a change tried over it |
+| [`crates/desk/`](crates/desk/) | `lyceum-desk` | the workspace such a world is changed in |
+| [`crates/window/`](crates/window/), [`crates/widgets/`](crates/widgets/) | `lyceum-window`, `lyceum-widgets` | its window, its tables and its forms |
+| [`crates/stage/`](crates/stage/), [`crates/dats/`](crates/dats/) | `lyceum-stage`, `lyceum-dats` | its map, and each month's own data files |
+| [`crates/looks/`](crates/looks/) | `lyceum-looks` | how a weenie looks and moves, and pictures of it |
+| [`crates/play/`](crates/play/) | `lyceum-play` | a month played while it is being changed |
 | [`sample/`](sample/) | | a one-pack world to start from |
 
 Lyceum is built on the shared crates and the client's drawing. It runs Empyrean as a separate
@@ -29,6 +34,20 @@ from the sample, and the client folder worlds are drawn over. Or name a world:
 lyceum-editor <world.toml> [--dats <client folder>] [--classic-dats <folder>] [--landblock <XXYY>]
 cargo run -p lyceum-editor -- lyceum/sample/world.toml --dats <your client folder>
 ```
+
+A world of months, as the official one is, opens at any of them in a workspace of its own, which
+needs no client folder: every month's things in lists and forms, what each month did, and your
+changes, to be sent for review as one file or written into the world. The start screen opens such
+a world there; one on a land of its own, as New Dereth is, it opens as any other, with **Months**
+beside its name. Its folder opens at its months too:
+
+```text
+lyceum-editor --months <world folder>
+```
+
+The first time takes up to a minute; from then on it takes a second. Your changes are kept in the
+editor's settings folder (`changes/<world>`), not in the world. [A world of
+months](#a-world-of-months) tells how to work in it.
 
 A world built on Infiltration's files is drawn from `portal.dat` and `cell.dat`, beside the
 client's files or in the folder `--classic-dats` names.
@@ -96,6 +115,16 @@ sets drawn when it is made. With Live running, Roll it has the editor's world dr
 nothing, and lists what it would make. A generator's treasure entry shows as the loot table it
 names, and opens it in the tab. In the weenie editor, a creature's Loot (in Items) and Wielded loot
 (in Creature, over what it has equipped) choose its tables, each with a link to the tab.
+
+### Clothing
+
+A weenie's clothing look is chosen by picture on its Appearance page. Make a copy to change, under
+it, makes the look the pack's own, and opens it on the Clothing page of the Tables tab, drawn on a
+body it dresses. There each of its color schemes takes another color and brightness, or a new
+scheme is made like one of them, and each part of the body takes its model and textures from
+another look, by its picture or by their ids, or is left bare. As it was takes a change back. The
+page lists all the pack's clothing, starts more from any look, by who wears it, and deletes what
+nothing wears. The rows are in `records/clothing.toml` ([`PACKS.md`](PACKS.md#new-clothing)).
 
 ### Characters
 
@@ -289,6 +318,25 @@ plays New Dereth's rules over the end of retail's files and world database, and 
 on the first of the month it was made in (`[calendar]`), which Live and an export for Empyrean give
 the server.
 
+**A world that starts from a month of another.** `lyceum new <folder> --from <world.toml> --month
+2003-06 --title "My Realm"` makes a world that begins where that month of the other world ends, and
+prints its `world.toml`. The other world isn't copied: the new one's `[from]` says where it is, which
+release it was and which month, and everything up to that month is read from there. The folder holds
+only the new world's own updates, a first one to work in among them. The content editor
+(`lyceum-editor --months`) shows every month and changes only the new world's own;
+`empyrean-import world host` runs any of them. The other world has to stay where it is. Another
+release of it still opens, and the editor says so.
+
+Such a world's own updates can bring textures, models and looks: `records/` and `art/` in a pack of
+an update, as [PACKS.md](PACKS.md) describes them. They are in the month of that update and in every
+later one, over that month's data files, and a later update's stands in place of an earlier one's.
+`empyrean-import world host` and Play in the content editor send them to Dereth clients; retail
+clients aren't sent them. Each new one needs an id in `world.lock`: `empyrean-import world number
+--world <world.toml>` gives them, with `--dats` and `--captures` where a palette set is another in a
+new color. A row that names a record its month's files don't have is refused with its file and line.
+`edits/` isn't used in such a world, and `empyrean-import world release` refuses one with records of
+its own for now.
+
 **A finer land.** A landblock is always 192 m of eight 24 m land cells; a world's land spacing cuts
 each cell side into 1, 2 or 3 steps, so the world keeps its size and gains detail. A world set
 finer than its files is built over a copy of their land laid on the finer grid: the cell corners
@@ -326,20 +374,81 @@ a newer format needs a newer Lyceum.
 
 ## A world of months
 
-A world of months, as the official one is, is a base and a line of dated patches. `lyceum month`
-reads it as it stood in any of them, and `lyceum change` changes it from a month on. The first time
-takes up to a minute; from then on it takes a second or two.
+A world of months is a base and a line of dated patches. You work **in** one month, chosen on the
+line at the top; everything you see is the world as it stood then, and everything you change is
+changed from then on. `lyceum-editor --months <world folder>` opens one: a clone of the official
+world, or any folder with a `world.toml` that has a `lineage`. The first time it reads every month,
+which takes a minute or so; from then on about a second.
+
+- **Search.** The box takes a name, an ID, or a search: `Weapon skill = Axe, Sword`,
+  `is:added kind:spell`, `Level >= 100 not drudge`. The `?` beside it shows what can be searched for.
+  `is:added why:guess` lists what the world itself only guesses was added that month, which is where
+  someone who remembers helps most.
+- **Edit.** Type into a list or into the details at the right. Beside each value is the month it is
+  from, or how long it applies: a later month with another value ends it. Click it to see the value's
+  history, with the world's reasons and the pages they name.
+- **Bulk Edit.** `Edit All` changes everything a list shows, with a line for each change:
+  `Damage x 1.1`, `Value + 10%`, `Weapon Skill: Axe, Mace -> Light Weapons`,
+  `Emote: recieve -> receive` (what is said, not the names of quests, events and signals),
+  `remove Icon`. The results are shown while you type.
+- **Recipes.** `Recipes`, beside an item, shows what it is used on and what is made with it. A
+  recipe's page has the items that are used, the chance of success at each skill, and what happens on
+  success and on failure, all to be changed there. `New Recipe`, among the commands, starts a new one.
+- **Move.** `Move to This Month` has something from a later month exist in this one, and offers the
+  related content: whatever gives it, where that is placed, and what they need.
+- **Later months.** A change is also applied to later months that change the same list, and ends
+  where a month has another value. Where a reference world has another value for a later month, that
+  value stays, unless you keep your change in reference worlds too.
+- **Possible Problems** lists what the month refers to but doesn't have, has too early, or gives
+  nowhere. What a reference world has the same way is left out until you ask for it.
+- **Play** opens the month in the real game, with your changes, and with what you added or changed in
+  the test character's inventory if it can be carried. `View in Game`, in the details or the menu of
+  something, puts your character where it is placed; `Play from Here`, in the map's menu, at that
+  place. After more changes, `Restart` has the game show them.
+- **Give reasons.** `Your Changes` lists each change, the problems it causes and how long it applies,
+  and takes your reason for it; several selected changes can get one reason together.
+- **Send for Review** saves your changes as one file. Whoever maintains the world opens it with
+  `lyceum-editor --months <world folder> --open <file>`, accepts or rejects each change, and merges it
+  into the world's files or replies with a file of their own.
+
+All of it can be done without the mouse. Keys go where you last clicked: that part of the window has a
+colored line at its top. What you just added gets its name typed first. `Commands` (Ctrl+K) finds
+everything by a word of it and shows its key.
+
+| Keys | |
+| --- | --- |
+| Ctrl+K | Run any command, or go to any month, by a few letters of it |
+| Ctrl+F, Enter | Search, and go to the results; with no results, to what would find some |
+| F4, Shift+F4 | To the details and back; to the sidebar and back |
+| Tab, Shift+Tab | To the next line, button or link, and to the one before; Enter or Space presses it |
+| Shift+F10, or the menu key | The menu of what is selected; arrows and Enter choose |
+| Ctrl+Page Down, Ctrl+Page Up | The next month, the month before |
+| Ctrl+T, Ctrl+W, Ctrl+Tab | Another tab, close it, the next one; Alt+← goes back in it |
+| Ctrl+N, Ctrl+Shift+D | Create content, or duplicate what is selected |
+| Ctrl+Shift+F | Add a field to what is selected, or go to one it has: `text`, `price`, `speed` |
+| Ctrl+D, Delete | In a table: fill down; empty a cell, or remove the selected rows |
+| Ctrl+Delete, Ctrl+Z, Ctrl+Y | Remove what is selected from this month onward; undo; redo |
+| Ctrl+R, then Ctrl+Enter | Change everything the list shows, or the rows selected with Shift, at once: Enter starts another line, Ctrl+Enter applies it |
+| Ctrl+M, Ctrl+Shift+M | The results on the map and back; what is selected on the map |
+| Ctrl+G | Place another one on the map: arrows move it (Shift for more, Ctrl to rotate), + and − zoom, Enter places it, Shift+Enter goes on with the next |
+| N, Shift+N | On the map: the next place where the month changed the terrain, and the one before |
+| L, held | On the map: the terrain as the month before had it |
+| Ctrl+U | Find references to what is selected |
+| F6, held | The world without your changes |
+| Ctrl+Shift+Y, Ctrl+Shift+S | Your changes; send them for review |
+
+The same from the command line, for a script or a long list of changes. `play` opens the game in
+that month with the changes made and a character beside what you name:
 
 ```text
 lyceum month find <world.toml> 2012-02 "Weapon skill = Heavy Weapons" --show Damage --most 20
-lyceum month show <world.toml> 2012-02 "weenie 339"
-lyceum month faults <world.toml> 2012-02 --of missing
 lyceum change add <world.toml> work.toml changes.txt
 lyceum change check <world.toml> work.toml
+lyceum month play <world.toml> 2003-06 --with work.toml --at "Bowyer Tentou" --kind archer
 lyceum change make <world.toml> work.toml --out bows.world-change.zip
 ```
 
-where `changes.txt` says what is to be done, to which things, and why:
+where `changes.txt` says what to change, in the same words as Bulk Edit:
 
 ```text
 in June 2003
@@ -347,25 +456,43 @@ in June 2003
 # Bows cost a tenth more
 for kind:weenie Weapon Skill = Bow, Crossbow
 because the shops of the time asked more
-Value × 1.1
+Value x 1.1
 ```
 
-A change is carried through the later months that change the same list, and stops where a month says
-otherwise. Where a later month's world is known from a file, that stands, unless the change is held
-past it. `lyceum change write` puts it in the world's own files, in a pack of the month's own.
-
-To have a server play a month with a change in it, without waiting for every month before it to be
-put together:
+What people have made for ACE can be imported into a month as well: weenies, quests and treasure as ACE's
+SQL, weenies as JSON, and emotes as EmoteScript (`.es`). Drop the files or a folder on the window, or
+choose `Import Files…` among the commands. You see what each would add or change, and each line that can't
+be imported with the reason, before you import anything. A script is for the weenie whose ID its name
+begins with, or for the one you have selected; its emotes replace those the weenie has, or are added after
+them. Recipes, spells, events and landblocks can't be imported yet.
 
 ```text
-lyceum month rows <world.toml> 2003-06 <new folder> --with work.toml
-empyrean-import world host 2003-06 --rows <new folder> --out <server folder>
+lyceum change take <world.toml> work.toml my-npcs --month 2012-02
+lyceum change take <world.toml> work.toml "greeting.es" --month 2012-02 --into "weenie 694" --add
 ```
+
+When the world gets a new release, changes still in the window carry over by themselves. For those you
+have written into your own copy, open the new release and choose `Import from Older Copy…` among the
+commands. Say where your copy is, and which release you made it from if it doesn't say so itself: keep that
+release as it was. Your changes are then made again in the new one, and where both changed the same value you
+choose which one to keep. Your older copy isn't touched.
+
+The same without the window:
+
+```text
+lyceum change of my-copy --release old-release --out mine.world-change.zip
+lyceum change check new-release mine.world-change.zip
+lyceum change write new-release mine.world-change.zip
+```
+
+The first finds what you changed, the second says what becomes of it in the new release, and the third
+merges it. While something still needs a decision it writes nothing, unless `--keep-mine` keeps your values.
 
 ## The `lyceum` command
 
 ```text
 lyceum new <folder> [--empty] [--era eor|infiltration] [--spacing 24|12|8 | --on <overlay>]
+lyceum new <folder> --from <world.toml> --month <id or yyyy-mm> --title <name>
 lyceum upgrade <world.toml> [--check]
 lyceum build <world.toml> --dats <dir> [--out <dir>] [--after <overlay>] [--check]
 lyceum validate --dats <dir> [--overlay <dir>] [--sql <file or folder>] [--world <sql>] [--schema <json>]
@@ -384,13 +511,18 @@ lyceum pull-dungeon <from-world.toml> <landblock> --into <world.toml> --dats <di
 lyceum month list <world.toml>
 lyceum month find <world.toml> <month> <question> [--show <field>,...] [--most <n>]
 lyceum month show <world.toml> <month> <thing>
-lyceum month faults <world.toml> [<month>] [--of missing|not-in-game|apart|misnamed|twice|ungiven]
-lyceum month rows <world.toml> <month> <new folder> [--with <change>]
+lyceum month faults <world.toml> [<month>] [--of missing|not-in-game|apart|misnamed|twice|no-model|unfinished|ungiven]
+lyceum month rows <world.toml> <month> <new folder> [--with <change> | --yours <editor's settings folder>] [--fetch] [--json]
+lyceum month play <world.toml> <month> [--with <change>] [--at <where>] [--kind <kind>] [--level <n>]
+            [--unseen] [--things <class>,...] [--files <folder>]... [--fetch] [--picture <png>]
 lyceum change add <world.toml> <work> <text> [--month <month>] [--dry-run]
+lyceum change take <world.toml> <work> <file or folder>... --month <month> [--into <thing>] [--add]
+            [--dry-run]
 lyceum change check <world.toml> <change>
 lyceum change write <world.toml> <change> [--keep-mine] [--dry-run]
 lyceum change make <world.toml> <work> --out <file> [--title <text>] [--credit <name>] [--account <name>]
 lyceum change answer <world.toml> <change> <said> [--out <file>] [--work <file>] [--text <words>]
+lyceum change of <world.toml> [--release <world.toml>] --out <file> [--title <text>]
 lyceum layer <manifest> [--out <container>] [--check]
 lyceum fit --dats <dir> --model <id> [--overlay <dir>] [--against <id>] [--grid <n>] [--directions <n>]
 lyceum --version
@@ -419,10 +551,14 @@ and 2 for a usage or input error.
 - **`import`** takes any modified set of data files (another editor's output, a custom world's
   files, of either era) apart against their base, into an overlay folder a world can list under
   `imports`.
-- **`month`** lists a world's months, finds what a question asks for in one of them, shows a thing
-  as it stands there, tells what is wrong with it, and writes it whole for a server to be made of.
-  **`change`** adds changes to a piece of work from a text, checks what they do, makes the file to
-  send, answers one and writes one into the world ([A world of months](#a-world-of-months)).
+- **`month`** lists a world's months, searches one of them, shows an entry as it is there, lists the
+  month's possible problems, and writes all of it for a server to be made from.
+  **`change`** adds changes to a change set from a text or from files people share, checks what they
+  do, makes the file to send, reviews one and merges one into the world
+  ([A world of months](#a-world-of-months)). What `change answer --work` writes is the change file with
+  your decisions in it, and beside it the file as it was sent (`<file>.world-change.zip`): keep the two
+  together. Without the second, the first counts as sent, and decisions it claims about its own changes
+  are reported but not applied.
 - **`facts`** prints what a world changes as one line of JSON, from its sources alone: its key,
   era and packs, the landblocks with terrain edits, the statics, buildings, dungeons and rooms, the
   spawns and weenies, and the new pictures and models.

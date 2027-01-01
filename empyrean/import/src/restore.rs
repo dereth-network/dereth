@@ -89,12 +89,16 @@ fn fail(what: impl std::fmt::Display) -> ExitCode {
     ExitCode::from(2)
 }
 
+/// Puts more into an overlay just built, the folder it is given.
+pub(crate) type Lay<'a> = &'a dyn Fn(&Path) -> Result<(), String>;
+
 /// Revise even a file the new month leaves out. Its old edits must turn back into the base
 /// records for a player who already has them. Follow only the same world over the same bases.
 fn after(
     recipe: &dereth_restore::recipe::Recipe,
     dats: &empyrean_world_db::closure::Dats,
     capture: &dyn Fn(&str) -> Option<PathBuf>,
+    lay: Lay<'_>,
     previous: &Path,
     out: &Path,
     key: &str,
@@ -152,6 +156,7 @@ fn after(
     let base = |name: &str, it| dats.path(name, it).map(Path::to_path_buf);
     let fills = dereth_restore::recipe::build(recipe, &base, capture, fresh.path(), key)
         .map_err(|e| e.to_string())?;
+    lay(fresh.path())?;
     fs::create_dir(next.path()).map_err(|e| e.to_string())?;
     let files = dereth_dat::revise::revise_folder(&bases, Some(&last), &fresh, &next, key)
         .map_err(|e| e.to_string())?;
@@ -170,20 +175,25 @@ fn after(
 }
 
 /// Build the requested month directly, or revise it against the last served files. `capture` finds
-/// the file of a capture by its id. Answers what was filled in each data file.
+/// the file of a capture by its id, and `lay` puts what goes over the month into its overlay as it
+/// was built. Answers what was filled in each data file.
 pub(crate) fn build_month(
     recipe: &dereth_restore::recipe::Recipe,
     dats: &empyrean_world_db::closure::Dats,
     capture: &dyn Fn(&str) -> Option<PathBuf>,
+    lay: Lay<'_>,
     previous: Option<&Path>,
     out: &Path,
     key: &str,
 ) -> Result<Fills, String> {
     if let Some(last) = previous {
-        after(recipe, dats, capture, last, out, key)
+        after(recipe, dats, capture, lay, last, out, key)
     } else {
         let base = |name: &str, iteration: u32| dats.path(name, iteration).map(Path::to_path_buf);
-        dereth_restore::recipe::build(recipe, &base, capture, out, key).map_err(|e| e.to_string())
+        let fills = dereth_restore::recipe::build(recipe, &base, capture, out, key)
+            .map_err(|e| e.to_string())?;
+        lay(out)?;
+        Ok(fills)
     }
 }
 
@@ -222,7 +232,15 @@ fn run_recipe(args: &[String]) -> ExitCode {
         Err(e) => return fail(e),
     };
     let capture = |id: &str| crate::world::restores::capture_file(&captures.join(id));
-    let built = build_month(&parsed, &dats, &capture, previous.as_deref(), &out, &key);
+    let built = build_month(
+        &parsed,
+        &dats,
+        &capture,
+        &|_| Ok(()),
+        previous.as_deref(),
+        &out,
+        &key,
+    );
     match built {
         Ok(fills) => {
             for (name, f) in &fills {
@@ -336,7 +354,7 @@ pub fn run(args: &[String]) -> ExitCode {
             Arg::UpTo(i) => (
                 format!("up to iteration {i} over {} file(s)", held_files.len()),
                 month
-                    .up_to(&held_files.iter().collect::<Vec<_>>(), *i)
+                    .up_to(&held_files.iter().map(|f| f as _).collect::<Vec<_>>(), *i)
                     .map_err(|e| e.to_string()),
             ),
         };

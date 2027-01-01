@@ -11,7 +11,7 @@ command, see [README.md](README.md).
 mypack/
   pack.toml                    name, version, game, authors, license, description
   art/*.png                    pictures for new textures
-  records/*.toml               new records: pictures, textures, surfaces, models, pieces; the game's tables
+  records/*.toml               new records: pictures, textures, surfaces, models, pieces, clothing; the game's tables
   edits/landblocks/XXYY.toml   changes to one landblock
   edits/scenery/XXXYYY.toml    what grows on one tile of the world's scenery layer
   server/sql/**/*.sql          the server's content, as ACE's SQL
@@ -27,6 +27,9 @@ Any row of `records/` or `edits/` may say where it came from, for tools that sho
 `confidence`), `derived` (with `rule`) or `authored` (with `by` and `note`). It changes nothing a
 build makes. A row without one was written by a person.
 
+A new record's row, and one that changes a record, may have a `title = "Drudge Skulker"`: what people
+call it. Nothing that is made has it.
+
 Everything a pack makes has a symbol instead of a number: `stripes` inside its own pack,
 `mypack:stripes` from another. Ids are given per world when it is built.
 
@@ -40,6 +43,7 @@ written over):
 name = "stripes"
 picture = "art/stripes.png"  # sides that are powers of two, up to 2048
 format = "a8r8g8b8"          # or "r8g8b8"
+# dye = "art/stripes-dye.png"  # white where dyes color it: see Dyes (no format or replace then)
 
 [[surface-texture]]          # what a model's surface, or a texture change, names
 name = "stripes"
@@ -54,6 +58,110 @@ luminosity = 0.0
 diffuse = 1.0
 ```
 
+### New clothing
+
+A clothing table says what a piece of armor or clothing, or a creature's look, puts on each body,
+and the color schemes it comes in. A pack makes new ones from those the files hold:
+
+```toml
+[[palette]]                  # another palette's colors, in another color
+name = "azure"
+like = 0x04000BF8
+tint = 0x3060C0              # 0xRRGGBB: every color takes its hue, and stays as light as it was
+brightness = 1.0             # what every color's brightness is multiplied by
+
+[[palette-set]]              # the palettes a shade from 0 to 1 chooses from
+name = "azure"
+palettes = ["azure"]         # symbols or ids
+
+[[palette-set]]              # or every palette of another set, in another color
+name = "azure-shades"
+like = 0x0F000123
+tint = 0x3060C0
+brightness = 1.0
+
+[[clothing]]
+name = "azure-mail"          # or replace = 0x10000001, to change one of the files' own
+like = 0x10000001            # it starts as a copy of this one; without it, as nothing
+
+[[clothing.scheme]]          # a color scheme, by the number a weenie's PaletteTemplate names
+scheme = 93
+# like = 4                   # starts as another scheme of the table
+# icon = 0x06000133          # the item's icon in this scheme
+# remove = true
+colors = [{ set = "azure", ranges = [[0, 2048]] }]
+
+[[clothing.body]]            # what it puts on one body
+setup = 0x02000001
+# like = 0x02000002          # starts as what the table puts on another body
+# remove = true
+parts = [
+  { part = 9, model = 0x01000ABC, textures = [[0x05000001, 0x05000002]] },
+  { part = 10, remove = true },
+]
+```
+
+A row changes only what it names, and the rest stays as in the table it is like. A part's `model`
+is the mesh put in its place, and each of `textures` is a texture of that mesh and the one laid
+instead: a mesh or a texture of the pack's own works too. `colors` and `textures` are whole lists.
+A range is where it starts in the palette and how many entries it has, in multiples of 8 up to
+2048; without `ranges` a set colors all of it. A palette counts as 2048 entries here even in
+the files from before Throne of Destiny, whose own have 256.
+
+In a world of months, a body that a month's files don't have yet is passed over in that month, so a
+look can name every body it fits. A part is not: the bodies of the months before July 2005 end at
+part 16, so what is put on part 22, a crown say, goes in an update from then on.
+
+A weenie wears it by its symbol: `{{clothing:azure-mail}}` as its ClothingBase (data id 7), and 93
+as its PaletteTemplate (int 3). The editor's Clothing page writes these rows.
+
+### Dyes
+
+A picture of your own takes dyes when a second picture, as large as the first, says where: white
+where a dye colors it, black where it keeps its own colors. It goes with a model's picture or with a
+`[[render-surface]]`, and the clothing takes the color schemes of a table the files hold:
+
+```toml
+[[model]]
+name = "ember-plate"
+file = "art/ember-plate.glb"
+dye = "art/ember-plate-dye.png"
+
+[[clothing]]
+name = "ember-plate"
+dyes_like = 0x100002C3       # its color schemes, without its icons, bodies and parts
+
+[[clothing.body]]
+setup = 0x02000001
+parts = [{ part = 9, model = "ember-plate-part-0-lod-0" }]
+```
+
+A weenie picks a scheme with its PaletteTemplate as ever (84 to 93 are the dyes of that table).
+Without one, or with 0, the piece has its own colors.
+
+- **What a dye does:** the dyed area becomes shades of the dye, as light and dark as you painted it.
+  In its own colors, the area has one color for each shade, so paint it in one hue.
+- **Edges:** a pixel is dyed or it isn't. A soft edge is cut where the dye picture is half white, and
+  the game's smoothing hides the cut.
+- **Other colors:** each part of the body keeps its own, chosen to fit what its model shows of the
+  picture: up to 48 for the hands, 64 for the feet, 512 for the chest and 128 to 192 for the rest,
+  less what a dye of its own takes. Parts that show the same place in a picture share its colors.
+- **See-through pixels:** less than half solid is cut out on a surface of type 4. A model's picture
+  has none.
+- **Models:** a model with a dye picture uses one material.
+- **Which table:** pieces that take one table's dyes are all in the dye of the one put on last. To dye
+  the pieces of a suit apart, give each the dyes of a table for its own part of the body. These have
+  the colors of 0x100002C3 in 84 to 93: 0x10000055 for the chest, 0x10000043 the belly, 0x1000004F
+  the upper arms, 0x1000000C the lower arms, 0x10000057 the legs, 0x1000001F the feet, 0x10000008 the
+  hands and 0x1000000A the head. In the files from July 2005 on, 0x100007B9 dyes the upper legs apart
+  from the lower.
+- **One picture for a suit** does for pieces dyed apart too, as long as each shows its own places in
+  it. Pieces that show the same place take their dyes from one table, or are refused with what each
+  table colors.
+- **An item on the ground** needs PaletteBase (data id 6) 0x0400007E and a PaletteTemplate.
+- **The files from before July 2005** have an eighth of the shades and colors: 6 to 24 shades
+  where the later files have 48 to 192, and about 10 to 60 other colors for each part of the body.
+
 ### New models
 
 ```toml
@@ -63,11 +171,14 @@ file = "art/arch.glb"        # .gltf with local buffers works too
 collision = "mesh"           # mesh (default), cylinder, sphere, or none
 # replace = 0x0200040B       # optionally replace an existing Setup
 # distances = [40.0, 80.0]   # optional: one cutoff per detail level, in meters
+# body = 0x02000001          # optional: a body it is made to be worn on
 ```
 
 Place it with `model = "arch"` in a landblock's `[[static]]`, or `"pack:arch"` from another pack.
 Its parts, surfaces and pictures get stable ids too. A replacement keeps `name` for those records;
 place it by its numeric Setup id.
+
+`dye = "art/arch-dye.png"` lets dyes color its picture: see [Dyes](#dyes).
 
 Models are static glTF 2.0 triangle scenes in meters, Y up. The default scene is used, or the
 first. Node transforms are kept, with scale baked into the vertices, and each mesh node becomes a
@@ -82,6 +193,14 @@ part. Missing normals are generated.
   Base-color factors tint pictures in linear color. Solid colors, opaque and blended alpha, the
   first UV set and double-sided materials work, and textures repeat. Other PBR channels are
   ignored.
+- **For a body:** with `body`, a setup of the game's, each mesh node is for one part of that body,
+  such as a chest or a hand: a node named `part_09` is for part 9, and `parts = { "Chest Plate" = 9 }`
+  says it for other names. Model the parts where the body has them when it stands at rest, Y up and
+  its front toward -Z: the importer turns each into its part's own space. Clothing then names a part
+  by its node:
+  `{ part = 9, model = "ember-plate", node = "part_09" }`. Without `body` a part is
+  `ember-plate-part-<n>-lod-0`, `<n>` its place from 0 among the nodes' names in order, and its
+  vertices must be in the part's space already.
 - **Refused:** animations, skins, morphs, alpha cutoff, sparse accessors, required extensions, and
   resources outside the pack. Split meshes over 32,767 vertices or triangles per part and level.
 
@@ -376,7 +495,7 @@ id goes:
 | `{{wcid:guide}}` | the weenie's class id (decimal) |
 | `{{guid:guide@A9B4}}` | an instance's id in landblock A9B4 (hex) |
 | `{{treasure:drudge-hoard}}` | a loot table's id (decimal), from 100000 up |
-| `{{surface-texture:stripes}}` | a record's id (hex); also `render-surface`, `surface` |
+| `{{surface-texture:stripes}}` | a record's id (hex); also `render-surface`, `surface`, `palette`, `palette-set`, `clothing` |
 
 Write a spawn as one instance (`DELETE FROM landblock_instance WHERE guid = ...`), not a whole
 landblock, so the landblock's other instances stay. A link between two spawns of one landblock is a

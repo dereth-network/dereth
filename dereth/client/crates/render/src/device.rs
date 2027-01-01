@@ -915,6 +915,11 @@ impl Gpu {
         dispatch!(self, g => g.set_gamma(brightness));
     }
 
+    /// The color a frame has where nothing is drawn, `[r, g, b]`: black until it is set.
+    pub fn set_ground(&mut self, ground: [u8; 3]) {
+        dispatch!(self, g => g.set_ground(ground));
+    }
+
     #[must_use]
     pub fn gamma(&self) -> f32 {
         dispatch!(self, g => g.gamma())

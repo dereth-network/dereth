@@ -189,3 +189,14 @@ fn the_classic_portal_layer_the_client_builds_in_is_what_its_manifest_makes() {
         assert_eq!(picture.rgb, png.rgb, "{}", e.picture.display());
     }
 }
+
+#[test]
+fn a_picture_that_says_it_is_huge_is_refused_by_its_size() {
+    let mut huge = Vec::new();
+    let e = png::Encoder::new(&mut huge, 100_000, 100_000);
+    let mut w = e.write_header().unwrap();
+    w.write_chunk(png::chunk::IDAT, &[]).unwrap();
+    drop(w);
+    let why = read_png(Path::new("huge.png"), &huge, [0; 3]).unwrap_err();
+    assert!(why.to_string().contains("100000 by 100000"), "{why}");
+}

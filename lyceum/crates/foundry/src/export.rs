@@ -27,7 +27,11 @@
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
+use std::io::{BufRead as _, BufReader, Read as _};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use crate::error::Error;
 
@@ -221,23 +225,51 @@ pub trait Importer {
     /// # Errors
     /// The tool's refusal, or a tool that does not start.
     fn run(&self, args: &[OsString]) -> Result<String, String>;
+
+    /// [`Self::run`], with `line` told each line the tool prints as soon as it does. It is ended once
+    /// `stopped` says that nobody waits for it any more, which is a failure too.
+    ///
+    /// # Errors
+    /// As [`Self::run`].
+    fn follow(
+        &self,
+        args: &[OsString],
+        line: &mut dyn FnMut(&str),
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<String, String> {
+        let _ = stopped;
+        let said = self.run(args)?;
+        said.lines().for_each(line);
+        Ok(said)
+    }
 }
 
 /// The import tool as a program on this machine.
 #[derive(Clone, Debug)]
 pub struct ImportProgram(pub PathBuf);
 
-impl Importer for ImportProgram {
-    fn run(&self, args: &[OsString]) -> Result<String, String> {
-        let mut cmd = std::process::Command::new(&self.0);
-        cmd.args(args).stdin(std::process::Stdio::null());
+/// How long the tool is left alone between two looks at it.
+const PAUSE: Duration = Duration::from_millis(20);
+
+impl ImportProgram {
+    /// The tool, to be started with `args`.
+    fn command(&self, args: &[OsString]) -> Command {
+        let mut cmd = Command::new(&self.0);
+        cmd.args(args).stdin(Stdio::null());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
             // No console window of its own.
             cmd.creation_flags(0x0800_0000);
         }
-        let out = cmd
+        cmd
+    }
+}
+
+impl Importer for ImportProgram {
+    fn run(&self, args: &[OsString]) -> Result<String, String> {
+        let out = self
+            .command(args)
             .output()
             .map_err(|e| format!("{}: {e}", self.0.display()))?;
         let said = |b: &[u8]| String::from_utf8_lossy(b).trim().to_owned();
@@ -245,6 +277,58 @@ impl Importer for ImportProgram {
             Ok(said(&out.stdout))
         } else {
             Err(said(&out.stderr))
+        }
+    }
+
+    fn follow(
+        &self,
+        args: &[OsString],
+        line: &mut dyn FnMut(&str),
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<String, String> {
+        let why = |e: std::io::Error| format!("{}: {e}", self.0.display());
+        let mut cmd = self.command(args);
+        let piped = cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut tool = piped.spawn().map_err(why)?;
+        let (out, err) = (tool.stdout.take(), tool.stderr.take());
+        let (tell, heard) = mpsc::channel();
+        let out = std::thread::spawn(move || {
+            let lines = out.map(|o| BufReader::new(o).split(b'\n'));
+            for line in lines.into_iter().flatten().map_while(Result::ok) {
+                // Whoever listens does so until the last one.
+                let _ = tell.send(String::from_utf8_lossy(&line).into_owned());
+            }
+        });
+        let err = std::thread::spawn(move || {
+            let mut all = Vec::new();
+            // What can't be read of it is missing from what is told.
+            let _ = err.map(|mut e| e.read_to_end(&mut all));
+            String::from_utf8_lossy(&all).trim().to_owned()
+        });
+        let mut said = String::new();
+        let mut hear = || {
+            for one in heard.try_iter() {
+                line(&one);
+                said.push_str(&one);
+                said.push('\n');
+            }
+        };
+        let ended = loop {
+            hear();
+            if let Some(ended) = tool.try_wait().map_err(why)? {
+                break ended;
+            }
+            if stopped() {
+                let _ = tool.kill();
+            }
+            std::thread::sleep(PAUSE);
+        };
+        let (_, complained) = (out.join(), err.join().unwrap_or_default());
+        hear();
+        if ended.success() {
+            Ok(said.trim().to_owned())
+        } else {
+            Err(complained)
         }
     }
 }
@@ -1330,6 +1414,51 @@ mod tests {
     //! Behaviour: none (tooling: a world exported for a server, and where its world database is)
     use super::*;
     use std::cell::RefCell;
+
+    /// What tells the program below that the test after it started it.
+    const AS_THE_TOOL: &str = "as-the-tool";
+
+    #[test]
+    #[ignore = "the program that the next test starts"]
+    fn a_tool_that_says_two_lines_and_ends_only_when_it_is_told_to() {
+        let mut args = std::env::args();
+        if args.any(|a| a == AS_THE_TOOL) {
+            println!("one\ntwo");
+            loop {
+                std::thread::park();
+            }
+        }
+    }
+
+    #[test]
+    fn a_tool_is_heard_while_it_runs_and_ended_when_nobody_waits_for_it() {
+        let me = ImportProgram(std::env::current_exe().unwrap());
+        let all = [
+            "export::tests::a_tool_that_says_two_lines_and_ends_only_when_it_is_told_to",
+            "--exact",
+            "--ignored",
+            "--nocapture",
+            AS_THE_TOOL,
+        ];
+        let heard = RefCell::new(Vec::new());
+        let said = me.follow(
+            &all.map(OsString::from),
+            &mut |line| heard.borrow_mut().push(line.trim().to_owned()),
+            &|| heard.borrow().iter().any(|l| l == "two"),
+        );
+        assert!(said.is_err(), "{said:?}");
+        assert!(heard.borrow().iter().any(|l| l.ends_with("one")));
+
+        // One that ends by itself has said the same as when it is only run.
+        let list = ["--list", "a_tool_"].map(OsString::from);
+        let mut lines = Vec::new();
+        let said = me.follow(&list, &mut |l| lines.push(l.trim().to_owned()), &|| false);
+        assert_eq!(said, me.run(&list));
+        assert!(
+            said.unwrap().starts_with(&lines[0]) && lines.len() >= 2,
+            "{lines:?}"
+        );
+    }
 
     fn scratch(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("lyceum-export-{tag}-{}", std::process::id()));

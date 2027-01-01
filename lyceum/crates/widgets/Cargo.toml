@@ -1,0 +1,25 @@
+[package]
+name = "lyceum-widgets"
+description = "The world editor's widgets and its look: a table for hundreds of thousands of rows, lists, form fields, the strip of months, the command palette and the rest, on egui alone."
+version = "0.3.10" # Lyceum's own version, shared by its crates (not the workspace's)
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+autotests = false
+
+[dependencies]
+# The toolkit every widget here is written for.
+egui.workspace = true
+# Kept between starts by the program: a table's columns, a layout's panes.
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true
+
+[[test]]
+name = "cpu"
+path = "tests/cpu/main.rs"

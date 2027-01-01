@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 
 use lyceum_annals::{Act, Annals, Read, Reason, Turn, View, What, Work};
 
+use lyceum_annals::own::MADE_FROM;
+
 use crate::scratch::Scratch;
 use crate::world::drafts::{open, world};
 
@@ -38,7 +40,7 @@ fn months() -> (Scratch, Annals) {
         );
         s.put(
             &format!("patches/{id}/packs/{short}-dated/pack.toml"),
-            &format!("name = \"{short}-dated\"\nversion = \"0.1.0\"\n"),
+            &format!("name = \"{short}-dated\"\nversion = \"0.1.0\"\nauthors = [\"The World\"]\n"),
         );
     }
     s.put(
@@ -144,7 +146,7 @@ fn a_change_of_a_month_programs_write_is_kept_in_a_pack_of_its_own_that_wins() {
         "prov = { from = \"authored\", by = \"The World\", note = \"The day's notes say so\" }";
     assert_eq!(
         told[names[0]],
-        "format_version = 1\nname = \"a-new-year-edits\"\nversion = \"0.1.0\"\nlicense = \"CC-BY\"\nauthors = [\"The World\"]\ndescription = \"A New Year: what people changed by hand.\"\n"
+        "format_version = 1\nname = \"a-new-year-edits\"\nversion = \"0.1.0\"\nlicense = \"CC-BY\"\nauthors = [\"The World\"]\ndescription = \"A New Year: manual changes.\"\n"
     );
     assert_eq!(
         told[names[1]].trim(),
@@ -158,7 +160,7 @@ fn a_change_of_a_month_programs_write_is_kept_in_a_pack_of_its_own_that_wins() {
     assert_eq!(told[names[3]].trim(), format!("[[thing]]\nid = 2\n{prov}"));
     assert_eq!(
         told[names[4]],
-        format!("format_version = 1\nid = \"{A}\"\ntitle = \"A New Year\"\ndate = \"2001-01-01\"\nafter = \"\"\npacks = [\n  \"a-new-year-dated\",\n  \"a-new-year-edits\",\n]\n\n# What people changed by hand stands.\n[[override]]\npack = \"a-new-year-edits\"\nover = \"a-new-year-dated\"\n")
+        format!("format_version = 1\nid = \"{A}\"\ntitle = \"A New Year\"\ndate = \"2001-01-01\"\nafter = \"\"\npacks = [\n  \"a-new-year-dated\",\n  \"a-new-year-edits\",\n]\n\n# Manual changes take priority.\n[[override]]\npack = \"a-new-year-edits\"\nover = \"a-new-year-dated\"\n")
     );
     // The bow is gone before the next month takes it out: that does no harm.
     let b = saved(&s, &a, &w);
@@ -216,7 +218,7 @@ fn where_the_world_says_another_pack_wins_an_edit_is_refused() {
     let path = format!("patches/{A}/patch.toml");
     let text = std::fs::read_to_string(s.path().join(&path)).unwrap();
     let (pack, over) = ("a-new-year-dated", "a-new-year-edits");
-    let turned = text.split("# What").next().unwrap().to_owned()
+    let turned = text.split("# Manual").next().unwrap().to_owned()
         + &format!("[[override]]\npack = \"{pack}\"\nover = \"{over}\"\n");
     s.put(&path, &turned);
     let b = open(&s);
@@ -224,7 +226,7 @@ fn where_the_world_says_another_pack_wins_an_edit_is_refused() {
     let said = w
         .act_on(&b, act(A, set("thing 1", "int.a", 9)))
         .unwrap_err();
-    assert!(said.contains("another pack wins"), "{said}");
+    assert!(said.contains("another pack has priority"), "{said}");
     assert!(w.over(&b).files().unwrap().is_empty());
     // What the other pack says nothing of is changed as ever.
     assert_eq!(w.act_on(&b, act(A, set("thing 1", "int.b", 9))), Ok(true));
@@ -334,4 +336,40 @@ fn a_pack_of_edits_gives_way_to_a_world_on_file_by_one_line_for_all_of_it() {
     assert_eq!(told.matches("[[drift]]").count(), 1);
     assert_eq!(back.act_on(&b, act(A, out("thing 5"))), Ok(true));
     assert_eq!(drift(&back), None);
+}
+
+/// What people write is credited to whoever the world is of: the author its file names, else its
+/// newest month's. A world whose newest month names nobody, though the packs it began from name
+/// theirs, is credited to nobody, and so is a player's copy of a release.
+#[test]
+fn what_people_write_is_credited_to_the_worlds_own_author_or_to_nobody() {
+    let credited = |change: &dyn Fn(&Scratch)| {
+        let (s, _) = months();
+        change(&s);
+        let a = open(&s);
+        let mut w = Work::by("");
+        assert_eq!(w.act_on(&a, act(A, set("thing 1", "int.a", 7))), Ok(true));
+        let told = files(&s, &a, &w);
+        let has = |end: &str| {
+            let (_, text) = told.iter().find(|(p, _)| p.ends_with(end)).expect(end);
+            ["The World", "Ada"].into_iter().find(|n| text.contains(n))
+        };
+        let by = has("edits/pack.toml");
+        assert_eq!(has("edits/thing/001.toml"), by, "the row as its pack");
+        by
+    };
+    let last = format!("patches/{B}/packs/thaw-dated/pack.toml");
+    let nobody = |s: &Scratch| s.put(&last, "name = \"thaw-dated\"\nversion = \"0.1.0\"\n");
+    assert_eq!(credited(&|_| ()), Some("The World"));
+    assert_eq!(credited(&nobody), None);
+    assert_eq!(credited(&|s| s.put(MADE_FROM, "world = \"w\"\n")), None);
+    let named = |s: &Scratch| {
+        nobody(s);
+        s.put(MADE_FROM, "world = \"w\"\n");
+        s.put(
+            "world.toml",
+            &format!("format_version = 1\nname = \"w\"\nauthors = [\"Ada\"]\npacks = [\"base\"]\nlineage = [\"{A}\", \"{B}\"]\n"),
+        );
+    };
+    assert_eq!(credited(&named), Some("Ada"));
 }

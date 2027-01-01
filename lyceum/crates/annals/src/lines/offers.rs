@@ -2,7 +2,7 @@
 //! about, what can be said of each, and the words its values are told by. So the lines are found
 //! out by typing them.
 
-use super::{begins, by, cuts, quoted, Lines, Of};
+use super::{begins, by, cuts, quoted, removed, signs, Lines, Of, AS_IN, BECOMES};
 use crate::asking::{fields, Meant, Part};
 use crate::meaning::fold;
 use crate::schema::Type;
@@ -26,27 +26,34 @@ impl Lines<'_> {
         Part {
             range: start + from..to,
             meant,
+            begun: false,
         }
     }
 
     fn typing(&self, line: &str, most: usize) -> Typed {
         let first = after(line, 0);
-        if begins(&line[first..], "no ") {
-            let from = after(line, first + 3);
-            return (from, self.fields(&line[from..], most, |word, _| word));
+        if let Some(said) = removed(&line[first..]).filter(|_| signs(line).is_empty()) {
+            let all = self.fields(said.trim_start(), most, |word, _| format!("remove {word}"));
+            // A field's own name can begin so: `No Corpse`.
+            let own = self.fields(&line[first..], most, |word, _| format!("{word} = "));
+            return (first, own.into_iter().chain(all).collect());
         }
         // The last sign that stands behind something the rule's things have.
-        let marks = ["=", ":", "×", "*", "/", " + ", " - ", " as in "];
-        for (at, mark) in cuts(line, &marks).into_iter().rev() {
+        for (at, mark) in signs(line).into_iter().rev() {
             let (head, from) = (&line[..at], after(line, at + mark.len()));
             let typed = match mark {
-                "=" => self
-                    .field(head)
-                    .ok()
-                    .map(|of| self.reads_as(&of, line, from, most)),
+                "=" => {
+                    let known = self.field(head).or_else(|_| self.table(head));
+                    known.ok().map(|of| self.reads_as(&of, line, from, most))
+                }
                 " as in " => {
                     let known = self.field(head).or_else(|_| self.table(head));
-                    known.ok().map(|_| (from, self.months(&line[from..])))
+                    known.ok().map(|_| {
+                        let mut all = self.months(&line[from..]);
+                        all.iter_mut()
+                            .for_each(|m| m.plain = format!(" = {AS_IN}{}", m.plain));
+                        (at, all)
+                    })
                 }
                 ":" => {
                     let (own, by) = by(head);
@@ -61,12 +68,12 @@ impl Lines<'_> {
                 return typed;
             }
         }
-        // `Weapon Type by Weapon Skill:`
-        if let Some((at, mark)) = cuts(line, &[" by "]).into_iter().next_back() {
+        // `Weapon Type based on Weapon Skill:`
+        for (at, mark) in cuts(line, &[" based on ", " by "]).into_iter().rev() {
             if self.field(&line[..at]).is_ok() {
                 let from = after(line, at + mark.len());
-                let all = self.fields(&line[from..], most, |word, _| format!("{word}: "));
-                return (from, all);
+                let plain = |word, _: Option<Type<'_>>| format!(" based on {word}: ");
+                return (at, self.fields(&line[from..], most, plain));
             }
         }
         (first, self.start(&line[first..], most))
@@ -74,14 +81,18 @@ impl Lines<'_> {
 
     /// The first words of a line: what is done to a thing, or a field and what can be said of it.
     fn start(&self, typed: &str, most: usize) -> Vec<Meant> {
-        const DEEDS: [(&str, &str); 3] = [
-            ("take out", "the thing itself, from this month on"),
-            ("bring", "what comes later comes already"),
-            ("no ", "a field it has no more"),
+        const DEEDS: [(&str, &str, &str); 3] = [
+            ("remove", "remove", "remove it from this month onward"),
+            (
+                "move to this month",
+                "move to this month",
+                "move it here from a later month",
+            ),
+            ("remove …", "remove ", "remove a field"),
         ];
         let mut out = self.forms(typed);
-        let likes = DEEDS.iter().filter(|d| begun(typed, d.0));
-        out.extend(likes.map(|(does, note)| Meant::new(does.trim(), *does, *note)));
+        let likes = DEEDS.iter().filter(|d| begun(typed, d.1));
+        out.extend(likes.map(|(text, does, note)| Meant::new(*text, *does, *note)));
         if typed.trim().is_empty() {
             return out;
         }
@@ -124,23 +135,26 @@ impl Lines<'_> {
             all.push((format!("{goes}{more}"), goes.to_owned(), note));
         };
         if of.table {
-            put(": ", "… become …", "its entries by other names");
+            put(": ", "… → …", "rename entries");
         } else if list {
-            put(": add ", "…", "entries it has besides");
-            put(": take out ", "…", "entries it has no more");
+            put(": add ", "…", "add entries");
+            put(": remove ", "…", "remove entries");
             if matches!(self.type_of(&of).and_then(Type::each), Some(Type::Table(_))) {
-                put(": { ", "… } becomes { … }", "what an entry has instead");
+                put(": { ", "… } → { … }", "replace an entry");
             }
         } else if parts.is_none() {
-            put(" = ", "…", "it reads so");
+            put(" = ", "…", "set the value");
             if number {
-                put(" × ", "…", "a number, reckoned; also + and -");
+                put(" × ", "…", "calculate; also + 5 and - 10%");
             }
-            put(": ", "… becomes …", "old values and new ones");
-            put(" by ", "…: … becomes …", "by what another field reads");
+            put(": ", "… → …", "replace values");
+            put(" based on ", "…: … → …", "set by another field");
         }
-        put(" as in ", "…", "as it reads in another month");
-        let rest = rest.to_lowercase();
+        put(" = same as in ", "…", "copy from another month");
+        let rest = match rest.to_lowercase() {
+            x if x.trim_end() == "x" => "×".to_owned(),
+            rest => rest,
+        };
         let goes_on = |g: &(String, String, &str)| g.1.trim_start().starts_with(&rest);
         let said = all.into_iter().filter(goes_on);
         let mut out: Vec<Meant> = said
@@ -165,20 +179,36 @@ impl Lines<'_> {
 
     /// What is typed at `from` for the field `of` to read as.
     fn reads_as(&self, of: &Of, line: &str, from: usize, most: usize) -> Typed {
+        const MONTH: (&str, &str, &str) = ("same as in …", AS_IN, "copy from another month");
+        const MORE: [(&str, &str, &str); 3] = [
+            ("none", "none", "remove the field"),
+            ("same as …", "same as ", "copy another field"),
+            MONTH,
+        ];
         let typed = &line[from..];
-        for the in ["the ", "same as "] {
+        if begins(typed, AS_IN) {
+            let from = after(line, from + AS_IN.len());
+            return (from, self.months(&line[from..]));
+        }
+        let of_more = |more: &[(&str, &str, &str)]| -> Vec<Meant> {
+            let more = more.iter().filter(|m| begun(typed, m.1));
+            more.map(|(text, plain, note)| Meant::new(*text, *plain, *note))
+                .collect()
+        };
+        // Of a whole table, only what it is in another month can be said.
+        if of.table {
+            return (from, of_more(&[MONTH]));
+        }
+        for the in ["same as ", "the "] {
             if begins(typed, the) {
-                let from = after(line, from + the.len());
-                return (from, self.fields(&line[from..], most, |word, _| word));
+                let named = typed[the.len()..].trim_start();
+                let mut out = self.fields(named, most, |word, _| format!("same as {word}"));
+                out.extend(of_more(&[MONTH]));
+                return (from, out);
             }
         }
-        let mut out = self.values(of, typed, most.saturating_sub(2));
-        let more = [
-            ("nothing", "nothing", "it has the field no more"),
-            ("the …", "the ", "as another of its fields reads"),
-        ];
-        let begun = more.iter().filter(|m| begun(typed, m.1));
-        out.extend(begun.map(|(text, plain, note)| Meant::new(*text, *plain, *note)));
+        let mut out = self.values(of, typed, most.saturating_sub(MORE.len()));
+        out.extend(of_more(&MORE));
         (from, out)
     }
 
@@ -190,12 +220,12 @@ impl Lines<'_> {
         let list = matches!(self.type_of(of), Some(Type::List(..)));
         if list && !of.table && by.is_none() {
             const DOES: [(&str, &str); 3] = [
-                ("add ", "entries it has besides"),
-                ("take out ", "entries it has no more"),
-                ("{ ", "what an entry has instead"),
+                ("add ", "add entries"),
+                ("remove ", "remove entries"),
+                ("{ ", "replace an entry"),
             ];
             if typed.starts_with('{') {
-                let new = cuts(typed, &[" becomes ", " become "]).into_iter().next();
+                let new = cuts(typed, &BECOMES).into_iter().next();
                 if let Some((at, mark)) = new {
                     let from = after(line, from + at + mark.len());
                     return self.entry_typed(of, line, from, most);
@@ -205,10 +235,9 @@ impl Lines<'_> {
                 };
                 let end = from + end + 1;
                 let from = after(line, end);
-                let more = begins("becomes", line[from..].trim_end());
                 let gap = if from == end { " " } else { "" };
-                let next = format!("{gap}becomes {{ ");
-                let next = more.then(|| Meant::new("becomes", next, "and then what"));
+                let next = format!("{gap}→ {{ ");
+                let next = is_arrow(&line[from..]).then(|| Meant::new("→", next, NEXT));
                 return (from, next.into_iter().collect());
             }
             let each = self.type_of(of).and_then(Type::each);
@@ -219,8 +248,9 @@ impl Lines<'_> {
                 before if before.starts_with('{') => &DOES[2..],
                 _ => &DOES[..2],
             };
-            return match does.iter().find(|d| begins(typed, d.0)) {
-                Some((does, _)) => self.entry_typed(of, line, from + does.len(), most),
+            let said = does.iter().map(|d| d.0).chain(["take out "]);
+            return match said.into_iter().find(|d| begins(typed, d)) {
+                Some(does) => self.entry_typed(of, line, from + does.len(), most),
                 None => {
                     let begun = does.iter().filter(|d| begun(typed, d.0));
                     (
@@ -233,27 +263,23 @@ impl Lines<'_> {
             };
         }
         // What becomes of an old value.
-        if let Some((at, mark)) = cuts(typed, &[" becomes ", " become "]).into_iter().next() {
+        if let Some((at, mark)) = cuts(typed, &BECOMES).into_iter().next() {
             let from = after(line, from + at + mark.len());
             return (from, self.told(of, &line[from..], most));
         }
         let (first, from) = (from, last(line, from, &[","]));
         let typed = &line[from..];
-        if of.table && begins(typed, "highest ") {
-            let from = after(line, from + "highest ".len());
-            return (from, self.stays(of, &line[from..]));
+        let keep = ["keep highest ", "highest "];
+        if let Some(said) = keep.iter().find(|w| of.table && begins(typed, w)) {
+            return (from, self.keeps(of, typed[said.len()..].trim_start()));
         }
         let old = by.unwrap_or(of);
         // A whole value, and then what becomes of it.
-        let becomes = if from == first { "becomes " } else { "become " };
         for (at, _) in typed.char_indices().rev().filter(|(_, c)| *c == ' ') {
             let (value, rest) = (&typed[..at], typed[at..].trim_start());
-            if !value.trim().is_empty() && begun(rest, becomes) && self.is_one(old, value) {
+            if !value.trim().is_empty() && is_arrow(rest) && self.is_one(old, value) {
                 let from = line.len() - rest.len();
-                return (
-                    from,
-                    vec![Meant::new(becomes.trim(), becomes, "and then what")],
-                );
+                return (from, vec![Meant::new("→", "→ ", NEXT)]);
             }
         }
         let mut out = self.told(old, typed, most.saturating_sub(1));
@@ -263,24 +289,24 @@ impl Lines<'_> {
                 Some(at) => out.remove(at).plain,
                 None => typed.trim().to_owned(),
             };
-            let goes_on = format!("{value} {becomes}");
+            let goes_on = format!("{value} → ");
             out.insert(0, Meant::new(format!("{goes_on}…"), goes_on, ""));
         }
         let text = matches!(self.type_of(old), Some(Type::Text));
         if text && !typed.is_empty() && begun(typed, "whole ") {
-            out.push(Meant::new("whole", "whole ", "a text that is just so"));
+            out.push(Meant::new("whole", "whole ", "match the whole text"));
         }
         // Another begins after the first.
         let second = line[..first].trim_end().ends_with(';') && from == first;
-        if of.table && second && begun(typed, "highest ") {
-            let note = "which of two that become the same";
+        if of.table && second && begun(typed, keep[0]) {
+            let note = "which duplicate to keep";
             let at = if typed.is_empty() { out.len() } else { 0 };
-            out.insert(at, Meant::new("highest … stays", "highest ", note));
+            out.insert(at, Meant::new("keep highest …", keep[0], note));
         }
         (from, out)
     }
 
-    /// An entry that is typed at `from` after `add` or `take out`.
+    /// An entry that is typed at `from` after `add` or `remove`.
     fn entry_typed(&self, of: &Of, line: &str, from: usize, most: usize) -> Typed {
         let from = last(line, from, &[","]);
         let typed = &line[from..];
@@ -321,7 +347,7 @@ impl Lines<'_> {
             // The value is whole: the entry is closed, or goes on.
             out.retain(|m| fold(&m.text) != fold(bare(typed)));
             let value = typed.trim();
-            let ways = [(" }", "that is all of it"), (", ", "and more of it")];
+            let ways = [(" }", "finish the entry"), (", ", "add another field")];
             let ways = ways.map(|(goes_on, note)| {
                 let plain = format!("{value}{goes_on}");
                 Meant::new(plain.trim_end(), plain.clone(), note)
@@ -331,15 +357,15 @@ impl Lines<'_> {
         (from, out)
     }
 
-    /// The part of a table's entries by which one of two stays.
-    fn stays(&self, of: &Of, typed: &str) -> Vec<Meant> {
+    /// The part of a table's entries by which one of two is kept.
+    fn keeps(&self, of: &Of, typed: &str) -> Vec<Meant> {
         let schema = &self.view.annals.schema;
         let one = format!("{}.x", of.name);
         let each = schema.type_of(of.kind, &one, &[]).into_iter();
         let parts = each.flat_map(Type::parts);
         let words = parts.map(|p| schema.word(p.0).to_lowercase());
         let like = words.filter(|w| fold(w).starts_with(&fold(typed)));
-        like.map(|w| Meant::new(w.clone(), format!("{w} stays"), ""))
+        like.map(|w| Meant::new(w.clone(), format!("keep highest {w}"), ""))
             .collect()
     }
 
@@ -490,6 +516,14 @@ impl Lines<'_> {
     }
 }
 
+/// What comes after an old value and the arrow behind it.
+const NEXT: &str = "then the new value";
+
+/// Whether `typed`, after an old value, begins what stands before the new one, and isn't all of it.
+fn is_arrow(typed: &str) -> bool {
+    BECOMES.iter().any(|w| begun(typed, w.trim_start()))
+}
+
 /// Whether `typed` is the beginning of `word`, and not all of it yet.
 fn begun(typed: &str, word: &str) -> bool {
     typed.len() < word.len() && begins(word, typed)
@@ -514,10 +548,7 @@ fn bare(typed: &str) -> &str {
 /// The bounds of a number that is reckoned at `from`, those that aren't set yet.
 fn bounds(line: &str, from: usize) -> Typed {
     let at = last(line, from, &[","]);
-    let all = [
-        ("at least ", "it never gets lower"),
-        ("at most ", "it never gets higher"),
-    ];
+    let all = [("at least ", "minimum"), ("at most ", "maximum")];
     if at == from {
         return (line.len(), Vec::new());
     }

@@ -183,7 +183,7 @@ fn count_records(packs: &[Pack], facts: &mut Facts) {
     };
     for r in records {
         match r {
-            NewRecord::RenderSurface { .. } => facts.textures += 1,
+            NewRecord::RenderSurface { .. } | NewRecord::Dyed(_) => facts.textures += 1,
             NewRecord::Geometry { target, record } => match record.as_ref() {
                 Record::Image { .. } => facts.textures += 1,
                 Record::Setup { .. } => facts.models += 1,

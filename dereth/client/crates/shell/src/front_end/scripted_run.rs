@@ -158,11 +158,15 @@ impl<H: Host> Ui<'_, '_, H> {
             .is_some_and(|set| set.named(&create_char).is_some());
         let creating = !create_char.is_empty() && !held;
         let script = self.cx.entry_script();
+        let plays = self.cx.config().hosted_entry;
         let mut pregame = self.front.pregame;
         let Some(shell) = self.front.ui.as_mut() else {
             return;
         };
         match shell.flow.current_mode() {
+            // A playtest is played again and again: its opening films are passed over, as Esc
+            // passes over them for a player.
+            Some(mode::INTRO) if plays => shell.queue(mode::CHARACTER_MANAGEMENT),
             Some(mode::CHARACTER_MANAGEMENT) => {
                 if pregame == PregameDrive::OpeningWizard
                     || script != EnterWorldScript::AwaitingCharacterSet

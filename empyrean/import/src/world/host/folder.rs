@@ -110,6 +110,7 @@ impl Hosted {
         self.record.as_ref().map(|r| Pair {
             portal: r.portal,
             cell: r.cell,
+            local: None,
         })
     }
 }
@@ -182,13 +183,12 @@ pub(super) fn read(out: &Path, serves: Option<&str>) -> Result<Option<Hosted>, S
             let (world_key, overlay) = served.unzip();
             let dats = base.resolve(&parsed.server.dat_files_directory);
             let pair = files::pair_in(&dats, parsed.era.profile.container_era());
-            let pair = pair.unwrap_or(Pair { portal: 0, cell: 0 });
             let record = Record {
                 layer: layer.to_owned(),
                 title: String::new(),
                 world_key: world_key.unwrap_or_default(),
-                portal: pair.portal,
-                cell: pair.cell,
+                portal: pair.map_or(0, |p| p.portal),
+                cell: pair.map_or(0, |p| p.cell),
                 recipe: None,
                 systems: BTreeMap::new(),
             };
@@ -296,9 +296,13 @@ pub(super) fn running(out: &Path) -> bool {
     })
 }
 
-/// The name a hosted world is given when the person gives none.
-pub(super) fn default_name(title: &str) -> String {
-    format!("Dereth: {title}")
+/// What the official world's months are called after.
+pub(super) const DERETH: &str = "Dereth";
+
+/// The name a hosted world is given when the person gives none, at the month `title` of the world
+/// called `of`.
+pub(super) fn default_name(of: &str, title: &str) -> String {
+    format!("{of}: {title}")
 }
 
 /// The address the server listens on, as its configuration says.
@@ -345,8 +349,8 @@ pub(super) struct Setting<'a> {
     pub(super) era: EraId,
     /// The month's folder, by its name under [`MONTHS`].
     pub(super) folder: &'a str,
-    /// Whether its data files lie over the base pair.
-    pub(super) overlay: bool,
+    /// The folder of its data files that lie over the base pair, when there are any.
+    pub(super) overlay: Option<&'a str>,
     /// The folder holding the base pair.
     pub(super) pair: &'a Path,
     /// The world's name, when the person gave one.
@@ -420,11 +424,12 @@ pub(super) fn configure(was: Option<&Hosted>, to: &Setting<'_>) -> Result<String
         }
     };
     let name = doc["server"]["world_name"].as_str().unwrap_or_default();
-    let unnamed = name.is_empty() || from.is_some_and(|f| name == default_name(&f.title));
+    let unnamed =
+        name.is_empty() || from.is_some_and(|f| name == default_name(&to.month.of, &f.title));
     let name = to
         .name
         .map(str::to_owned)
-        .or_else(|| unnamed.then(|| default_name(&to.month.title)));
+        .or_else(|| unnamed.then(|| default_name(&to.month.of, &to.month.title)));
     if let Some(name) = name {
         set(&mut doc, &["server", "world_name"], value(name));
     }
@@ -453,11 +458,7 @@ pub(super) fn configure(was: Option<&Hosted>, to: &Setting<'_>) -> Result<String
     set(&mut doc, &["server", "dat_files_directory"], value(pair));
     let pack = value(format!("{folder}/{PACK}"));
     set(&mut doc, &["server", "world_pack_path"], pack);
-    let overlay = if to.overlay {
-        format!("{folder}/{OVERLAY}")
-    } else {
-        String::new()
-    };
+    let overlay = to.overlay.unwrap_or_default().to_owned();
     set(&mut doc, &["dat_overlay", "path"], value(overlay));
     set(&mut doc, &["era", "profile"], value(to.era.name()));
     let text = doc.to_string();
@@ -515,6 +516,8 @@ pub(super) struct Joining {
     /// from, or for a later one those the client's classic interface is, when they are on this
     /// computer.
     pub(super) classic: Option<PathBuf>,
+    /// Whether the month has textures, models or looks of the world's own.
+    pub(super) own: bool,
 }
 
 impl Joining {
@@ -585,6 +588,13 @@ pub(super) fn readme(out: &Path, month: &Month, pair: &Path, name: &str, join: &
         )
     };
     let switches = join.switches();
+    let own = if join.own {
+        "The world has textures, models or looks of its own. The server sends them to the Dereth client as\n\
+         you join. It sends none to the retail client, which can show things wrongly here.\n\
+         \n"
+    } else {
+        ""
+    };
     format!(
         "{name}\n\
          {id}, {date}\n\
@@ -613,9 +623,10 @@ pub(super) fn readme(out: &Path, month: &Month, pair: &Path, name: &str, join: &
          \n\
          A new account is made the first time you log in with it.\n\
          \n\
+         {own}\
          MOVE ON TO A LATER MONTH\n\
          \n\
-         Stop the server, then run this in your copy of the empyrean-world repository:\n\
+         Stop the server, then run this in {whose}:\n\
          \n\
          empyrean-import world host <month> --out {folder}\n\
          \n\
@@ -627,5 +638,9 @@ pub(super) fn readme(out: &Path, month: &Month, pair: &Path, name: &str, join: &
         server = server_command(out),
         folder = quoted(out.display()),
         backups = BACKUPS,
+        whose = match month.of.as_str() {
+            DERETH => "your copy of the empyrean-world repository",
+            _ => "your world's folder",
+        },
     )
 }

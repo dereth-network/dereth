@@ -349,6 +349,8 @@ pub struct Touched {
     pub rows: bool,
     /// Whether the rows of the game's tables changed.
     pub tables: bool,
+    /// The packs' own clothing, palettes and palette sets whose records may have changed.
+    pub clothing: BTreeSet<u32>,
     /// The tiles of the world's scenery layer whose records may have changed: to write again.
     /// The landblocks whose scenery they grow are among [`Self::landblocks`].
     pub tiles: BTreeSet<(u16, u16)>,
@@ -361,6 +363,7 @@ impl Touched {
         self.sql |= o.sql;
         self.rows |= o.rows;
         self.tables |= o.tables;
+        self.clothing.extend(o.clothing);
     }
 }
 
@@ -2474,7 +2477,7 @@ impl Session {
         let mut out = BTreeMap::new();
         for p in &self.packs {
             for f in &p.sql {
-                for (w, mut x) in sql_ids::weenie_facts(&f.text) {
+                for (w, mut x) in sql_ids::weenie_facts(&self.numbered(&p.name, &f.text)) {
                     if let Some(c) = sql_ids::number(&w) {
                         crate::looks::in_pack(&mut x, &p.name);
                         out.insert(c, x);
@@ -2711,11 +2714,54 @@ impl Session {
             .get_or_init(|| self.read_pack_weenies())
     }
 
+    /// The symbol (`pack:name`) of the pack's own record `id` of `kind`: `None` for a record of
+    /// the files.
+    #[must_use]
+    pub fn symbol_of(&self, kind: symbol::Kind, id: u32) -> Option<String> {
+        let mut all = self.compiled.lock.of(kind);
+        all.find(|(_, own)| *own == id).map(|(s, _)| s.to_owned())
+    }
+
+    /// `text`, SQL of pack `pack`, with each record a pack made that it names by symbol
+    /// (`{{clothing:azure-mail}}`) named by its number. Every other symbol stays, and one with no
+    /// number yet.
+    #[must_use]
+    pub fn numbered<'a>(&self, pack: &str, text: &'a str) -> std::borrow::Cow<'a, str> {
+        let mut out = String::new();
+        let mut from = 0;
+        while let Some(i) = text[from..].find("{{").map(|i| from + i) {
+            let Some(end) = text[i..].find("}}").map(|e| i + e + 2) else {
+                break;
+            };
+            let id = text[i + 2..end - 2]
+                .split_once(':')
+                .and_then(|(kind, _)| symbol::Kind::parse(kind.trim()))
+                .filter(|k| k.is_record())
+                .and_then(|k| {
+                    self.compiled
+                        .lock
+                        .get(k, &token_symbol(pack, &text[i..end])?)
+                });
+            if let Some(id) = id {
+                out.push_str(&text[from..i]);
+                out.push_str(&format!("0x{id:08X}"));
+            } else {
+                out.push_str(&text[from..end]);
+            }
+            from = end;
+        }
+        if out.is_empty() {
+            return text.into();
+        }
+        out.push_str(&text[from..]);
+        out.into()
+    }
+
     fn read_pack_weenies(&self) -> BTreeMap<String, sql_ids::WeenieFacts> {
         let mut out: BTreeMap<String, sql_ids::WeenieFacts> = BTreeMap::new();
         for p in &self.packs {
             for f in &p.sql {
-                for (w, mut x) in sql_ids::weenie_facts(&f.text) {
+                for (w, mut x) in sql_ids::weenie_facts(&self.numbered(&p.name, &f.text)) {
                     let Some(sym) = token_symbol(&p.name, &w) else {
                         continue;
                     };
@@ -4222,9 +4268,16 @@ impl Session {
                     Some(t) => source::table_rows(path, t)?,
                     None => Vec::new(),
                 };
-                let tables = &mut self.packs[self.target].tables;
-                tables.retain(|r| r.at.file != *path);
-                tables.extend(rows);
+                let pack = &mut self.packs[self.target];
+                let clothes = match text {
+                    Some(t) => source::clothing_rows(&pack.name, path, t)?,
+                    None => Vec::new(),
+                };
+                pack.tables.retain(|r| r.at.file != *path);
+                pack.tables.extend(rows);
+                pack.records
+                    .retain(|r| r.at.file != *path || !r.item.is_clothing());
+                pack.records.extend(clothes);
                 continue;
             }
             if let Ok(rel) = path.strip_prefix(&sql_dir) {
@@ -4310,11 +4363,19 @@ impl Session {
                 ..Touched::default()
             };
             let sql_dir = self.pack_dir().join("server").join("sql");
+            let mut clothing = false;
             for path in texts.keys() {
                 if self.is_rows(path) {
                     touched.rows = true;
                 } else if self.is_table_file(path) {
+                    let of = |t: &Option<String>| -> Result<_, Error> {
+                        let Some(t) = t else { return Ok(Vec::new()) };
+                        let rows = source::clothing_rows(&self.packs[self.target].name, path, t)?;
+                        Ok(rows.into_iter().map(|r| r.item).collect())
+                    };
                     touched.tables = true;
+                    clothing |= before.get(path).map(of).transpose()?.unwrap_or_default()
+                        != of(&texts[path])?;
                 } else if path.starts_with(&sql_dir) {
                     touched.sql = true;
                 } else if self.is_scenery_file(path) {
@@ -4338,6 +4399,17 @@ impl Session {
                     }
                 }
             }
+            // The SQL names clothing by its symbol, so the clothing comes first.
+            if clothing {
+                let made =
+                    |c: &Compiled| -> Vec<u32> { c.clothing_below.keys().copied().collect() };
+                touched.clothing.extend(made(&self.compiled));
+                compile::recompile_clothing(&self.packs, &self.base, &mut self.compiled)?;
+                touched.clothing.extend(made(&self.compiled));
+                // What the weenies say names it by its number, and wears it as it is now.
+                self.invalidate();
+                self.wear_clothing();
+            }
             let cells_before = (self.compiled.cells.clone(), self.compiled.rooms.clone());
             compile::recompile_landblocks(
                 &self.packs,
@@ -4347,6 +4419,7 @@ impl Session {
             )?;
             // Cells come or gone: the SQL that names them is filled again.
             if touched.sql
+                || clothing
                 || (&self.compiled.cells, &self.compiled.rooms)
                     != (&cells_before.0, &cells_before.1)
             {
@@ -4381,6 +4454,7 @@ impl Session {
                 if touched.tables {
                     checks.portal.extend(crate::tables::ALL);
                 }
+                checks.portal.extend(&touched.clothing);
             }
             // A change that sets something another source sets otherwise, with no word from the
             // world on which wins, is refused; those the world had already stand.
@@ -4403,6 +4477,10 @@ impl Session {
         if result.is_err() {
             let _ = self.set_texts(&before);
             self.compiled = compiled_before;
+            if texts.keys().any(|p| self.is_table_file(p)) {
+                self.invalidate();
+                self.wear_clothing();
+            }
         }
         result
     }

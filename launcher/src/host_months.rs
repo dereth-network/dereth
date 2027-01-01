@@ -17,6 +17,10 @@
 //!   ([`crate::release_restore`]), and follows the releases by itself as such a world always did
 //!   ([`crate::host_world`]). A world on any other month, or moved on to one, is told of a release
 //!   that changed it, and is made again from it when its host says so.
+//! - **A month of the host's own world**, a copy of the repository they change in Lyceum
+//!   ([`world_repos::own_copy`]), is made the same way, from that copy and the release it was made
+//!   from, and with the changes they haven't written into it yet. Lyceum's `lyceum month rows` says
+//!   what the month has ([`Means::rows`]). No release changes such a world.
 
 use std::ffi::OsString;
 use std::io::{BufRead as _, BufReader, Read as _};
@@ -35,22 +39,16 @@ use tauri::State;
 use crate::backend::{self, Backend};
 use crate::host_config::{self, Settings};
 use crate::host_world::{self, Line, Releases, EMPYREAN_WORLD};
+use crate::lyceum_world::{self, Begun};
 use crate::release_restore::{self, Built};
 use crate::world_repos::{self, Offered, Remote};
 use crate::{components, host_publication, host_runtime, host_service, hosts};
 
 /// The repository the months are in, kept in [`WORLDS`] of the Library.
-const REPOSITORY: Offered = Offered {
-    name: "Dereth, month by month",
-    folder: "empyrean-world",
-    about: "Asheron's Call from 1999 to 2014, month by month.",
-    owner: "dereth-network",
-    repo: "empyrean-world",
-    branch: "main",
-};
+const REPOSITORY: Offered = world_repos::DERETH;
 
 /// The folder of the Library world repositories are kept in.
-const WORLDS: &str = "worlds";
+pub(crate) const WORLDS: &str = "worlds";
 
 /// About how many bytes the repository's archive is, which GitHub doesn't say, and how many its
 /// files take.
@@ -180,7 +178,7 @@ pub struct Release {
 /// The newest release as last read, kept so that a page asking about one month after another
 /// asks GitHub once.
 #[derive(Default)]
-pub struct Newest(Mutex<Option<Arc<Release>>>);
+pub struct Newest(Mutex<Option<Arc<Release>>>, Mutex<Vec<Arc<Release>>>);
 
 pub type Shared = Arc<Newest>;
 
@@ -215,11 +213,147 @@ impl Newest {
         Ok(Months::of(&self.last(net)?.manifest))
     }
 
+    /// The release that the host's own world `own` was made from, which has its months; the newest
+    /// for the official world, or one that doesn't say. A release once read never changes. One that
+    /// begins at a month of another world has that world's months up to it, then its own updates.
+    ///
+    /// # Errors
+    /// As [`Self::read`]; or the other world isn't there, or hasn't the month.
+    fn of(&self, net: &dyn Releases, own: Option<&Path>) -> Result<Arc<Release>, String> {
+        self.within(net, own, WITHIN)
+    }
+
+    /// [`Self::of`], for a world that begins in others at most `within` deep.
+    fn within(
+        &self,
+        net: &dyn Releases,
+        own: Option<&Path>,
+        within: usize,
+    ) -> Result<Arc<Release>, String> {
+        if let Some((world, begun)) = own.and_then(|w| Some((w, lyceum_world::begun(w)?))) {
+            if !begun.world.is_file() {
+                let folder = begun.world.parent().unwrap_or(Path::new("."));
+                return Err(format!(
+                    "This world starts from {}, which isn't in {}.",
+                    begun.title,
+                    folder.display()
+                ));
+            }
+            let within = within.checked_sub(1);
+            let within = within.ok_or("Too many worlds, each started from the next.")?;
+            let other = self.within(net, Some(&begun.world), within)?;
+            return Ok(Arc::new(begun_in(&other, &begun, world)?));
+        }
+        let Some(tag) = own.and_then(release_of) else {
+            return self.kept(net);
+        };
+        let is = |r: &&Arc<Release>| r.manifest.release == tag;
+        if let Some(there) = held(&self.1).iter().find(is) {
+            return Ok(there.clone());
+        }
+        let (manifest, notes) = host_world::published(net, EMPYREAN_WORLD, Some(&tag))?;
+        let release = Arc::new(Release { manifest, notes });
+        held(&self.1).push(release.clone());
+        Ok(release)
+    }
+
     /// The newest release as it was read before, or read now.
     fn kept(&self, net: &dyn Releases) -> Result<Arc<Release>, String> {
         let kept = held(&self.0).clone();
         kept.map_or_else(|| self.read(net), Ok)
     }
+}
+
+/// The file `path`, read as a table.
+fn read_table(path: &Path) -> Result<toml::Table, String> {
+    let text = std::fs::read_to_string(path);
+    let text = text.map_err(|e| format!("{}: {e}", path.display()))?;
+    text.parse()
+        .map_err(|_| format!("{} can't be read.", path.display()))
+}
+
+fn text_of(table: &toml::Table, key: &str) -> Option<String> {
+    let said = table.get(key).and_then(toml::Value::as_str);
+    said.map(str::to_owned)
+}
+
+/// The updates that the world whose file is `world` has of its own, in their order, each of the era
+/// `era`.
+///
+/// # Errors
+/// A world file, or an update's, that doesn't read.
+fn updates_of(world: &Path, era: &str) -> Result<Vec<Month>, String> {
+    let top = read_table(world)?;
+    let lineage = top.get("lineage").and_then(toml::Value::as_array);
+    let folder = world.with_file_name("patches");
+    let ids = lineage.into_iter().flatten();
+    ids.filter_map(toml::Value::as_str)
+        .filter(|id| dereth_pack::lineage::is_patch_id(id))
+        .map(|id| {
+            let patch = read_table(&folder.join(id).join("patch.toml"))?;
+            let date = text_of(&patch, "date");
+            Ok(Month {
+                id: id.to_owned(),
+                era: era.to_owned(),
+                // One that is a whole known world is there by that alone.
+                written: text_of(&patch, "status").is_some_and(|s| s == "written")
+                    || folder.join(id).join("checkpoint.toml").is_file(),
+                title: text_of(&patch, "title"),
+                when: month_of(date.as_deref().unwrap_or(id)),
+                date,
+            })
+        })
+        .collect()
+}
+
+/// `other`, a release of the world that the world whose file is `world` begins in, with that world's
+/// own updates in the place of the months after the one it begins at, as `begun` says.
+///
+/// # Errors
+/// A release without that month, or files that don't read.
+fn begun_in(other: &Release, begun: &Begun, world: &Path) -> Result<Release, String> {
+    let mut manifest = other.manifest.clone();
+    let at = manifest.layers.iter().position(|l| l.id == begun.month);
+    let at = at.ok_or_else(|| {
+        format!(
+            "This world starts from {}, which {} {} doesn't have.",
+            called(&begun.month),
+            begun.title,
+            manifest.release
+        )
+    })?;
+    manifest.layers.truncate(at + 1);
+    let below = manifest.layers[at].clone();
+    for update in updates_of(world, &below.era)? {
+        manifest.layers.push(Layer {
+            id: update.id,
+            title: update.title,
+            date: update.date,
+            written: update.written,
+            // Nobody released it. It is played on the data files of the month it follows.
+            dataset_id: String::new(),
+            digest: None,
+            version: None,
+            pack: None,
+            era: below.era.clone(),
+            restore: below.restore.clone(),
+        });
+    }
+    Ok(Release {
+        manifest,
+        notes: other.notes.clone(),
+    })
+}
+
+/// How many worlds may each begin in the next.
+const WITHIN: usize = 8;
+
+/// The release the world whose file is `world` was copied or fetched from, by its tag.
+fn release_of(world: &Path) -> Option<String> {
+    let dir = world.parent()?;
+    let copied = world_repos::made_from(dir).map(|m| m.version);
+    let tag = copied.or_else(|| world_repos::fetched(dir)?.release)?;
+    dereth_world_release::version(&tag).is_some().then_some(tag)
 }
 
 fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -243,6 +377,8 @@ pub struct Months {
     pub months: Vec<Month>,
     /// The same months by the eras players know them by.
     pub eras: Vec<Era>,
+    /// The month the host's own world was last worked in, in Lyceum.
+    pub open: Option<String>,
 }
 
 /// An era as players name it: the months from the one that began it to the next era's.
@@ -270,7 +406,54 @@ impl Months {
             release: manifest.release.clone(),
             eras: Era::all(&months),
             months,
+            open: None,
         }
+    }
+}
+
+impl Months {
+    /// These, of the host's own world whose file is `world`, which Lyceum was last at the month `open`
+    /// of. One that begins at a month of another world is at its own updates: the last, unless it
+    /// was at another of them.
+    fn opened(self, open: Option<String>, world: &Path) -> Self {
+        let begun = lyceum_world::begun(world);
+        let from = begun.and_then(|b| self.months.iter().position(|m| m.id == b.month));
+        let open = match from {
+            None => open,
+            Some(from) => {
+                let mut own = self.months[from + 1..].iter().filter(|m| m.written);
+                let is = |m: &&Month| Some(&m.id) == open.as_ref();
+                own.clone()
+                    .find(is)
+                    .or(own.next_back())
+                    .map(|m| m.id.clone())
+            }
+        };
+        Self { open, ..self }
+    }
+
+    /// The months in the files of the world of months `world`, for a world of one's own to begin at:
+    /// they are read without asking anybody.
+    ///
+    /// # Errors
+    /// A world file that doesn't read.
+    pub fn in_files(world: &Path) -> Result<Self, String> {
+        let era = text_of(&read_table(world)?, "era").unwrap_or_default();
+        let mut months = vec![Month {
+            id: "base".into(),
+            era: era.clone(),
+            written: true,
+            title: Some("Launch".into()),
+            date: None,
+            when: month_of(LAUNCHED),
+        }];
+        months.extend(updates_of(world, &era)?);
+        Ok(Self {
+            release: String::new(),
+            eras: Era::all(&months),
+            months,
+            open: None,
+        })
     }
 }
 
@@ -456,9 +639,18 @@ fn era_lines() -> impl Iterator<Item = &'static Line> {
         .filter(|l| l.repository == EMPYREAN_WORLD)
 }
 
-/// What hosting the month `month` of `manifest` needs that isn't `here`: for a new world, as its
-/// release packs it where it does (`new`), else made from the repository. `dats` is the folder the
-/// world plays its data files from.
+/// What a month is made from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum From {
+    /// For a new world: the release's own pack, for a month that has one, else the repository.
+    Release,
+    Repository,
+    /// The host's own world, which is here.
+    Own,
+}
+
+/// What hosting the month `month` of `manifest`, made `from` that, needs that isn't `here`. `dats`
+/// is the folder the world plays its data files from.
 ///
 /// # Errors
 /// A month the release doesn't have or that isn't written, or made from files nobody offers.
@@ -467,7 +659,7 @@ pub fn needs(
     catalogue: &Catalogue,
     manifest: &Manifest,
     month: &str,
-    new: bool,
+    from: From,
     dats: Option<&Path>,
 ) -> Result<Needs, String> {
     let layer = written(manifest, month)?;
@@ -495,20 +687,20 @@ pub fn needs(
             set.set_bytes(),
         );
     }
-    let packed = layer.pack.as_ref().filter(|_| new);
+    let packed = layer.pack.as_ref().filter(|_| from == From::Release);
     if let Some((line, pack)) = own_line(layer).zip(packed) {
         let what = format!("{}'s world", line.name);
         need("world", what.clone(), what, Some(pack.size), pack.size);
     } else {
-        if !here.has_repository(&manifest.release) {
+        if from != From::Own && !here.has_repository(&manifest.release) {
             let (bytes, unpacked) = REPOSITORY_BYTES;
             let what = MONTH_BY_MONTH.to_owned();
             need("months", what.clone(), what, Some(bytes), unpacked);
         }
         let at = |id: &str| manifest.layers.iter().position(|l| l.id == id);
         let kept = here.databases.as_deref().map(names).unwrap_or_default();
-        for (from, file, bytes, unpacked) in DATABASES {
-            let wants = at(from).is_some_and(|from| at(&layer.id) >= Some(from));
+        for (first, file, bytes, unpacked) in DATABASES {
+            let wants = at(first).is_some_and(|first| at(&layer.id) >= Some(first));
             let is = |name: &String| name.starts_with(file) && name.ends_with(".sql");
             if wants && !kept.iter().any(is) {
                 let what = "ACE's world database".to_owned();
@@ -957,6 +1149,10 @@ type Import<'a> = dyn Fn(&[OsString], &mut dyn FnMut(&str)) -> Result<(), String
 /// Gets a data set into the Library, its steps told; its folder.
 type GetsSet<'a> = dyn Fn(&SetSource, &dyn Fn(Step)) -> Result<PathBuf, String> + 'a;
 
+/// Writes everything the month named has in the world whose file is given, with the changes a person
+/// hasn't written into it yet, in a new folder; what those were.
+type GetsRows<'a> = dyn Fn(&Path, &str, &Path) -> Result<Yours, String> + 'a;
+
 /// Builds a month's data files from its release's restore over the data set in a folder, in the
 /// Library, what they are made from got first, its steps told.
 type GetsFiles<'a> = dyn Fn(&Restore, &Path, &(dyn Fn(Step) + Sync)) -> Result<Built, String> + 'a;
@@ -977,6 +1173,8 @@ pub struct Means<'a> {
     pub data_set: &'a GetsSet<'a>,
     /// Runs the world's own `empyrean-import` with arguments, each line it prints given on.
     pub import: &'a Import<'a>,
+    /// Writes everything a month of the host's own world has, with their changes, in a new folder.
+    pub rows: &'a GetsRows<'a>,
     /// Builds the data files of an era's own month, and gets its world database.
     pub month_files: &'a GetsFiles<'a>,
     pub database: &'a GetsDatabase<'a>,
@@ -993,6 +1191,7 @@ impl Means<'_> {
         }
         let home = self.here.library.join(WORLDS);
         let dir = home.join(REPOSITORY.folder);
+        world_repos::settle(&dir)?;
         if self.here.has_repository(release) {
             return Ok(dir.join("world.toml"));
         }
@@ -1067,7 +1266,22 @@ pub fn host(dir: &Path, month: &str, by: &Means<'_>) -> Result<String, String> {
         .try_lock()
         .map_err(|_| "Stop the world before changing its month.")?;
     (by.tell)(Step::named("looking"));
-    let release = by.newest.read(by.releases)?;
+    let own = host_world::record(dir).made_of;
+    if let Some(folder) = own.as_ref().and_then(|own| own.world.parent()) {
+        // What an update that was cut short left out would be missing from the month.
+        world_repos::settle(folder)?;
+    }
+    let release = match &own {
+        Some(own) if !own.world.is_file() => {
+            return Err(format!(
+                "{} isn't at {} any more.",
+                own.title,
+                own.world.display()
+            ));
+        }
+        Some(own) => by.newest.of(by.releases, Some(&own.world))?,
+        None => by.newest.read(by.releases)?,
+    };
     let manifest = &release.manifest;
     let layer = written(manifest, month)?;
     let config = dir.join("empyrean.toml");
@@ -1080,7 +1294,8 @@ pub fn host(dir: &Path, month: &str, by: &Means<'_>) -> Result<String, String> {
         may_move(dir, manifest, from, month)?;
     }
     let dats = Settings::from_config(&text)?.dats;
-    let need = needs(&by.here, by.catalogue, manifest, month, false, Some(&dats))?;
+    let made = own.as_ref().map_or(From::Repository, |_| From::Own);
+    let need = needs(&by.here, by.catalogue, manifest, month, made, Some(&dats))?;
     if !need.fits {
         return Err(no_room(&need));
     }
@@ -1094,8 +1309,23 @@ pub fn host(dir: &Path, month: &str, by: &Means<'_>) -> Result<String, String> {
     }
     let pair = by.pair(set, &dats, &tell)?;
     by.go_on()?;
-    let world = by.repository(&manifest.release, &tell)?;
+    let world = match &own {
+        Some(own) => own.world.clone(),
+        None => by.repository(&manifest.release, &tell)?,
+    };
     by.go_on()?;
+    let rows = dir.join(ROWS);
+    clear(&rows)?;
+    let yours = own.as_ref().map(|_| {
+        // Lyceum gets what isn't here of ACE's before it reads the month.
+        let database = need.downloads.iter().find(|d| d.kind == "database");
+        tell(database.map_or_else(
+            || Step::named("reading"),
+            |d| Step::of("downloading", &d.what),
+        ));
+        (by.rows)(&world, month, &rows)
+    });
+    let yours = yours.transpose().inspect_err(|_| drop(clear(&rows)))?;
     let has_characters = host_world::shard_path(dir).is_file();
     let mut args: Vec<OsString> = ["world", "host", month].map(Into::into).to_vec();
     let mut option = |name: &str, value: OsString| args.extend([name.into(), value]);
@@ -1107,12 +1337,17 @@ pub fn host(dir: &Path, month: &str, by: &Means<'_>) -> Result<String, String> {
     );
     option("--dats", pair.into());
     option("--keep", by.here.library.clone().into());
+    if yours.is_some() {
+        option("--rows", rows.clone().into());
+    }
     args.push("--progress".into());
-    (by.import)(&args, &mut |line| {
+    let made = (by.import)(&args, &mut |line| {
         if let Some(step) = Step::said(line) {
             tell(step);
         }
-    })?;
+    });
+    let _ = clear(&rows);
+    made?;
     // The month's files are sent to every Dereth player: that is how they get them.
     let text = std::fs::read_to_string(&config).map_err(|e| e.to_string())?;
     let sent = host_config::with_files_sent(&text)?;
@@ -1120,7 +1355,8 @@ pub fn host(dir: &Path, month: &str, by: &Means<'_>) -> Result<String, String> {
         std::fs::write(&config, sent).map_err(|e| format!("{}: {e}", config.display()))?;
     }
     let served = Served::of(manifest, layer);
-    let notes = host_world::line_of(&layer.era).map_or_else(String::new, |line| {
+    let line = host_world::line_of(&layer.era).filter(|_| own.is_none());
+    let notes = line.map_or_else(String::new, |line| {
         host_world::notes_of(
             by.releases,
             line,
@@ -1130,12 +1366,115 @@ pub fn host(dir: &Path, month: &str, by: &Means<'_>) -> Result<String, String> {
         )
     });
     host_world::on_month(dir, served, host_world::named(layer), notes)?;
-    let name = Month::of(layer).name();
-    Ok(if has_characters {
-        format!("This world plays {name}. Its characters as they were are in its backups folder.")
-    } else {
-        format!("This world plays {name}.")
+    let mut name = Month::of(layer).name();
+    if let Some(own) = &own {
+        name = format!("{name} of {}", own.title);
+    }
+    let mut said = format!("This world plays {name}.");
+    if let Some(yours) = yours {
+        said.push_str(&yours.words());
+    }
+    if has_characters {
+        said.push_str(" Its characters as they were are in its backups folder.");
+    }
+    Ok(said)
+}
+
+/// The folder in a hosted world's that has what a month of the host's own world is made of, while
+/// it is made.
+const ROWS: &str = "month-rows";
+
+fn clear(folder: &Path) -> Result<(), String> {
+    match std::fs::remove_dir_all(folder) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("{}: {e}", folder.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// What `lyceum month rows` says of the changes a person hasn't written into their world yet.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Yours {
+    /// How many it took along, and what the person calls them.
+    pub changes: usize,
+    pub title: String,
+    /// It passed over changes that somebody sent them.
+    pub sent: bool,
+    /// What the person calls their other change sets, which aren't in it.
+    pub others: Vec<String>,
+}
+
+impl Yours {
+    fn words(&self) -> String {
+        let named = match self.title.as_str() {
+            "" => String::new(),
+            title => format!(", “{title}”,"),
+        };
+        let mut said = match self.changes {
+            0 => String::new(),
+            1 => format!(" The change{named} you haven't written into it yet is in it too."),
+            n => format!(" The {n} changes{named} you haven't written into it yet are in it too."),
+        };
+        if self.sent {
+            said.push_str(" The changes somebody sent you aren't.");
+        }
+        if !self.others.is_empty() {
+            said.push_str(&format!(" Not included: {}.", self.others.join(", ")));
+        }
+        said
+    }
+}
+
+/// The last thing the `lyceum` command said in `errors`, which is why it stopped; before it may be
+/// what it found on its way.
+fn said_last(errors: &str) -> &str {
+    let last = errors.rsplit("\nlyceum: ").next().unwrap_or(errors);
+    last.strip_prefix("lyceum: ").unwrap_or(last)
+}
+
+/// Writes everything the month `month` of the world whose file is `world` has in the new folder
+/// `into`, by Lyceum's command `lyceum`, over the schema of the server whose import tool is
+/// `import`. `settings` is the folder of Lyceum's settings, where the changes a person hasn't
+/// written into their world are.
+///
+/// # Errors
+/// As [`Stop::run`]: among them that those changes can't be done over the world as it is now.
+fn rows_of(
+    stop: &Stop,
+    (lyceum, import): (&Path, &Path),
+    settings: Option<&Path>,
+    (world, month, into): (&Path, &str, &Path),
+) -> Result<Yours, String> {
+    let mut args: Vec<OsString> = ["month", "rows"].map(Into::into).to_vec();
+    args.extend([
+        world.into(),
+        month.into(),
+        into.into(),
+        "--fetch".into(),
+        "--json".into(),
+    ]);
+    if let Some(settings) = settings {
+        args.extend(["--yours".into(), settings.into()]);
+    }
+    if let Some(tools) = import.parent() {
+        args.extend(["--empyrean".into(), tools.into()]);
+    }
+    let mut said = None;
+    let dir = import.parent().unwrap_or(Path::new("."));
+    stop.run(lyceum, &args, dir, &mut |line| {
+        said = serde_json::from_str(line).ok().or(said.take());
     })
+    .map_err(|why| match why.as_str() {
+        TOO_OLD => components::MONTHS_NEED_LYCEUM.to_owned(),
+        STOPPED => why,
+        said => format!(
+            "Lyceum can't make this month with your changes: {}",
+            said_last(said)
+        ),
+    })?;
+    said.ok_or_else(|| "Lyceum didn't say what the month has.".into())
 }
 
 /// Whether the world in `dir` is still to be made on its month: it has no world database, and was
@@ -1180,7 +1519,7 @@ fn host_own(dir: &Path, by: &Means<'_>) -> Result<String, String> {
         by.catalogue,
         manifest,
         line.layer,
-        true,
+        From::Release,
         Some(dats),
     )?;
     if !need.fits {
@@ -1290,33 +1629,54 @@ pub struct Ask {
     pub hosts: hosts::Shared,
     pub backend: backend::Shared,
     pub newest: Shared,
+    pub components: components::Shared,
 }
 
 impl Ask {
-    /// Every month there is, asked for now; those last read when it can't be.
+    /// Every month there is, asked for now; those last read when it can't be. Those of the host's
+    /// own world `own` are the ones of the release it was made from.
     ///
     /// # Errors
     /// The releases couldn't be read, now or before.
-    pub fn months(&self) -> Result<Months, String> {
-        self.newest.months(&*releases())
+    pub fn months(&self, own: Option<&Path>) -> Result<Months, String> {
+        match own {
+            Some(world) => {
+                let settings = components::lyceum_settings();
+                let open = settings.and_then(|s| lyceum_world::month_open(&s, world));
+                let months = Months::of(&self.newest.of(&*releases(), own)?.manifest);
+                Ok(months.opened(open, world))
+            }
+            None => self.newest.months(&*releases()),
+        }
     }
 
-    /// What `month` needs for a new world, or for the hosted world `id`.
+    /// What `month` needs for a new world, made from the host's own world `own` when that is
+    /// named, or for the hosted world `id`.
     ///
     /// # Errors
     /// As [`needs`].
-    pub fn needs(&self, month: &str, id: Option<&str>) -> Result<Needs, String> {
-        let dats = id
-            .map(|id| hosts::dir_of(&self.hosts, id))
-            .transpose()?
-            .and_then(|dir| host_runtime::read_settings(&dir, Game::Dereth).ok())
-            .map(|s| s.dats);
+    pub fn needs(
+        &self,
+        month: &str,
+        id: Option<&str>,
+        own: Option<&Path>,
+    ) -> Result<Needs, String> {
+        let dir = id.map(|id| hosts::dir_of(&self.hosts, id)).transpose()?;
+        let settings = |dir: &PathBuf| host_runtime::read_settings(dir, Game::Dereth).ok();
+        let dats = dir.as_ref().and_then(settings).map(|s| s.dats);
+        let made_of = dir.and_then(|dir| host_world::record(&dir).made_of);
+        let own = own.map(Path::to_path_buf).or(made_of.map(|m| m.world));
+        let from = match (&own, id) {
+            (Some(_), _) => From::Own,
+            (None, Some(_)) => From::Repository,
+            (None, None) => From::Release,
+        };
         needs(
             &Here::of(&self.backend),
             backend::catalogue(),
-            &self.newest.kept(&*releases())?.manifest,
+            &self.newest.of(&*releases(), own.as_deref())?.manifest,
             month,
-            id.is_none(),
+            from,
             dats.as_deref(),
         )
     }
@@ -1327,12 +1687,17 @@ impl Ask {
     /// As [`moves`].
     pub fn moves(&self, id: &str) -> Result<Moves, String> {
         let dir = hosts::dir_of(&self.hosts, id)?;
-        moves(&dir, &self.newest.kept(&*releases())?.manifest)
+        let own = host_world::record(&dir).made_of.map(|m| m.world);
+        moves(
+            &dir,
+            &self.newest.of(&*releases(), own.as_deref())?.manifest,
+        )
     }
 
     /// Make a new world on `month` with `settings`, run by `server`, and start getting it ready;
     /// its id. The month decides its era, and its data files too: the ones `settings` names are
-    /// used when they are the month's, else the Library's, downloaded when it has none.
+    /// used when they are the month's, else the Library's, downloaded when it has none. `own` is the
+    /// host's own world the month is made from, when it isn't the official one.
     ///
     /// # Errors
     /// Nothing is made: a month that can't be hosted, no room for it, settings that won't do, or
@@ -1342,15 +1707,23 @@ impl Ask {
         server: components::Server,
         mut settings: Settings,
         month: String,
+        own: Option<PathBuf>,
     ) -> Result<String, String> {
         hosts::may_make_month(&self.hosts)?;
+        let own = own.map(made_of).transpose()?;
+        if own.is_some() {
+            components::lyceum_for_months(&self.components)?;
+        }
         let ask = self.clone();
-        let (settings, kept) = tauri::async_runtime::spawn_blocking(move || {
+        let (settings, kept, own) = tauri::async_runtime::spawn_blocking(move || {
             let here = Here::of(&ask.backend);
             let catalogue = backend::catalogue();
-            let release = ask.newest.kept(&*releases())?;
+            let release = ask
+                .newest
+                .of(&*releases(), own.as_ref().map(|o| o.world.as_path()))?;
+            let from = own.as_ref().map_or(From::Release, |_| From::Own);
             let named = Some(settings.dats.as_path()).filter(|d| d.is_absolute());
-            let need = needs(&here, catalogue, &release.manifest, &month, true, named)?;
+            let need = needs(&here, catalogue, &release.manifest, &month, from, named)?;
             if !need.fits {
                 return Err(no_room(&need));
             }
@@ -1362,7 +1735,8 @@ impl Ask {
             settings.status_port = hosts::free_status_port(&ask.hosts)?;
             let settings = settings_on(settings, layer, dats);
             settings.validate()?;
-            Ok((settings, own_line(layer).is_none().then_some(month)))
+            let kept = own.is_some() || own_line(layer).is_none();
+            Ok((settings, kept.then_some(month), own))
         })
         .await
         .map_err(|e| e.to_string())??;
@@ -1374,6 +1748,7 @@ impl Ask {
             hosts::validate_config(program, dir, &text)?;
             let record = host_world::Record {
                 month: kept,
+                made_of: own,
                 ..Default::default()
             };
             host_world::save(dir, &record)
@@ -1438,6 +1813,12 @@ impl Ask {
             .map_err(|why| if stopped() { STOPPED.into() } else { why })
         };
         let program = host_world::Import::of(dir)?.program;
+        let settings = components::lyceum_settings();
+        let rows = |world: &Path, month: &str, into: &Path| {
+            let lyceum = components::lyceum_for_months(&self.components)?;
+            let tools = (lyceum.as_path(), program.as_path());
+            rows_of(stop, tools, settings.as_deref(), (world, month, into))
+        };
         let remote = Stoppable {
             repository: world_repos::GitHub {
                 owner: REPOSITORY.owner,
@@ -1453,6 +1834,7 @@ impl Ask {
             remote: &remote,
             data_set: &data_set,
             import: &|args, line| stop.run(&program, args, dir, line),
+            rows: &rows,
             month_files: &month_files,
             database: &|tell| hosts::get_own_database(dir, stop, tell),
             tell: &tell,
@@ -1496,15 +1878,31 @@ impl Remote for Stoppable<'_> {
     }
 }
 
+/// The host's own world whose file is `world`, as a hosted world keeps it.
+///
+/// # Errors
+/// It isn't a world of months.
+fn made_of(world: PathBuf) -> Result<host_world::MadeOf, String> {
+    if !lyceum_world::has_months(&world) {
+        return Err(format!("{} is no world of months.", world.display()));
+    }
+    let header = lyceum_world::header(&world);
+    let folder = || Some(world.parent()?.file_name()?.to_string_lossy().into_owned());
+    let title = header.title.or_else(folder).unwrap_or_default();
+    Ok(host_world::MadeOf { world, title })
+}
+
 pub(crate) fn ask(
     hosts: &State<'_, hosts::Shared>,
     backend: &State<'_, backend::Shared>,
     newest: &State<'_, Shared>,
+    components: &State<'_, components::Shared>,
 ) -> Ask {
     Ask {
         hosts: hosts.inner().clone(),
         backend: backend.inner().clone(),
         newest: newest.inner().clone(),
+        components: components.inner().clone(),
     }
 }
 
@@ -1516,15 +1914,41 @@ async fn away<T: Send + 'static>(
         .map_err(|e| e.to_string())?
 }
 
-/// Every month a world can be made on, and those that can't be yet.
+/// The months of the Dereth kept on this computer, for a world of one's own to begin at.
+///
+/// # Errors
+/// There is none, or its files don't read.
+#[tauri::command(async)]
+pub fn dereth_months(backend: State<'_, backend::Shared>) -> Result<Months, String> {
+    let kept = kept_dereth(&backend::lock(&backend).library_folder());
+    Months::in_files(&kept.ok_or(NO_DERETH)?.world)
+}
+
+/// What is said to somebody who begins a world at a month of a Dereth that isn't here.
+pub(crate) const NO_DERETH: &str = "Download Dereth first.";
+
+/// The folder in the Library's folder `library` that Dereth's releases are kept in.
+pub(crate) fn releases_in(library: &Path) -> PathBuf {
+    library.join(WORLDS).join(world_repos::RELEASES)
+}
+
+/// The newest Dereth kept in the Library's folder `library`.
+pub fn kept_dereth(library: &Path) -> Option<world_repos::Kept> {
+    world_repos::kept(&REPOSITORY, &releases_in(library))
+}
+
+/// Every month a world can be made on, and those that can't be yet: of the host's own world `world`,
+/// or of the official one.
 #[tauri::command]
 pub async fn world_months(
     hosts: State<'_, hosts::Shared>,
     backend: State<'_, backend::Shared>,
     newest: State<'_, Shared>,
+    components: State<'_, components::Shared>,
+    world: Option<PathBuf>,
 ) -> Result<Months, String> {
-    let ask = ask(&hosts, &backend, &newest);
-    away(move || ask.months()).await
+    let ask = ask(&hosts, &backend, &newest, &components);
+    away(move || ask.months(world.as_deref())).await
 }
 
 /// What the month `month` needs downloaded: for a new world, or to move the hosted world `id`.
@@ -1533,14 +1957,17 @@ pub async fn month_needs(
     hosts: State<'_, hosts::Shared>,
     backend: State<'_, backend::Shared>,
     newest: State<'_, Shared>,
+    components: State<'_, components::Shared>,
     month: String,
     id: Option<String>,
+    world: Option<PathBuf>,
 ) -> Result<Needs, String> {
-    let ask = ask(&hosts, &backend, &newest);
-    away(move || ask.needs(&month, id.as_deref())).await
+    let ask = ask(&hosts, &backend, &newest, &components);
+    away(move || ask.needs(&month, id.as_deref(), world.as_deref())).await
 }
 
-/// Make a new Empyrean world on the month `month`; its id. It gets ready by itself, and its view
+/// Make a new Empyrean world on the month `month`, of the host's own world `world` when that is
+/// named; its id. It gets ready by itself, and its view
 /// says how far that is.
 #[tauri::command]
 pub async fn create_month_host(
@@ -1550,10 +1977,11 @@ pub async fn create_month_host(
     newest: State<'_, Shared>,
     settings: Settings,
     month: String,
+    world: Option<PathBuf>,
 ) -> Result<String, String> {
     let server = components::server(&components)?;
-    let ask = ask(&hosts, &backend, &newest);
-    ask.create(server, settings, month).await
+    let ask = ask(&hosts, &backend, &newest, &components);
+    ask.create(server, settings, month, world).await
 }
 
 /// The months the hosted world `id` can be moved to.
@@ -1562,9 +1990,10 @@ pub async fn host_moves(
     hosts: State<'_, hosts::Shared>,
     backend: State<'_, backend::Shared>,
     newest: State<'_, Shared>,
+    components: State<'_, components::Shared>,
     id: String,
 ) -> Result<Moves, String> {
-    let ask = ask(&hosts, &backend, &newest);
+    let ask = ask(&hosts, &backend, &newest, &components);
     away(move || ask.moves(&id)).await
 }
 
@@ -1574,10 +2003,24 @@ pub fn move_host_month(
     hosts: State<'_, hosts::Shared>,
     backend: State<'_, backend::Shared>,
     newest: State<'_, Shared>,
+    components: State<'_, components::Shared>,
     id: String,
     month: String,
 ) -> Result<(), String> {
-    ask(&hosts, &backend, &newest).start(&id, Some(month))
+    ask(&hosts, &backend, &newest, &components).start(&id, Some(month))
+}
+
+/// Make the stopped hosted world `id`'s month again, from what it is made of as that is now: the
+/// host's own world with what they changed since. Its characters are kept.
+#[tauri::command]
+pub fn remake_host_month(
+    hosts: State<'_, hosts::Shared>,
+    backend: State<'_, backend::Shared>,
+    newest: State<'_, Shared>,
+    components: State<'_, components::Shared>,
+    id: String,
+) -> Result<(), String> {
+    ask(&hosts, &backend, &newest, &components).start(&id, None)
 }
 
 /// Stop making the hosted world `id`'s month. The world plays the month it did.
@@ -1588,7 +2031,7 @@ pub fn cancel_host_month(hosts: State<'_, hosts::Shared>, id: String) -> Result<
 
 /// `--hosted-month`: the page's commands with no window, for scripts. Each answer is a line of
 /// JSON.
-pub const USAGE: &str = "usage: dereth --hosted-month list | needs <month> [<world id>] | create <month> <name> <port> | moves <world id> | move <month> <world id>";
+pub const USAGE: &str = "usage: dereth --hosted-month list | needs <month> [<world id>] | create <month> <name> <port> [<your world's world.toml>] | moves <world id> | move <month> <world id> | again <world id>";
 
 /// Run the `--hosted-month` command `args`; what it answers.
 ///
@@ -1619,19 +2062,24 @@ pub fn command(ask: &Ask, server: &components::Shared, args: &[String]) -> Resul
         }
     };
     match args.as_slice() {
-        ["list"] => json(&ask.months()?),
-        ["needs", month] => json(&ask.needs(month, None)?),
-        ["needs", month, id] => json(&ask.needs(month, Some(id))?),
+        ["list"] => json(&ask.months(None)?),
+        ["needs", month] => json(&ask.needs(month, None, None)?),
+        ["needs", month, id] => json(&ask.needs(month, Some(id), None)?),
         ["moves", id] => json(&ask.moves(id)?),
-        ["create", month, name, port] => {
+        ["create", month, name, port, own @ ..] if own.len() < 2 => {
             let settings = Settings {
                 name: (*name).to_owned(),
                 port: port.parse().map_err(|_| USAGE)?,
                 ..Settings::default()
             };
             let server = components::server(server)?;
-            let making = ask.create(server, settings, (*month).to_owned());
+            let own = own.first().map(PathBuf::from);
+            let making = ask.create(server, settings, (*month).to_owned(), own);
             watch(&tauri::async_runtime::block_on(making)?)
+        }
+        ["again", id] => {
+            ask.start(id, None)?;
+            watch(id)
         }
         ["move", month, id] => {
             ask.start(id, Some((*month).to_owned()))?;

@@ -14,6 +14,11 @@
 //!   [`update`] touches nothing and names the files, unless the player has said their changes may
 //!   go: then it replaces the folder over them.
 //!
+//! - **A copy of one's own** ([`own_copy`]) is how Dereth itself, month by month, is changed: every
+//!   file of its newest release, under the player's own name. The release it was made from is kept
+//!   as it was in a folder of its own ([`keep_release`]), and [`MADE_FROM`] beside the copy says
+//!   which that is, so that what the player changed can always be told from it.
+//!
 //! A world author who wants the branch rather than its releases keeps a clone of the repository
 //! in the world's folder: the launcher never updates a folder it didn't fetch.
 //!
@@ -24,8 +29,12 @@
 //! The network is behind [`Remote`], so what is fetched and how is checked without it.
 
 use std::collections::{BTreeMap, HashSet};
+use std::fs::File;
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
+use dereth_pack::store::{DiskStore, SourceStore as _};
+use dereth_pack::turns;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -42,7 +51,22 @@ pub struct Offered {
     pub owner: &'static str,
     pub repo: &'static str,
     pub branch: &'static str,
+    /// It is changed in a copy of the player's own ([`own_copy`]), rather than fetched to be opened
+    /// as it is.
+    pub copied: bool,
 }
+
+/// The repository of Dereth, month by month, which hosted months are made from too
+/// ([`crate::host_months`]).
+pub const DERETH: Offered = Offered {
+    name: "Dereth",
+    folder: "empyrean-world",
+    about: "Asheron's Call from 1999 to 2014, month by month.",
+    owner: "dereth-network",
+    repo: "empyrean-world",
+    branch: "main",
+    copied: true,
+};
 
 /// New Dereth's world repository, which the Library's New Dereth data set is built for.
 pub const NEW_DERETH: Offered = Offered {
@@ -52,13 +76,14 @@ pub const NEW_DERETH: Offered = Offered {
     owner: "dereth-network",
     repo: "empyrean-world-newdereth",
     branch: "main",
+    copied: false,
 };
 
 /// Every world repository the launcher knows: one fetched before is brought up to date whether or
 /// not it is still offered ([`offered`]).
-pub const OFFERED: [Offered; 1] = [NEW_DERETH];
+pub const OFFERED: [Offered; 2] = [DERETH, NEW_DERETH];
 
-/// The world repositories offered to fetch: New Dereth's only while the launcher offers New Dereth
+/// The world repositories offered: New Dereth's only while the launcher offers New Dereth
 /// (`new_dereth`, [`dereth_launch::eras::offers_new_dereth`]).
 #[must_use]
 pub fn offered(new_dereth: bool) -> Vec<Offered> {
@@ -70,6 +95,9 @@ pub fn offered(new_dereth: bool) -> Vec<Offered> {
 
 /// The file beside a fetched repository's own that says what was fetched.
 pub const MARKER: &str = ".dereth-fetched.json";
+
+/// The same while it is written, before it takes the other's place.
+const MARKER_PART: &str = ".dereth-fetched.json.new";
 
 /// The largest archive fetched.
 const MAX_ARCHIVE: u64 = 512 * 1024 * 1024;
@@ -85,6 +113,8 @@ pub enum Step {
     Downloading { done: u64, total: Option<u64> },
     /// Writing its files: `done` of `total`.
     Unpacking { done: u64, total: u64 },
+    /// Copying them into the player's own world: `done` of `total`.
+    Copying { done: u64, total: u64 },
 }
 
 impl Step {
@@ -96,6 +126,7 @@ impl Step {
             Self::Looking => "Looking for the newest release",
             Self::Downloading { .. } => "Downloading",
             Self::Unpacking { .. } => "Unpacking",
+            Self::Copying { .. } => "Making your copy",
         }
     }
 }
@@ -432,11 +463,13 @@ pub(crate) fn unpack(tar_gz: &[u8], into: &Path) -> Result<BTreeMap<String, Stri
 /// SHA-256 by its path there).
 type Keepable<'a> = Option<&'a BTreeMap<String, String>>;
 
-/// What an update knows of the folder it replaces: each of its files as fetched that is so still,
-/// and each the player changed, added or took away.
+/// What an update knows of the folder it replaces: how it was fetched, the files the player
+/// changed, added or took away that may go, in their order, and whether every file is read to find
+/// them ([`changes`]).
 struct Keep<'a> {
-    files: &'a BTreeMap<String, String>,
+    fetched: &'a Fetched,
     changed: &'a [String],
+    full: bool,
 }
 
 /// What [`each_entry`] is given each entry with: its path, whether it is a file, and the entry to
@@ -734,19 +767,44 @@ fn recover(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Ends an update of `dir` that was cut short ([`recover`]), if there is one.
+///
+/// # Errors
+/// As [`recover`], and a folder another program is writing in.
+pub(crate) fn settle(dir: &Path) -> Result<(), String> {
+    if !turns::is_partly_updated(dir) {
+        return Ok(());
+    }
+    let _alone = alone(dir)?;
+    recover(dir)
+}
+
+/// How often a world that another program is writing in is asked for, and how long between.
+const ASKS: (u32, Duration) = (300, Duration::from_millis(100));
+
+/// Holds the world in `dir`, for nobody else to write in ([`turns::hold`]). Lyceum has it only as
+/// long as a merge takes, so that is waited for.
+///
+/// # Errors
+/// One that is still written in after that.
+fn alone(dir: &Path) -> Result<File, String> {
+    for _ in 0..ASKS.0 {
+        if let Some(held) = turns::hold(dir)? {
+            return Ok(held);
+        }
+        std::thread::sleep(ASKS.1);
+    }
+    Err("Lyceum is saving to this world. Try again in a moment.".into())
+}
+
 /// The folder an update of `dir` makes its new files in.
 fn staging_of(dir: &Path) -> PathBuf {
-    dir.with_file_name(format!(".{}-fetching", folder_name(dir)))
+    turns::coming(dir)
 }
 
 /// The folder `dir` is moved to while its new one takes its place.
 fn old_of(dir: &Path) -> PathBuf {
-    dir.with_file_name(format!(".{}-before", folder_name(dir)))
-}
-
-fn folder_name(dir: &Path) -> String {
-    dir.file_name()
-        .map_or_else(|| "world".into(), |n| n.to_string_lossy().into_owned())
+    turns::before(dir)
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -790,7 +848,7 @@ fn hashes(
             };
             if folder {
                 stack.push(p);
-            } else if p.strip_prefix(dir).unwrap_or(&p) != Path::new(MARKER) {
+            } else if ![MARKER, MARKER_PART].map(|m| dir.join(m)).contains(&p) {
                 // The listing gives a file's size and time too, on some systems for nothing.
                 let meta = if kind.is_symlink() {
                     std::fs::metadata(&p).ok()
@@ -860,6 +918,8 @@ fn changes(
 /// whole before it takes `dir`'s place. Of the files `dir` has that `keep` says are as fetched,
 /// those the commit has as they are are moved into the new folder rather than written again (on
 /// any failure before it takes `dir`'s place, moved back), so an update writes only what changed.
+/// What the player changed while the commit was downloaded is found before anything is done: then
+/// all they changed is answered, the inner `Err`, and `dir` is as it was.
 fn take(
     remote: &dyn Remote,
     branch: &str,
@@ -868,7 +928,7 @@ fn take(
     dir: &Path,
     keep: Option<&Keep>,
     progress: &mut Progress,
-) -> Result<(), String> {
+) -> Result<Result<(), Vec<String>>, String> {
     progress(Step::Downloading {
         done: 0,
         total: None,
@@ -876,18 +936,32 @@ fn take(
     let archive = remote.archive_reporting(commit, &mut |done, total| {
         progress(Step::Downloading { done, total });
     })?;
+    // Nobody else writes in it from here on.
+    let _alone = keep.map(|_| alone(dir)).transpose()?;
     recover(dir)?;
+    let mut as_fetched = BTreeMap::new();
+    let mut changed = Vec::new();
+    if let Some(k) = keep {
+        (changed, _) = changes(dir, k.fetched, k.full, &mut |_| {})?;
+        if changed.iter().any(|p| k.changed.binary_search(p).is_err()) {
+            return Ok(Err(changed));
+        }
+        // The files as fetched, but those the player changed, which the commit replaces.
+        as_fetched.clone_from(&k.fetched.files);
+        as_fetched.retain(|p, _| changed.binary_search(p).is_err());
+    }
+    let keep = keep.map(|_| &as_fetched);
     let (staging, old) = (staging_of(dir), old_of(dir));
     let mut moved = Vec::new();
     let made = (|| -> Result<(), String> {
         std::fs::create_dir_all(&staging).map_err(|e| format!("{}: {e}", staging.display()))?;
-        let (files, kept) = unpack_reporting(&archive, &staging, keep.map(|k| k.files), progress)?;
+        let (files, kept) = unpack_reporting(&archive, &staging, keep, progress)?;
         if !files.contains_key("world.toml") {
             return Err(format!("{} holds no world.toml", remote.source()));
         }
         let total = files.len() as u64;
         let written = total - kept.len() as u64;
-        let items = keep.map_or_else(Vec::new, |k| moves(&kept, &files, k.files, k.changed));
+        let items = keep.map_or_else(Vec::new, |k| moves(&kept, &files, k, &changed));
         move_files(
             &items,
             dir,
@@ -907,29 +981,52 @@ fn take(
         };
         marker.stats = marker.stats_in_order(&stats);
         let text = serde_json::to_string(&marker).map_err(|e| e.to_string())?;
-        std::fs::write(staging.join(MARKER), text).map_err(|e| e.to_string())?;
+        keep_record(&staging, &text)?;
         if dir.exists() {
+            if keep.is_none() {
+                // It came while the download ran, and is somebody's.
+                return Err(format!("There is already a folder {}.", dir.display()));
+            }
             std::fs::rename(dir, &old).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
         std::fs::rename(&staging, dir).map_err(|e| format!("{}: {e}", dir.display()))
     })();
+    let mut whole = true;
     if made.is_err() {
         if old.exists() && !dir.exists() {
-            let _ = std::fs::rename(&old, dir);
+            whole = std::fs::rename(&old, dir).is_ok();
         }
         let total = moved.iter().map(|(_, n)| n).sum();
-        let _ = move_files(
-            &moved,
-            &staging,
-            dir,
-            &mut Vec::new(),
-            (0, total),
-            &mut |_| {},
-        );
+        let back = whole.then(|| {
+            move_files(
+                &moved,
+                &staging,
+                dir,
+                &mut Vec::new(),
+                (0, total),
+                &mut |_| {},
+            )
+        });
+        whole = back.is_some_and(|b| b.is_ok());
     }
-    let _ = std::fs::remove_dir_all(&staging);
-    let _ = std::fs::remove_dir_all(&old);
-    made
+    // What couldn't be put back is in them, until the world is next opened ([`recover`]).
+    if whole {
+        let _ = std::fs::remove_dir_all(&staging);
+        let _ = std::fs::remove_dir_all(&old);
+    }
+    made.map(Ok)
+}
+
+/// The same into `dir`, which isn't there yet.
+fn take_new(
+    remote: &dyn Remote,
+    branch: &str,
+    release: Option<&str>,
+    commit: &str,
+    dir: &Path,
+    progress: &mut Progress,
+) -> Result<(), String> {
+    take(remote, branch, release, commit, dir, None, progress).map(drop)
 }
 
 /// Fetch `offered` from `remote` into the folder for worlds `home`: its newest release (before its
@@ -957,13 +1054,12 @@ pub fn fetch(
     std::fs::create_dir_all(home).map_err(|e| format!("{}: {e}", home.display()))?;
     progress(Step::Looking);
     let (release, commit) = newest(remote, offered.branch)?;
-    take(
+    take_new(
         remote,
         offered.branch,
         release.as_deref(),
         &commit,
         &dir,
-        None,
         progress,
     )?;
     Ok(dir.join("world.toml"))
@@ -986,21 +1082,7 @@ pub fn fork(
     dir: &Path,
     today: &str,
 ) -> Result<PathBuf, String> {
-    let key = dir
-        .file_name()
-        .and_then(|n| n.to_str())
-        .filter(|k| {
-            !k.is_empty()
-                && k.bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        })
-        .ok_or_else(|| format!("{} cannot name a world.", dir.display()))?
-        .to_owned();
-    if dir.exists() {
-        return Err(format!(
-            "There is already a {key} folder there. Choose another name."
-        ));
-    }
+    let key = new_key(dir)?;
     let (release, commit) = newest(remote, offered.branch)?;
     let archive = remote.archive(&commit)?;
     let staging = dir.with_file_name(format!(".{key}-forking"));
@@ -1015,14 +1097,292 @@ pub fn fork(
             None => format!("{} at {}", offered.name, &commit[..commit.len().min(10)]),
         };
         for (path, text) in own_layer(&staging, &key, &from, &remote.source(), today)? {
-            if let Some(d) = path.parent() {
-                std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
-            }
-            std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+            let written = DiskStore.write(&path, text.as_bytes());
+            written.map_err(|e| format!("{}: {e}", path.display()))?;
         }
         std::fs::rename(&staging, dir).map_err(|e| format!("{}: {e}", dir.display()))
     })();
     let _ = std::fs::remove_dir_all(&staging);
+    made?;
+    Ok(dir.join("world.toml"))
+}
+
+/// The key of the new world in the folder `dir`, which the folder's name is.
+///
+/// # Errors
+/// A name that can't be a key, and a folder already there.
+fn new_key(dir: &Path) -> Result<String, String> {
+    let key = dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|k| {
+            !k.is_empty()
+                && k.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+        .ok_or_else(|| format!("{} cannot name a world.", dir.display()))?;
+    if dir.exists() {
+        return Err(format!(
+            "There is already a {key} folder there. Choose another name."
+        ));
+    }
+    Ok(key.to_owned())
+}
+
+/// The file beside a player's own copy of a world ([`own_copy`]) that says which release it was
+/// made from, and where that is kept.
+pub const MADE_FROM: &str = "made-from.toml";
+
+/// What [`MADE_FROM`] says.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MadeFrom {
+    /// The release's own key.
+    pub world: String,
+    /// The release, by its tag (`v0.3.0`); its branch's commit before the first.
+    pub version: String,
+    /// The folder that holds the release as it was published ([`keep_release`]).
+    pub folder: PathBuf,
+    /// The address it was fetched from, and its commit there, to fetch it again by.
+    pub source: String,
+    pub commit: String,
+}
+
+/// What the world in the folder `dir` was made from, when it is somebody's own copy.
+#[must_use]
+pub fn made_from(dir: &Path) -> Option<MadeFrom> {
+    toml::from_str(&std::fs::read_to_string(dir.join(MADE_FROM)).ok()?).ok()
+}
+
+/// The folder in the Library's folder for worlds that the releases somebody's own copy was made
+/// from are kept in.
+pub const RELEASES: &str = "releases";
+
+/// The folder in `home` that holds the newest release of `offered` as it was published, fetched
+/// when it isn't there yet. No two releases share a folder, and nothing updates or deletes one:
+/// a copy made from it is compared with it later ([`MADE_FROM`]).
+///
+/// # Errors
+/// The remote's errors, a release that doesn't check, and a folder of its name that isn't one.
+fn keep_release(
+    remote: &dyn Remote,
+    offered: &Offered,
+    home: &Path,
+    progress: &mut Progress,
+) -> Result<PathBuf, String> {
+    progress(Step::Looking);
+    let (release, commit) = newest(remote, offered.branch)?;
+    let short = &commit[..commit.len().min(10)];
+    let version = release.as_deref().unwrap_or(offered.branch);
+    let dir = home.join(format!("{}-{version}-{short}", offered.folder));
+    recover(&dir)?;
+    match fetched(&dir) {
+        Some(f) if f.commit == commit => return Ok(dir),
+        None if !dir.exists() => {}
+        _ => {
+            return Err(format!(
+                "{} is not a release the launcher fetched. Move that folder away and try again.",
+                dir.display()
+            ))
+        }
+    }
+    std::fs::create_dir_all(home).map_err(|e| format!("{}: {e}", home.display()))?;
+    take_new(
+        remote,
+        offered.branch,
+        release.as_deref(),
+        &commit,
+        &dir,
+        progress,
+    )?;
+    Ok(dir)
+}
+
+/// A release kept on this computer ([`keep_release`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Kept {
+    /// The release, by its tag (`v0.3.0`); its branch's name before the first.
+    pub version: String,
+    /// Its world file.
+    pub world: PathBuf,
+}
+
+/// The newest release of `offered` kept in `home`, by its folder's name alone: what the folder holds
+/// is too much to read each time it is asked.
+#[must_use]
+pub fn kept(offered: &Offered, home: &Path) -> Option<Kept> {
+    let named = |name: &str| -> Option<String> {
+        let (version, commit) = name
+            .strip_prefix(offered.folder)?
+            .strip_prefix('-')?
+            .rsplit_once('-')?;
+        let hex = commit.bytes().all(|b| b.is_ascii_hexdigit());
+        (hex && !version.is_empty()).then(|| version.to_owned())
+    };
+    std::fs::read_dir(home)
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let version = named(e.file_name().to_str()?)?;
+            let world = e.path().join("world.toml");
+            let written = std::fs::metadata(&world).ok()?.modified().ok();
+            let order = (dereth_world_release::version(&version), written);
+            Some((order, Kept { version, world }))
+        })
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, kept)| kept)
+}
+
+/// Whether `world` is the world file of a release kept in the Library, by where it is.
+#[must_use]
+pub fn is_kept(world: &Path) -> bool {
+    let mut up = world.ancestors().skip(2).filter_map(Path::file_name);
+    up.next().is_some_and(|n| n == RELEASES)
+        && up.next().is_some_and(|n| n == crate::host_months::WORLDS)
+}
+
+/// Fetch the newest release of `offered` into `home` unless it is there.
+///
+/// # Errors
+/// As [`keep_release`].
+pub fn keep(
+    remote: &dyn Remote,
+    offered: &Offered,
+    home: &Path,
+    progress: &mut Progress,
+) -> Result<Kept, String> {
+    let dir = keep_release(remote, offered, home, progress)?;
+    let version = kept(offered, home).map(|k| k.version);
+    Ok(Kept {
+        version: version.unwrap_or_default(),
+        world: dir.join("world.toml"),
+    })
+}
+
+/// Move the kept release `dir`, whose files somebody changed, out of the way of the release as it
+/// was published, so that what they changed isn't lost.
+fn set_aside(dir: &Path) -> Result<(), String> {
+    let name = dir.file_name().unwrap_or_default().to_string_lossy();
+    let aside = (1..1000)
+        .map(|n| dir.with_file_name(format!("changed-{n}-{name}")))
+        .find(|d| !d.exists())
+        .ok_or_else(|| format!("{} can't be moved.", dir.display()))?;
+    std::fs::rename(dir, &aside).map_err(|e| format!("{}: {e}", dir.display()))
+}
+
+/// Every file of the release `f`, kept in the folder `from`, copied into the new folder `into`.
+/// `false` when one isn't as it was published, or isn't there.
+///
+/// # Errors
+/// A file that won't write.
+fn copy_release(
+    f: &Fetched,
+    from: &Path,
+    into: &Path,
+    progress: &mut Progress,
+) -> Result<bool, String> {
+    let files: Vec<(&String, &String)> = f.files.iter().collect();
+    let folders: std::collections::BTreeSet<PathBuf> = files
+        .iter()
+        .filter_map(|(path, _)| into.join(path).parent().map(Path::to_path_buf))
+        .collect();
+    std::fs::create_dir_all(into).map_err(|e| format!("{}: {e}", into.display()))?;
+    for folder in &folders {
+        std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    }
+    let total = files.len() as u64;
+    let mut done = 0;
+    progress(Step::Copying { done, total });
+    for batch in files.chunks(BATCH) {
+        let same = on_every(batch, &|(path, hash)| {
+            let Ok(bytes) = std::fs::read(from.join(path)) else {
+                return Ok(false);
+            };
+            if hex(&bytes) != **hash {
+                return Ok(false);
+            }
+            let to = into.join(path);
+            std::fs::write(&to, bytes).map_err(|e| format!("{}: {e}", to.display()))?;
+            Ok(true)
+        })?;
+        if same.contains(&false) {
+            return Ok(false);
+        }
+        done += batch.len() as u64;
+        progress(Step::Copying { done, total });
+    }
+    Ok(true)
+}
+
+/// Make a copy of `offered` the player's own world in the new folder `dir`, called `title`: every
+/// file of its newest release as it is, but for the world's key, which is the folder's name, and
+/// its title. Changes go into the months themselves, so no layer is added. The release is kept as it
+/// was in `home` ([`keep_release`]), fetched only the first time, and [`MADE_FROM`] in the copy says
+/// so. The copy is the player's: it carries no [`MARKER`], so Update never touches it. Answers its
+/// world file.
+///
+/// # Errors
+/// A folder already there, the world's own key, the remote's errors, a release that doesn't check,
+/// and files that won't write.
+pub fn own_copy(
+    remote: &dyn Remote,
+    offered: &Offered,
+    home: &Path,
+    dir: &Path,
+    title: &str,
+    progress: &mut Progress,
+) -> Result<PathBuf, String> {
+    let key = new_key(dir)?;
+    let release = keep_release(remote, offered, home, progress)?;
+    let said = || format!("{} is not a release any more.", release.display());
+    let f = fetched(&release).ok_or_else(said)?;
+    let staging = dir.with_file_name(format!(".{key}-copying"));
+    let clear = || match staging.exists() {
+        true => {
+            std::fs::remove_dir_all(&staging).map_err(|e| format!("{}: {e}", staging.display()))
+        }
+        false => Ok(()),
+    };
+    clear()?;
+    let made = (|| -> Result<(), String> {
+        if !copy_release(&f, &release, &staging, progress)? {
+            // Somebody changed the release's own files: it is fetched again as published, and what
+            // they changed is kept beside it.
+            set_aside(&release)?;
+            let tag = f.release.as_deref();
+            take_new(remote, &f.branch, tag, &f.commit, &release, progress)?;
+            clear()?;
+            if !copy_release(&f, &release, &staging, progress)? {
+                return Err(format!("{} can't be read.", release.display()));
+            }
+        }
+        let path = staging.join("world.toml");
+        let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        let mut world: toml_edit::DocumentMut = text
+            .parse()
+            .map_err(|e| format!("{}: world.toml: {e}", f.source))?;
+        let official = world.get("key").and_then(toml_edit::Item::as_str);
+        let official = official.unwrap_or_default().to_owned();
+        if official == key {
+            return Err(format!("{key} is the official world. Choose another name."));
+        }
+        world["key"] = toml_edit::value(&key);
+        world["title"] = toml_edit::value(title);
+        let written = DiskStore.write(&path, world.to_string().as_bytes());
+        written.map_err(|e| e.to_string())?;
+        let from = MadeFrom {
+            world: official,
+            version: f.version(),
+            folder: std::path::absolute(&release).map_err(|e| e.to_string())?,
+            source: f.source.clone(),
+            commit: f.commit.clone(),
+        };
+        let says = toml::to_string(&from).map_err(|e| e.to_string())?;
+        let head = "# The release this world was copied from, which its changes are told by. Keep this file.\n";
+        let written = DiskStore.write(&staging.join(MADE_FROM), format!("{head}{says}").as_bytes());
+        written.map_err(|e| e.to_string())?;
+        std::fs::rename(&staging, dir).map_err(|e| format!("{}: {e}", dir.display()))
+    })();
+    let _ = clear();
     made?;
     Ok(dir.join("world.toml"))
 }
@@ -1168,11 +1528,24 @@ pub enum Updated {
     },
 }
 
+/// Keeps `text` as the record of what was fetched into `dir`, whole or not at all, also when the power
+/// goes: without it the release would be taken for the person's own.
+fn keep_record(dir: &Path, text: &str) -> Result<(), String> {
+    let part = dir.join(MARKER_PART);
+    // One that was never finished is in the way of the next.
+    let _ = std::fs::remove_file(&part);
+    let kept = DiskStore.replace(&dir.join(MARKER), &part, text.as_bytes());
+    kept.map_err(|e| {
+        let _ = std::fs::remove_file(&part);
+        e.to_string()
+    })
+}
+
 /// Bring fetched folder `dir` up to the newest release of `remote` (before its first, its
 /// branch's newest commit), telling `progress` each step as it goes. While any of its files is not
 /// as fetched, it is left as it is and answered with them (the inner `Err`), unless `overwrite`,
 /// once the player has said those changes may go: then the newest release replaces it, even one at
-/// that release already. Its files are read once, and only those whose size or modified time is
+/// that release already. What they change while it is downloaded is answered in the same way. Its files are read once, and only those whose size or modified time is
 /// not as fetched, unless `full_check` or the folder's record predates those ([`changes`]); a
 /// record without them, of a folder found as fetched, gets them.
 ///
@@ -1205,28 +1578,24 @@ pub fn update(
                 ..f
             };
             let text = serde_json::to_string(&marker).map_err(|e| e.to_string())?;
-            std::fs::write(dir.join(MARKER), text).map_err(|e| e.to_string())?;
+            keep_record(dir, &text)?;
         }
         return Ok(Ok(Updated::Current { commit, release }));
     }
-    // The files as fetched, but those the player changed, which the newest release replaces.
-    let mut keep = f.files.clone();
-    for p in &changed {
-        keep.remove(p);
-    }
-    take(
+    let taken = take(
         remote,
         &f.branch,
         release.as_deref(),
         &commit,
         dir,
         Some(&Keep {
-            files: &keep,
+            fetched: &f,
             changed: &changed,
+            full: full_check,
         }),
         progress,
     )?;
-    Ok(Ok(Updated::Moved {
+    Ok(taken.map(|()| Updated::Moved {
         from: f.commit,
         to: commit,
         release,
@@ -1385,8 +1754,8 @@ pub(crate) mod tests {
     /// fetched already is still brought up to date.
     #[test]
     fn new_dereths_world_is_offered_to_fetch_only_while_new_dereth_is_offered() {
-        assert_eq!(offered(true), [NEW_DERETH]);
-        assert!(offered(false).is_empty());
+        assert_eq!(offered(true), [DERETH, NEW_DERETH]);
+        assert_eq!(offered(false), [DERETH]);
         assert!(OFFERED.contains(&NEW_DERETH), "updated when fetched before");
         assert_eq!(
             NEW_DERETH.about,
@@ -1421,7 +1790,7 @@ pub(crate) mod tests {
                 "name = \"emergence\"\nversion = \"2\"\n",
             ),
         ]);
-        let world = fetch(&remote, &OFFERED[0], &home).unwrap();
+        let world = fetch(&remote, &NEW_DERETH, &home).unwrap();
         assert_eq!(world, home.join("New Dereth").join("world.toml"));
         assert!(crate::lyceum_world::is_repository(&world));
         assert_eq!(
@@ -1444,7 +1813,7 @@ pub(crate) mod tests {
             "{listed:?}"
         );
         // A second fetch finds the folder there.
-        assert!(fetch(&remote, &OFFERED[0], &home)
+        assert!(fetch(&remote, &NEW_DERETH, &home)
             .unwrap_err()
             .contains("already"));
         let _ = std::fs::remove_dir_all(&home);
@@ -1460,7 +1829,7 @@ pub(crate) mod tests {
             ("world.toml", WORLD),
             ("base/emergence/old.toml", "[[weenie]]\nclass = 1\n"),
         ]);
-        let world = fetch(&remote, &OFFERED[0], &home).unwrap();
+        let world = fetch(&remote, &NEW_DERETH, &home).unwrap();
         let dir = world.parent().unwrap();
         assert_eq!(
             update(&remote, dir).unwrap(),
@@ -1540,6 +1909,7 @@ pub(crate) mod tests {
             let done = |s: &Step| match *s {
                 Step::Checking { done, .. }
                 | Step::Unpacking { done, .. }
+                | Step::Copying { done, .. }
                 | Step::Downloading { done, .. } => done,
                 Step::Looking => 0,
             };
@@ -1562,7 +1932,7 @@ pub(crate) mod tests {
         let remote = Fake::new(files("one"));
         remote.release("v0.1.0");
         let mut told = Told::default();
-        let world = super::fetch(&remote, &OFFERED[0], &home, &mut |s| told.steps.push(s)).unwrap();
+        let world = super::fetch(&remote, &NEW_DERETH, &home, &mut |s| told.steps.push(s)).unwrap();
         let dir = world.parent().unwrap();
         assert_eq!(
             told.kinds(),
@@ -1663,7 +2033,7 @@ pub(crate) mod tests {
             ("base/untouched/a.toml", "[[weenie]]\nclass = 5\n"),
             ("base/untouched/deep/b.toml", "[[weenie]]\nclass = 6\n"),
         ]);
-        let world = fetch(&remote, &OFFERED[0], &home).unwrap();
+        let world = fetch(&remote, &NEW_DERETH, &home).unwrap();
         let dir = world.parent().unwrap();
         for f in ["world.toml", "same.toml", "changed.toml"] {
             let p = if f == "world.toml" {
@@ -1787,13 +2157,30 @@ pub(crate) mod tests {
             .unwrap();
     }
 
+    #[test]
+    fn a_record_is_kept_whole_over_one_that_was_cut_off_and_leaves_nothing_when_it_cant_be() {
+        let home = home("record");
+        let dir = home.join("world");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(MARKER_PART), "{\"sour").unwrap();
+        keep_record(&dir, "{}").unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join(MARKER)).unwrap(), "{}");
+        assert!(!dir.join(MARKER_PART).exists());
+        // Something else has its place.
+        std::fs::remove_file(dir.join(MARKER)).unwrap();
+        std::fs::create_dir_all(dir.join(MARKER).join("in the way")).unwrap();
+        assert!(keep_record(&dir, "{}").is_err());
+        assert!(!dir.join(MARKER_PART).exists());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     /// A fetch records each file's size and modified time, and a file touched since (its time
     /// moved, its bytes as they were) is still found as fetched; the record takes its new time.
     #[test]
     fn a_file_touched_but_unchanged_is_found_as_fetched() {
         let home = home("stats-touched");
         let remote = Fake::new(files("one"));
-        let world = fetch(&remote, &OFFERED[0], &home).unwrap();
+        let world = fetch(&remote, &NEW_DERETH, &home).unwrap();
         let dir = world.parent().unwrap();
         let f = fetched(dir).unwrap();
         assert_eq!(
@@ -1823,7 +2210,7 @@ pub(crate) mod tests {
     fn a_file_changed_with_its_time_put_back_is_found_by_its_size_or_a_full_check() {
         let home = home("stats-kept-time");
         let remote = Fake::new(files("one"));
-        let world = fetch(&remote, &OFFERED[0], &home).unwrap();
+        let world = fetch(&remote, &NEW_DERETH, &home).unwrap();
         let dir = world.parent().unwrap();
         let pack = dir.join("base/emergence/pack.toml");
 
@@ -1847,7 +2234,7 @@ pub(crate) mod tests {
     fn a_record_without_sizes_and_times_has_every_file_read_and_then_gets_them() {
         let home = home("stats-old-marker");
         let remote = Fake::new(files("one"));
-        let world = fetch(&remote, &OFFERED[0], &home).unwrap();
+        let world = fetch(&remote, &NEW_DERETH, &home).unwrap();
         let dir = world.parent().unwrap();
         let old_marker = |dir: &Path| {
             let f = Fetched {
@@ -1886,7 +2273,7 @@ pub(crate) mod tests {
     fn an_update_over_the_players_changes_writes_the_files_they_changed() {
         let home = home("changed-only-overwrite");
         let remote = Fake::new(files("one"));
-        let world = fetch(&remote, &OFFERED[0], &home).unwrap();
+        let world = fetch(&remote, &NEW_DERETH, &home).unwrap();
         let dir = world.parent().unwrap();
         std::fs::write(dir.join("world.toml"), "mine").unwrap();
         remote.commit(files("two"));
@@ -1910,7 +2297,7 @@ pub(crate) mod tests {
     fn an_update_a_crash_cut_short_is_undone_or_finished() {
         let home = home("crash");
         let remote = Fake::new(files("one"));
-        let world = fetch(&remote, &OFFERED[0], &home).unwrap();
+        let world = fetch(&remote, &NEW_DERETH, &home).unwrap();
         let dir = world.parent().unwrap().to_path_buf();
         let (staging, old) = (staging_of(&dir), old_of(&dir));
 
@@ -1955,6 +2342,110 @@ pub(crate) mod tests {
             "two"
         );
         assert!(!staging.exists() && !old.exists());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// What Lyceum merges into a world while its update is downloaded stays: the update is refused as
+    /// it is for changes made before, also when those were said to go.
+    #[test]
+    fn what_is_changed_while_an_update_is_downloaded_is_not_lost() {
+        for before in [false, true] {
+            let home = home(if before {
+                "meanwhile-more"
+            } else {
+                "meanwhile"
+            });
+            let remote = Fake::new(files("one"));
+            let world = fetch(&remote, &NEW_DERETH, &home).unwrap();
+            let dir = world.parent().unwrap();
+            let pack = dir.join("base/emergence/pack.toml");
+            if before {
+                std::fs::write(dir.join("notes.txt"), "mine").unwrap();
+            }
+            remote.commit(files("two"));
+            let mut merged = |step: Step| {
+                if matches!(step, Step::Downloading { done, .. } if done > 0) {
+                    std::fs::write(&pack, "merged meanwhile").unwrap();
+                }
+            };
+            let done = super::update(&remote, dir, before, false, &mut merged).unwrap();
+            let mut changed = vec!["base/emergence/pack.toml".to_owned()];
+            changed.extend(before.then(|| "notes.txt".to_owned()));
+            assert_eq!(done, Err(changed));
+            assert_eq!(std::fs::read_to_string(&pack).unwrap(), "merged meanwhile");
+            assert!(!turns::is_partly_updated(dir));
+            // Said to go, they do.
+            super::update(&remote, dir, true, false, &mut |_| {})
+                .unwrap()
+                .unwrap();
+            assert_eq!(std::fs::read_to_string(&pack).unwrap(), "two");
+            let _ = std::fs::remove_dir_all(&home);
+        }
+    }
+
+    /// A folder somebody makes where a world is being downloaded to stays as it is.
+    #[test]
+    fn a_folder_that_came_while_a_world_is_downloaded_stays() {
+        let home = home("came");
+        let dir = home.join(NEW_DERETH.folder);
+        let mut made = |step: Step| {
+            if matches!(step, Step::Downloading { done, .. } if done > 0) {
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(dir.join("world.toml"), "mine").unwrap();
+            }
+        };
+        let remote = Fake::new(files("one"));
+        let done = super::fetch(&remote, &NEW_DERETH, &home, &mut made);
+        assert!(done.unwrap_err().contains("already"));
+        assert_eq!(
+            std::fs::read_to_string(dir.join("world.toml")).unwrap(),
+            "mine"
+        );
+        assert!(!turns::is_partly_updated(&dir));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Files an update that failed can't put back stay in the folder they were moved to.
+    #[test]
+    fn files_that_cant_be_put_back_are_kept() {
+        let home = home("kept");
+        let remote = Fake::new(files("one"));
+        let world = fetch(&remote, &NEW_DERETH, &home).unwrap();
+        let dir = world.parent().unwrap();
+        let aside = home.join("aside");
+        let (staging, mut once) = (staging_of(dir), false);
+        remote.commit(files("one"));
+        let count = |of: &Path| hashes(of, None, &mut |_| {}).map_or(0, |h| h.len());
+        let whole = count(dir);
+        let mut spoil = |_: Step| {
+            // Once all were moved: no record can be written, and nothing be moved back.
+            if !once && staging.join("world.toml").exists() && !dir.join("world.toml").exists() {
+                once = true;
+                std::fs::create_dir_all(staging.join(MARKER)).unwrap();
+                std::fs::rename(dir, &aside).unwrap();
+                std::fs::write(dir, "in the way").unwrap();
+            }
+        };
+        assert!(super::update(&remote, dir, true, false, &mut spoil).is_err());
+        assert!(once);
+        assert_eq!(count(&staging) + count(&aside), whole);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// An update that was cut short is ended before the world is opened, without another update.
+    #[test]
+    fn a_world_whose_update_was_cut_short_is_whole_before_it_is_opened() {
+        let home = home("settled");
+        let remote = Fake::new(files("one"));
+        let world = fetch(&remote, &NEW_DERETH, &home).unwrap();
+        let dir = world.parent().unwrap();
+        let staging = staging_of(dir);
+        std::fs::create_dir_all(&staging).unwrap();
+        std::fs::rename(&world, staging.join("world.toml")).unwrap();
+        settle(dir).unwrap();
+        assert_eq!(std::fs::read_to_string(&world).unwrap(), WORLD);
+        assert!(!staging.exists());
+        settle(dir).unwrap();
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -2032,7 +2523,7 @@ pub(crate) mod tests {
         remote.commit(files("two"));
         remote.release("v0.2.0");
         remote.commit(files("three, not released"));
-        let world = fetch(&remote, &OFFERED[0], &home).unwrap();
+        let world = fetch(&remote, &NEW_DERETH, &home).unwrap();
         let dir = world.parent().unwrap();
         assert_eq!(
             std::fs::read_to_string(dir.join("base/emergence/pack.toml")).unwrap(),
@@ -2065,7 +2556,7 @@ pub(crate) mod tests {
         let home = home("overwrite");
         let remote = Fake::new(files("one"));
         remote.release("v0.1.0");
-        let world = fetch(&remote, &OFFERED[0], &home).unwrap();
+        let world = fetch(&remote, &NEW_DERETH, &home).unwrap();
         let dir = world.parent().unwrap();
         remote.commit(files("two"));
         remote.release("v0.2.0");
@@ -2131,7 +2622,7 @@ pub(crate) mod tests {
     fn an_update_takes_a_newer_release_and_never_a_folder_with_local_changes() {
         let home = home("update-release");
         let remote = Fake::new(files("one"));
-        let world = fetch(&remote, &OFFERED[0], &home).unwrap();
+        let world = fetch(&remote, &NEW_DERETH, &home).unwrap();
         let dir = world.parent().unwrap();
         assert_eq!(fetched(dir).unwrap().release, None);
 
@@ -2190,13 +2681,13 @@ pub(crate) mod tests {
         let home = home("mismatch");
         let remote = Fake::new(files("one"));
         remote.release_as("v0.1.0", "v0.0.9");
-        let refused = fetch(&remote, &OFFERED[0], &home).unwrap_err();
+        let refused = fetch(&remote, &NEW_DERETH, &home).unwrap_err();
         assert!(refused.contains("is of v0.0.9"), "{refused}");
         assert!(!home.join("New Dereth").exists());
 
         let remote = Fake::new(files("one"));
         remote.release("v0.1.0");
-        let world = fetch(&remote, &OFFERED[0], &home).unwrap();
+        let world = fetch(&remote, &NEW_DERETH, &home).unwrap();
         let dir = world.parent().unwrap();
         remote.commit(files("two"));
         remote.release_as("v0.2.0", "v0.1.0");
@@ -2290,6 +2781,196 @@ pub(crate) mod tests {
         .into_iter()
         .map(|l| l.id)
         .collect()
+    }
+
+    /// Every file under `dir` with its bytes, by its path there.
+    fn all_files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+        fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = e.path();
+                if path.is_dir() {
+                    walk(root, &path, out);
+                } else {
+                    let rel = path.strip_prefix(root).unwrap().to_string_lossy();
+                    let bytes = std::fs::read(&path).unwrap();
+                    out.insert(rel.replace('\\', "/"), bytes);
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        walk(dir, dir, &mut out);
+        out
+    }
+
+    const MONTHS: &str = "# Dereth.\nformat_version = 2\nkey = \"official\"\ntitle = \"Dereth\"\npacks = [\"base\"]\nlineage = [\"1999-12-snow\"]\n\n[land]\ncell_iteration = 1593\n";
+    const GUARD: &str = "class = 1\nname = \"Guard\"\n";
+
+    fn months(guard: &'static str) -> Vec<(&'static str, &'static str)> {
+        vec![
+            ("world.toml", MONTHS),
+            ("base/weenie/1.toml", guard),
+            ("patches/1999-12-snow/patch.toml", "id = \"1999-12-snow\"\n"),
+        ]
+    }
+
+    /// The Dereth on this computer is the newest of the releases kept, by its number and not by when it
+    /// came; it is fetched once, and an older one stays for the worlds that begin at it.
+    #[test]
+    fn the_newest_dereth_kept_is_the_one_here() {
+        let home = home("newest-kept")
+            .join(crate::host_months::WORLDS)
+            .join(RELEASES);
+        assert_eq!(kept(&DERETH, &home), None);
+        let remote = Fake::new(months(GUARD));
+        remote.release("v0.9.0");
+        let mut steps = 0;
+        let first = keep(&remote, &DERETH, &home, &mut |_| steps += 1).unwrap();
+        assert!(steps > 1);
+        assert_eq!(first.version, "v0.9.0");
+        assert_eq!(kept(&DERETH, &home).as_ref(), Some(&first));
+        assert!(is_kept(&first.world) && !is_kept(&home.join("world.toml")));
+        let again = keep(&remote, &DERETH, &home, &mut |s| {
+            assert_eq!(s, Step::Looking)
+        });
+        assert_eq!(again.unwrap(), first);
+
+        remote.commit(months("class = 1\nname = \"Newer\"\n"));
+        remote.release("v0.10.0");
+        let second = keep(&remote, &DERETH, &home, &mut |_| {}).unwrap();
+        assert_eq!(second.version, "v0.10.0");
+        assert_eq!(kept(&DERETH, &home).as_ref(), Some(&second));
+        assert!(first.world.is_file());
+        // Neither what somebody changed and was put aside, nor another folder, is one.
+        set_aside(second.world.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(home.join("empyrean-world")).unwrap();
+        assert_eq!(kept(&DERETH, &home), Some(first));
+    }
+
+    /// A player's own copy has every file of the newest release under their name, and says which
+    /// release it was made from and where that is kept. The player's changes, and a newer release
+    /// fetched beside it, leave the release as it was published.
+    #[test]
+    fn a_copy_of_ones_own_says_its_release_which_stays_as_it_was_published() {
+        let home = home("own");
+        let (kept, worlds) = (home.join("library").join(RELEASES), home.join("worlds"));
+        std::fs::create_dir_all(&worlds).unwrap();
+        let remote = Fake::new(months(GUARD));
+        remote.release("v0.3.0");
+        let copy = |name: &str, steps: &mut Vec<Step>| {
+            let dir = worlds.join(name);
+            own_copy(&remote, &DERETH, &kept, &dir, "My Dereth", &mut |s| {
+                steps.push(s)
+            })
+        };
+        let mut steps = Vec::new();
+        let world = copy("my-dereth", &mut steps).unwrap();
+        let dir = worlds.join("my-dereth");
+        assert_eq!(world, dir.join("world.toml"));
+        assert_eq!(steps.last(), Some(&Step::Copying { done: 3, total: 3 }));
+
+        let from = made_from(&dir).expect("it says what it was made from");
+        assert_eq!((&*from.world, &*from.version), ("official", "v0.3.0"));
+        assert_eq!(from.source, remote.source());
+        assert_eq!(from.commit, remote.head("main").unwrap());
+        assert!(from.folder.is_absolute() && from.folder.starts_with(&kept));
+        let release = all_files(&from.folder);
+        assert_eq!(release["world.toml"], MONTHS.as_bytes());
+        let mut mine = all_files(&dir);
+        assert!(mine.remove(MADE_FROM).is_some());
+        let named = MONTHS.replace("official", "my-dereth");
+        let named = named.replace("\"Dereth\"", "\"My Dereth\"");
+        assert_eq!(mine.remove("world.toml").unwrap(), named.as_bytes());
+        for (path, bytes) in &mine {
+            assert_eq!(release.get(path), Some(bytes), "{path}");
+        }
+        assert_eq!(mine.len(), 2, "every file, and nothing of the launcher's");
+        assert!(crate::lyceum_world::has_months(&world));
+        assert!(update(&remote, &dir).is_err(), "it is the player's");
+
+        // Changed in place, as a text editor does.
+        std::fs::write(dir.join("base/weenie/1.toml"), "class = 1\nname = \"Me\"\n").unwrap();
+        assert_eq!(all_files(&from.folder), release);
+
+        // A second copy of the same release downloads nothing.
+        let mut steps = Vec::new();
+        copy("another", &mut steps).unwrap();
+        let downloaded = |steps: &[Step]| {
+            let mut all = steps.iter();
+            all.any(|s| matches!(s, Step::Downloading { .. }))
+        };
+        assert!(!downloaded(&steps), "{steps:?}");
+
+        // A newer release has a folder of its own.
+        remote.commit(months("class = 1\nname = \"Captain\"\n"));
+        remote.release("v0.4.0");
+        copy("newer", &mut Vec::new()).unwrap();
+        let newer = made_from(&worlds.join("newer")).unwrap();
+        assert_eq!(newer.version, "v0.4.0");
+        assert_ne!(newer.folder, from.folder);
+        assert_eq!(all_files(&from.folder), release);
+
+        // One whose files somebody changed is fetched again before it is copied.
+        std::fs::write(newer.folder.join("base/weenie/1.toml"), "class = 9\n").unwrap();
+        let mut steps = Vec::new();
+        copy("mended", &mut steps).unwrap();
+        assert!(downloaded(&steps));
+        let text = std::fs::read_to_string(worlds.join("mended/base/weenie/1.toml")).unwrap();
+        assert!(text.contains("Captain"), "{text}");
+        // What they changed is still there.
+        let folders = std::fs::read_dir(&kept).unwrap().flatten();
+        let mut names = folders.map(|e| e.file_name().to_string_lossy().into_owned());
+        let aside = names.find(|n| n.starts_with("changed-1-")).expect("kept");
+        let text = std::fs::read_to_string(kept.join(aside).join("base/weenie/1.toml"));
+        assert_eq!(text.unwrap(), "class = 9\n");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Bringing the launcher's own copy of the repository up to a newer release leaves the release
+    /// somebody's copy was made from as it was.
+    #[test]
+    fn updating_the_launchers_copy_leaves_a_kept_release_as_it_was() {
+        let home = home("kept");
+        let remote = Fake::new(months(GUARD));
+        remote.release("v0.3.0");
+        let used = fetch(&remote, &DERETH, &home).unwrap();
+        let used = used.parent().unwrap();
+        let kept = keep_release(&remote, &DERETH, &home.join(RELEASES), &mut |_| {}).unwrap();
+        let before = all_files(&kept);
+        std::fs::write(used.join("base/weenie/1.toml"), "class = 9\n").unwrap();
+        assert_eq!(all_files(&kept), before);
+        remote.commit(months("class = 1\nname = \"Captain\"\n"));
+        remote.release("v0.4.0");
+        update_overwriting(&remote, used).unwrap();
+        assert_eq!(all_files(&kept), before);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A copy can't have the official world's key, a name no key can be, or a folder that is there;
+    /// one refused or stopped leaves nothing behind but the release.
+    #[test]
+    fn a_copy_that_cant_be_made_leaves_no_folder() {
+        let home = home("refused");
+        std::fs::create_dir_all(home.join("taken")).unwrap();
+        let remote = Fake::new(months(GUARD));
+        remote.release("v0.3.0");
+        for (name, why) in [
+            ("official", "Choose another name"),
+            ("taken", "already"),
+            ("My Dereth", "cannot name a world"),
+        ] {
+            let kept = home.join(RELEASES);
+            let made = own_copy(&remote, &DERETH, &kept, &home.join(name), "x", &mut |_| {});
+            let said = made.unwrap_err();
+            assert!(said.contains(why), "{name}: {said}");
+        }
+        let mut left: Vec<String> = std::fs::read_dir(&home)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, [RELEASES, "taken"]);
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// A new New Dereth world is a fork of the official world's newest release: every row of it,

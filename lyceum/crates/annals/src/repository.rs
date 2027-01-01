@@ -5,10 +5,14 @@ use std::fmt;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
+use dereth_pack::begun;
+use dereth_pack::land;
 use dereth_pack::lineage::Lineage;
 use dereth_pack::store::DiskStore;
 use dereth_pack::symbol::{Numbering, SymbolKind};
 use dereth_pack::Dialect;
+
+use crate::own::MADE_FROM;
 
 /// The dialect the annals read a world file in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -44,8 +48,9 @@ impl Dialect for Repository {
     const GAME: &'static str = dereth_pack::DEFAULT_GAME;
     const PRODUCT: &'static str = "Lyceum";
     const BUILD_COMMAND: &'static str = "empyrean-import world build";
-    const ITEM_FORMS: &'static str = "an item as the world's rows name it";
+    const ITEM_FORMS: &'static str = "<kind> <name>, such as weenie 654";
     const NAMES_LINEAGE: bool = true;
+    const READS_RESTORES: bool = false;
     type Kind = Unnamed;
     /// An era's name: which there are is the server's to say.
     type Era = ();
@@ -72,6 +77,41 @@ fn table(file: &Path) -> Option<toml::Table> {
     std::fs::read_to_string(file).ok()?.parse().ok()
 }
 
+/// Whose a world is, by the files beside it: what may be done with changes to it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Whose {
+    /// The person's own: it starts from a month of another, was copied from a release, or stands on
+    /// land of its own. Changes are saved into it.
+    Own,
+    /// An official release as it was fetched. Other worlds may read their months from it, and the
+    /// next release takes its place: changes are only sent for review.
+    Release,
+    /// Nothing says: a repository's checkout, for one. Whoever keeps it may merge changes into it.
+    #[default]
+    Unsaid,
+}
+
+/// Why changes aren't written into a release.
+pub const RELEASE: &str = "This is an official release. Send your changes for review, or make a \
+                           world of your own.";
+
+/// Whose the world whose file is `world_toml` is.
+#[must_use]
+pub fn whose(world_toml: &Path) -> Whose {
+    let root = world_toml.parent().unwrap_or(Path::new(""));
+    let text = std::fs::read_to_string(world_toml).unwrap_or_default();
+    let own = begun::from_of(&text).is_some()
+        || root.join(MADE_FROM).is_file()
+        || land::is_own(world_toml);
+    if own {
+        Whose::Own
+    } else if begun::release_of(&DiskStore, root).is_some() {
+        Whose::Release
+    } else {
+        Whose::Unsaid
+    }
+}
+
 /// What a world says to whoever changes it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Home {
@@ -83,8 +123,12 @@ pub struct Home {
     pub license: Option<License>,
     /// The page where a change is handed in, if there is one.
     pub form: Option<String>,
+    /// The place on Discord where one may be posted instead: an invitation, or a channel.
+    pub discord: Option<String>,
     /// The commit its files are of, when they are checked out from a repository.
     pub commit: Option<String>,
+    /// Whose it is.
+    pub whose: Whose,
 }
 
 /// The terms a world is under.
@@ -98,6 +142,9 @@ pub struct License {
 
 /// The file beside a world's that says where a change of it goes, and under what terms.
 const HANDED_IN: &str = "contributing.toml";
+
+/// How an address on Discord begins.
+const DISCORD: [&str; 2] = ["https://discord.gg/", "https://discord.com/"];
 
 /// Licenses by how their texts begin: each its first words, its short name and its name.
 const LICENSES: [[&str; 3]; 3] = [
@@ -133,7 +180,9 @@ pub fn home(world_toml: &Path) -> Home {
         title: text(&world, "title").unwrap_or_default(),
         license: named.or_else(|| license(&root.join("LICENSE"))),
         form: text(&said, "form").filter(|f| f.starts_with("https://")),
+        discord: text(&said, "discord").filter(|d| DISCORD.iter().any(|at| d.starts_with(at))),
         commit: commit(root),
+        whose: whose(world_toml),
     }
 }
 
@@ -143,7 +192,7 @@ fn license(path: &Path) -> Option<License> {
     let start: Vec<&str> = text.split_whitespace().take(24).collect();
     let start = start.join(" ").to_lowercase();
     let known = LICENSES.iter().find(|l| start.starts_with(l[0]));
-    let [_, id, name] = known.unwrap_or(&["", "", "the license in its file LICENSE"]);
+    let [_, id, name] = known.unwrap_or(&["", "", "the license in its LICENSE file"]);
     Some(License {
         id: (*id).to_owned(),
         name: (*name).to_owned(),
@@ -160,13 +209,15 @@ fn commit(root: &Path) -> Option<String> {
     let mut own = root.join(".git");
     if own.is_file() {
         // One of several places a repository is checked out in: the file says where its own are.
-        own = root.join(read(own)?.strip_prefix("gitdir:")?.trim());
+        own = begun::local(root, read(own)?.strip_prefix("gitdir:")?.trim()).ok()?;
     }
     let head = read(own.join("HEAD"))?;
     let Some(name) = head.strip_prefix("ref:").map(str::trim) else {
         return Some(head).filter(is);
     };
-    let shared = read(own.join("commondir")).map_or_else(|| own.clone(), |c| own.join(c));
+    let shared =
+        read(own.join("commondir")).map_or_else(|| Ok(own.clone()), |c| begun::local(&own, &c));
+    let shared = shared.ok()?;
     let packed = || {
         let all = read(shared.join("packed-refs"))?;
         let mut lines = all.lines().filter_map(|l| l.split_once(' '));

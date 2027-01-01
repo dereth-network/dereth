@@ -28,7 +28,8 @@
 //! and chosen); `goto` (typed in the Map tab's Go to box and gone to, as Enter goes: a landblock,
 //! a cell or a place's name); `bookmark` (the camera kept as a bookmark of that name); `add_area` (a starting area of that name given a place where the camera is);
 //! `tables_page` (the Tables tab's page: `skills`, `heritages`, `experience`,
-//! `creature-types` or `contracts`); `tables_find` (what
+//! `creature-types`, `contracts` or `clothing`); `tables_clothing` (the clothing of that symbol,
+//! `pack:name`, opened on the Clothing page); `tables_find` (what
 //! its list is narrowed to); `tables_contract` (the contract of that number opened on the
 //! Contracts page, the pack being edited's first); `edit_weenie` (the weenie editor opened on that class);
 //! `weenie` (the spawn tool's: a symbol or a class id); `dungeon` (`new`: a new dungeon near the
@@ -140,11 +141,13 @@ pub struct Step {
     pub bookmark: Option<String>,
     /// A starting area added where the camera is, by its name (a new one, or a place more).
     pub add_area: Option<String>,
-    /// The Tables tab's page: `skills`, `heritages`, `experience`, `creature-types` or
-    /// `contracts`.
+    /// The Tables tab's page: `skills`, `heritages`, `experience`, `creature-types`,
+    /// `contracts` or `clothing`.
     pub tables_page: Option<String>,
     /// What the Tables tab's list is narrowed to, by name.
     pub tables_find: Option<String>,
+    /// The pack's clothing opened on the Clothing page, by its symbol.
+    pub tables_clothing: Option<String>,
     /// The contract opened on the Contracts page, by its number.
     pub tables_contract: Option<u32>,
     /// Which game's dungeons the Dungeons tab lists: `ac2`, `ac1` or `all`.
@@ -340,6 +343,10 @@ fn step(t: &toml::Table, pack: &str) -> Result<Step, String> {
         .map(str::to_owned);
     s.tables_find = t
         .get("tables_find")
+        .and_then(toml::Value::as_str)
+        .map(str::to_owned);
+    s.tables_clothing = t
+        .get("tables_clothing")
         .and_then(toml::Value::as_str)
         .map(str::to_owned);
     s.tables_contract = t

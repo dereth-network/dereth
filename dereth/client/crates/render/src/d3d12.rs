@@ -293,6 +293,7 @@ pub struct Gpu {
     window_hidden: bool,
     /// The device's gamma brightness value.
     gamma: f32,
+    ground: [f32; 3],
     /// The 1x1 opaque-white texture the pre-transformed portal stamp samples, created on first use.
     /// See [`Gpu::draw_portal_poly`] for why a draw that writes no colour still needs one.
     stamp_texture: Option<TextureSlot>,
@@ -531,6 +532,7 @@ impl Gpu {
             last_present_sync_interval: None,
             window_hidden: false,
             gamma: 0.0,
+            ground: [0.0; 3],
             stamp_texture: None,
             unbound_texture: None,
             unbound_descriptor: srv_descriptors,
@@ -1184,6 +1186,12 @@ impl Gpu {
         self.gamma = brightness.clamp(-0.2, 1.0);
     }
 
+    /// The color a frame has where nothing is drawn, `[r, g, b]`: black until it is set. An
+    /// off-screen target is made for a black clear, so another color clears it more slowly.
+    pub fn set_ground(&mut self, ground: [u8; 3]) {
+        self.ground = ground.map(|c| f32::from(c) / 255.0);
+    }
+
     #[must_use]
     pub fn gamma(&self) -> f32 {
         self.gamma
@@ -1355,11 +1363,11 @@ impl Gpu {
             let dsv = self.dsv_heap.GetCPUDescriptorHandleForHeapStart();
             self.list
                 .OMSetRenderTargets(1, Some(&rtv), false, Some(&dsv));
-            // The frame clear is black with the hard-coded alpha 0x66,
+            // The frame clear is black until another is set, with the hard-coded alpha 0x66,
             // which is invisible because COLORWRITEENABLE masks the alpha channel; the float clear
             // here writes the same visible result. See crate::pack_clear_colour.
-            self.list
-                .ClearRenderTargetView(rtv, &[0.0, 0.0, 0.0, 0.4], None);
+            let [r, g, b] = self.ground;
+            self.list.ClearRenderTargetView(rtv, &[r, g, b, 0.4], None);
             self.list.ClearDepthStencilView(
                 dsv,
                 D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,

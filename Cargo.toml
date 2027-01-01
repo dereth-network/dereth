@@ -48,6 +48,9 @@ members = [
     # A world repository's release as a host reads it: its manifest, and what the newest release
     # asks of a host serving one of its layers.
     "core/world-release",
+    # The records of the client's files a world brings of its own, which its builder and its hosts
+    # make alike.
+    "core/artwork",
     # The world builders' shared machinery: the pack format (worlds, packs, symbols, the
     # lockfile and conflicts), each game's vocabulary supplied by its builder.
     "core/pack",
@@ -194,10 +197,22 @@ members = [
     # the edits, the brushes and picks, the cells, the visibility lists, bake and import. The
     # editor (`lyceum-editor`) is an app on the client's presentation (the scene, its renderer,
     # the desktop host); `lyceum-cli` is the `lyceum` command. The annals (`lyceum-annals`) hold a
-    # world in every month and a person's changes over it. Nothing outside lyceum/ depends on it, and
-    # it runs Empyrean as a process, never linking it (`cargo xtask seams`).
+    # world in every month and a person's changes over it, and the desk (`lyceum-desk`) is the
+    # window it is edited in; the months' own data files are made and read by `lyceum-dats`; how a
+    # weenie looks, and its pictures, are `lyceum-looks`'s, for both; that
+    # window and its painter (`lyceum-window`) and its widgets
+    # (`lyceum-widgets`) know nothing of worlds. Nothing outside
+    # lyceum/ depends on it, and it runs Empyrean as a process, never linking it
+    # (`cargo xtask seams`).
     "lyceum/crates/annals",
+    "lyceum/crates/dats",
+    "lyceum/crates/play",
+    "lyceum/crates/desk",
     "lyceum/crates/foundry",
+    "lyceum/crates/looks",
+    "lyceum/crates/stage",
+    "lyceum/crates/widgets",
+    "lyceum/crates/window",
     "lyceum/editor",
     "lyceum/cli",
     # empyrean/: Empyrean, the server: a Rust port of ACE (ACEmulator), AGPL-3.0-only
@@ -287,6 +302,7 @@ publish = false
 dereth-ac2-convert = { path = "core/ac2-convert" }
 dereth-animation = { path = "core/animation" }
 dereth-art-catalog = { path = "core/art-catalog" }
+dereth-artwork = { path = "core/artwork" }
 dereth-assets = { path = "core/assets" }
 dereth-audio = { path = "core/audio" }
 dereth-builder = { path = "core/builder" }
@@ -464,7 +480,14 @@ cpal = { version = "0.18.2", default-features = false }
 ctrlc = "3.5"
 # The desktop host's pads; no other crate depends on it.
 lyceum-annals = { path = "lyceum/crates/annals" }
+lyceum-dats = { path = "lyceum/crates/dats" }
+lyceum-play = { path = "lyceum/crates/play" }
+lyceum-desk = { path = "lyceum/crates/desk" }
 lyceum-foundry = { path = "lyceum/crates/foundry" }
+lyceum-looks = { path = "lyceum/crates/looks" }
+lyceum-stage = { path = "lyceum/crates/stage" }
+lyceum-widgets = { path = "lyceum/crates/widgets" }
+lyceum-window = { path = "lyceum/crates/window" }
 gilrs = { version = "0.11", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 glam = "0.30"
@@ -476,7 +499,7 @@ gltf = { version = "1.4", default-features = false, features = ["utils", "names"
 png = "0.17"
 # DEFLATE for the data records a server sends compressed (`dereth-dat`): pure Rust, builds for wasm32.
 miniz_oxide = "0.8"
-# Lyceum's panels (`lyceum/editor` only): immediate-mode widgets, docked panels, tables.
+# Lyceum's panels: immediate-mode widgets, and for `lyceum/editor` docked panels and tables.
 egui = { version = "0.36.2", default-features = false }
 egui_dock = { version = "0.21.1", default-features = false }
 egui_extras = { version = "0.36.2", default-features = false }

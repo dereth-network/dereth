@@ -1,0 +1,46 @@
+[package]
+name = "lyceum-dats"
+description = "The data files of a world's months: made from the captures that witness each month, kept once for all months, compared with each other, and read as a month had them."
+version = "0.3.10" # Lyceum's own version, shared by its crates (not the workspace's)
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+autotests = false
+
+[dependencies]
+dereth-primitives.workspace = true
+dereth-dat.workspace = true
+# What a landblock says of its rooms, and which records are of one layout in every month.
+dereth-assets.workspace = true
+# Which land a world is on that has one of its own, and which a built one is.
+dereth-pack.workspace = true
+# What a world brings of its own, made for each month.
+dereth-artwork.workspace = true
+# Puts a month's files together by its recipe.
+dereth-restore.workspace = true
+# Where each capture is had from, and the steps that get it.
+dereth-datfetch = { workspace = true, features = ["files"] }
+# The requests those steps make, over HTTPS.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+# A capture's records read, on several cores.
+rayon.workspace = true
+# The lists of records, which are mostly runs, kept small.
+flate2.workspace = true
+sha2.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+# Data files made up for the tests.
+dereth-dat = { workspace = true, features = ["test-support"] }
+# An archive as its host keeps one.
+dereth-datfetch = { workspace = true, features = ["testing"] }
+zip = { version = "8", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[lints]
+workspace = true
+
+[[test]]
+name = "cpu"
+path = "tests/cpu/main.rs"

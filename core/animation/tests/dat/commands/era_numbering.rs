@@ -105,6 +105,91 @@ fn every_held_capture_keys_its_motion_tables_in_the_numbering_its_human_table_te
     );
 }
 
+/// Every motion table of `s`, by its id.
+fn tables_of(s: &RetailDatStore) -> Vec<(DataId, MotionTable)> {
+    let read = |id| {
+        let b = s.read_typed(DbType::MTable, id).expect("reads");
+        MotionTable::decode_payload_in(s.era_of(id), id, &b).expect("decodes")
+    };
+    s.ids_of(DbType::MTable)
+        .into_iter()
+        .map(|id| (id, read(id)))
+        .collect()
+}
+
+/// A motion table of one numbering goes into the other and back. Everything the February 2005
+/// tables name is in the final numbering too; the end-of-retail tables lose only what names a command
+/// that came later, and say which.
+#[test]
+fn a_motion_table_goes_into_another_days_numbering_and_back() {
+    use CommandNumbering::{Before2015, Final};
+    let old = tables_of(&dereth_dat::testing::open_classic_store_or_fail());
+    assert_eq!(old.len(), 289);
+    let mut moved = 0;
+    for (id, t) in &old {
+        let mut there = t.clone();
+        assert!(numbering::motion_table_between(&mut there, Before2015, Final).is_empty());
+        moved += usize::from(there != *t);
+        assert!(numbering::motion_table_between(&mut there, Final, Before2015).is_empty());
+        assert_eq!(there, *t, "{id:?}");
+    }
+
+    let now = tables_of(&dereth_dat::testing::open_store_or_fail());
+    assert_eq!(now.len(), 436);
+    let (mut lacking, mut changed) = (BTreeMap::<u32, usize>::new(), 0);
+    let mut whole = 0;
+    for (id, t) in &now {
+        let mut there = t.clone();
+        let without = numbering::motion_table_between(&mut there, Final, Before2015);
+        changed += usize::from(there != *t);
+        for full in numbering::full_ids(&there).filter(|&f| f != 0) {
+            assert!(Before2015.holds(full), "{id:?}: {full:#010X}");
+        }
+        assert!(numbering::motion_table_between(&mut there, Before2015, Final).is_empty());
+        assert_eq!(there == *t, without.is_empty(), "{id:?}");
+        whole += usize::from(without.is_empty());
+        for c in without {
+            *lacking.entry(c).or_default() += 1;
+        }
+    }
+    assert_eq!(moved, 14, "February 2005 tables with a number that moved");
+    assert_eq!((changed, whole), (57, 412), "and end-of-retail ones");
+    let named: Vec<_> = lacking
+        .into_iter()
+        .map(|(c, tables)| (MotionCommand(c).name().unwrap_or_default(), tables))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            ("SkillHealOther", 17),
+            ("CombatEat", 15),
+            ("CombatDrink", 15),
+            ("AI_TelegraphCast", 22)
+        ],
+        "the commands the older numbering lacks, and how many tables name each"
+    );
+}
+
+/// No combat table names a command the older numbering lacks: each goes into it and back whole.
+#[test]
+fn an_end_of_retail_combat_table_goes_into_the_older_numbering_and_back() {
+    use CommandNumbering::{Before2015, Final};
+    let s = dereth_dat::testing::open_store_or_fail();
+    let ids = s.ids_of(DbType::CombatTable);
+    let mut changed = 0;
+    for id in &ids {
+        let b = s.read_typed(DbType::CombatTable, *id).expect("reads");
+        let t = CombatManeuverTable::decode_payload_in(s.era_of(*id), *id, &b).expect("decodes");
+        let mut there = t.clone();
+        let without = numbering::combat_maneuver_table_between(&mut there, Final, Before2015);
+        assert!(without.is_empty(), "{id:?}: {without:X?}");
+        changed += usize::from(there != t);
+        numbering::combat_maneuver_table_between(&mut there, Before2015, Final);
+        assert_eq!(there, t, "{id:?}");
+    }
+    assert!(changed > 0, "{} combat tables", ids.len());
+}
+
 /// The links out of `NonCombat`'s `Ready` in the human table, by destination, with the first
 /// animation each plays.
 fn ready_links(t: &MotionTable) -> BTreeMap<u32, u32> {

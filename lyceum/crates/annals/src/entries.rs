@@ -250,7 +250,7 @@ impl<'a, R: Read> Entries<'a, R> {
             // A thing that isn't there is something to say where others name one.
             let sort = self.words.sort(self.read, self.spot(t, name), row);
             if matches!(sort, Sort::Thing) {
-                "nothing".clone_into(&mut out.main);
+                "none".clone_into(&mut out.main);
             }
             return;
         };
@@ -466,14 +466,14 @@ impl<'a, R: Read> Entries<'a, R> {
         after: usize,
         row: Row<'_, 'v>,
     ) -> Result<toml::Value, String> {
-        let first = text.split_whitespace().next().ok_or("nothing was typed")?;
+        let first = text.split_whitespace().next().ok_or("nothing entered")?;
         let (sort, rest) = match self.begins(text) {
             Some((sort, end)) => (Some(sort), &text[end..]),
             None if self.habit.first => {
                 let near = self.sorts().map(|(_, e)| e.near(first)).unwrap_or_default();
                 return Err(match near[..] {
-                    [] => format!("no entry begins with {first}"),
-                    [near, ..] => format!("no entry begins with {first}: do you mean {near}?"),
+                    [] => format!("no entry starts with {first}"),
+                    [near, ..] => format!("no entry starts with {first}. Did you mean {near}?"),
                 });
             }
             None => (self.implied(list, after), text),
@@ -490,9 +490,25 @@ impl<'a, R: Read> Entries<'a, R> {
             return Ok(self.written(t, list));
         }
         // What it is about may have commas in it.
-        let cuts = rest.match_indices(',').map(|(i, _)| i).rev();
+        let cuts = rest.match_indices(',').map(|(i, _)| i);
+        let first = cuts.clone().next();
+        let mut cuts: Vec<usize> = cuts.rev().collect();
+        cuts.insert(0, rest.len());
+        if let (Some(first), [name]) = (first, main) {
+            // Any text can be the name of a quest: without one of that name it ends at the comma.
+            let of = kept(&toml::Value::Table(start.clone()));
+            let spot = Val::read(&of).table().map(|t| self.spot(t, name));
+            if spot.is_some_and(|s| self.words.takes_any(self.read, s, row)) {
+                let is = |cut: &usize| {
+                    let about = rest[..*cut].trim();
+                    spot.is_some_and(|s| self.words.is_there(self.read, s, about, row))
+                };
+                cuts.retain(is);
+                cuts.push(first);
+            }
+        }
         let mut wrong = None;
-        for cut in std::iter::once(rest.len()).chain(cuts).chain(nothing) {
+        for cut in cuts.into_iter().chain(nothing) {
             let (about, more) = rest.split_at(cut);
             match self.made(start.clone(), main, about.trim(), more, row) {
                 Ok(t) => return Ok(self.written(t, list)),
@@ -523,7 +539,7 @@ impl<'a, R: Read> Entries<'a, R> {
         let sort = sort.or_else(|| self.implied(list, after));
         if sort.is_none() && self.habit.first {
             let words = self.sorts_said(3).join(", ");
-            return Err(format!("say first what it is: {words}, or another"));
+            return Err(format!("start with a type: {words}, or another"));
         }
         let mut t = self.start(sort.as_ref(), list);
         // What it is about first: what the others may be can be up to that.
@@ -644,12 +660,12 @@ impl<'a, R: Read> Entries<'a, R> {
             };
             let value = match text[end..].trim() {
                 "" if part.of == Type::YesNo => "yes",
-                "" => return Err(format!("there is no value after {text}")),
+                "" => return Err(format!("{text} needs a value")),
                 value => value,
             };
             return self.with(t, part.name, value, row);
         }
-        Err(format!("an entry has no part called {text}"))
+        Err(format!("an entry has no field called {text}"))
     }
 
     /// `t` as the list writes its entries: one that is its one part alone, where they are.

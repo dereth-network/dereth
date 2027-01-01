@@ -1307,6 +1307,10 @@ pub struct Schema {
     /// By enum name (`WeenieType`, `EmoteCategory`, `EmoteType`, ...), each value's name.
     #[serde(default)]
     pub enums: BTreeMap<String, BTreeMap<u32, String>>,
+    /// By enum name, what a person calls its values, where that is more than their names; none from
+    /// a server too old to say.
+    #[serde(default)]
+    pub words: BTreeMap<String, BTreeMap<u32, String>>,
     /// The kinds of row a world repository holds, as the server describes them
     /// ([`crate::repo::RowSchema`]); `None` from a server too old to say.
     #[serde(default)]
@@ -1315,6 +1319,14 @@ pub struct Schema {
     /// ([`crate::rules::RulesVocabulary`]); `None` from a server too old to say.
     #[serde(default)]
     pub rules: Option<serde_json::Value>,
+    /// What the server makes of a spell's page that has nothing over 2
+    /// ([`lyceum_annals::schema::Pages`]); null from a server too old to say.
+    #[serde(default)]
+    pub spell_pages: serde_json::Value,
+    /// What the numbers of each kind's rows are of, as the server describes it
+    /// ([`lyceum_annals::meaning`]); null from a server too old to say.
+    #[serde(default)]
+    pub meanings: serde_json::Value,
 }
 
 impl Schema {
@@ -1350,6 +1362,13 @@ impl Schema {
     #[must_use]
     pub fn value(&self, name: &str, v: u32) -> Option<&str> {
         self.enums.get(name)?.get(&v).map(String::as_str)
+    }
+
+    /// What a person calls each value of enum `name`, by its number; none when the schema has no
+    /// words for it.
+    pub fn words(&self, name: &str) -> impl Iterator<Item = (u32, &str)> {
+        let all = self.words.get(name).into_iter().flatten();
+        all.map(|(n, w)| (*n, w.as_str()))
     }
 }
 

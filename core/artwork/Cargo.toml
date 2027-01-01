@@ -1,0 +1,35 @@
+[package]
+name = "dereth-artwork"
+description = "The records of the client's files a world brings of its own: pictures, textures, palettes, clothing, models and dungeon pieces, read from a pack's rows, numbered, and made in the layout of an era's files."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+autotests = false
+
+[dependencies]
+# The collision trees a new model or room needs.
+dereth-builder.workspace = true
+# A world's files as its sources write them: symbols, the lockfile, errors with their place.
+dereth-pack.workspace = true
+dereth-dat.workspace = true
+dereth-primitives.workspace = true
+# Every record's decoder, and the encoders of the records a pack makes.
+dereth-assets.workspace = true
+# A static glTF scene, read by the world builders' shared reader.
+dereth-gltf.workspace = true
+glam.workspace = true
+# The pictures.
+png.workspace = true
+serde.workspace = true
+# What names a world's records as they are now.
+sha2.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true
+
+[[test]]
+name = "cpu"
+path = "tests/cpu/main.rs"

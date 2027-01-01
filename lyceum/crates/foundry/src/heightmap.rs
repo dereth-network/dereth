@@ -197,16 +197,17 @@ fn decode(bytes: &[u8], kind: Kind, width: u32, height: u32) -> Result<Vec<u8>, 
     let mut d = png::Decoder::new(bytes);
     d.set_transformations(png::Transformations::IDENTITY);
     let mut reader = d.read_info().map_err(|e| format!("{what}: {e}"))?;
+    // Before there is room made for it: a small file can say any size.
+    let (w, h) = (reader.info().width, reader.info().height);
+    if (w, h) != (width, height) {
+        return Err(format!(
+            "{what} is {w} by {h} pixels; the range's is {width} by {height}"
+        ));
+    }
     let mut buf = vec![0; reader.output_buffer_size()];
     let frame = reader
         .next_frame(&mut buf)
         .map_err(|e| format!("{what}: {e}"))?;
-    if (frame.width, frame.height) != (width, height) {
-        return Err(format!(
-            "{what} is {} by {} pixels; the range's is {width} by {height}",
-            frame.width, frame.height
-        ));
-    }
     let depth = frame.bit_depth as u8;
     let channels = match (frame.color_type, kind) {
         (png::ColorType::Grayscale, _) => 1,
@@ -322,5 +323,22 @@ impl Session {
         } else {
             self.apply_as(&op, "heightmap", &name).map(|a| (a, 0))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Behaviour: none (tooling: the world editor's heightmap images)
+    use super::*;
+
+    #[test]
+    fn an_image_that_says_it_is_huge_is_refused_by_its_size() {
+        let mut huge = Vec::new();
+        let e = png::Encoder::new(&mut huge, 100_000, 100_000);
+        let mut w = e.write_header().unwrap();
+        w.write_chunk(png::chunk::IDAT, &[]).unwrap();
+        drop(w);
+        let why = decode(&huge, Kind::Heights, 9, 9).unwrap_err();
+        assert!(why.contains("is 100000 by 100000 pixels"), "{why}");
     }
 }

@@ -14,7 +14,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
-use crate::DatKind;
+use crate::{ContainerEra, DatFile, DatKind};
 
 /// One of the four retail data files, by the name it has on disk. They order as [`ModernDat::ALL`]
 /// lists them, so a map keyed by the file walks them in the order the client opens them.
@@ -108,6 +108,49 @@ pub fn holds_classic_dats(dir: &Path) -> bool {
 #[must_use]
 pub fn holds_modern_dats(dir: &Path) -> bool {
     ModernDat::Portal.in_dir(dir).is_file()
+}
+
+/// Which data files a set's are, by the highest iteration of each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PairIterations {
+    pub portal: u32,
+    pub cell: u32,
+    /// That of the language file: a set that has none, and whoever asks for a set without a word of
+    /// it, name none.
+    pub local: Option<u32>,
+}
+
+impl PairIterations {
+    /// Whether a set of these is the one `asked` for. Any language file will do for whoever names
+    /// none.
+    #[must_use]
+    pub fn serves(self, asked: Self) -> bool {
+        let both = (self.portal, self.cell) == (asked.portal, asked.cell);
+        both && (asked.local.is_none() || asked.local == self.local)
+    }
+}
+
+/// The sets in `dir`, which may hold one of each era beside the other.
+#[must_use]
+pub fn pairs_in(dir: &Path) -> Vec<(ContainerEra, PairIterations)> {
+    let read = |path: PathBuf| Some(DatFile::read_iterations(&path).ok()?.highest);
+    let modern = || {
+        Some(PairIterations {
+            portal: read(ModernDat::Portal.in_dir(dir))?,
+            cell: read(ModernDat::Cell.in_dir(dir))?,
+            local: read(ModernDat::Local.in_dir(dir)),
+        })
+    };
+    let classic = || {
+        Some(PairIterations {
+            portal: read(ClassicDat::Portal.in_dir(dir))?,
+            cell: read(ClassicDat::Cell.in_dir(dir))?,
+            local: None,
+        })
+    };
+    let modern = modern().map(|i| (ContainerEra::Modern, i));
+    let classic = classic().map(|i| (ContainerEra::Classic, i));
+    modern.into_iter().chain(classic).collect()
 }
 
 /// A directory [`locate_modern_dats`] found `client_portal.dat` in.

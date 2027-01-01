@@ -125,7 +125,7 @@ pub fn shape(read: &impl Read, c: &Changed) -> Vec<Shape> {
         match (table, was, now) {
             (Some(t), Some(_), None) => moved.entry(t).or_default().0.push(*name),
             (Some(t), None, Some(_)) => moved.entry(t).or_default().1.push(*name),
-            (_, a, b) => out.push(one(read, *name, (*a, *b))),
+            (_, a, b) => out.push(one(read, read.kind_of(c.item), *name, (*a, *b))),
         }
     }
     for (lost, got) in moved.into_values() {
@@ -140,11 +140,12 @@ pub fn shape(read: &impl Read, c: &Changed) -> Vec<Shape> {
     out
 }
 
-/// How one field changed.
-fn one(read: &impl Read, field: NameId, (was, now): Pair) -> Shape {
+/// How one field of a thing of `kind` changed.
+fn one(read: &impl Read, kind: u8, field: NameId, (was, now): Pair) -> Shape {
+    let whole = read.annals().schema.is_one(kind, read.name(field));
     let list = |v: Option<ValueId>| {
         v.map(|v| read.value(v))
-            .filter(|v| matches!(v, Val::List(_)))
+            .filter(|v| matches!(v, Val::List(_)) && !whole)
             .map(entries)
     };
     match (list(was), list(now), was, now) {
@@ -159,7 +160,16 @@ fn one(read: &impl Read, field: NameId, (was, now): Pair) -> Shape {
     }
 }
 
-/// The entries that differ, in the order of what they say.
+/// The entries `all`, some of a list, so that they are the same ones wherever they stood in it.
+/// Plain values stay in their order, by which whoever knows the list knows them.
+pub(crate) fn settled(mut all: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+    if all.iter().any(|e| Val::read(e).table().is_some()) {
+        all.sort_unstable();
+    }
+    all
+}
+
+/// The entries that differ.
 fn between(field: NameId, was: &[&[u8]], now: &[&[u8]]) -> Shape {
     let (mut put, mut took) = (Vec::new(), Vec::new());
     for h in difference(was, now) {
@@ -169,13 +179,12 @@ fn between(field: NameId, was: &[&[u8]], now: &[&[u8]]) -> Shape {
     // One that only moved is neither.
     took.retain(|e| match put.iter().position(|p| p == e) {
         Some(i) => {
-            put.swap_remove(i);
+            put.remove(i);
             false
         }
         None => true,
     });
-    put.sort_unstable();
-    took.sort_unstable();
+    let (put, took) = (settled(put), settled(took));
     if put.is_empty() && took.is_empty() {
         return Shape::Other(field);
     }

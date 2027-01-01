@@ -337,7 +337,7 @@ A development build (one release packaging didn't make) uses the newest `empyrea
 release. `cargo run -- --downloads` makes it download the programs as a release does.
 
 New Dereth (its era for a hosted or added world, the Library's New Dereth data set, and its world
-under Lyceum's **Server Worlds**) is offered in every build; starting the launcher with
+under Lyceum's **Official Worlds**) is offered in every build; starting the launcher with
 `DERETH_NEW_DERETH=0` hides it. A world that plays New Dereth already keeps playing it, on the data
 set built for it.
 
@@ -434,7 +434,12 @@ from a folder is remembered, so **Start** can run it again.
 
 Lyceum's page lists **Your Worlds** (in the Lyceum folder in your Documents; **Open Folder** shows
 it) and **Other Worlds** (others Lyceum or the launcher opened). A world in an older format gets
-**Upgrade**, which brings it up to date and keeps a backup.
+**Upgrade**, which brings it up to date and keeps a backup. Each world has the ways to edit it:
+
+- **Edit Content** opens its creatures, items, quests and where they are, month by month
+  (`lyceum-editor --months`). A world without months or updates of its own doesn't have it.
+- **Edit Land & Dungeons** opens its land, buildings and dungeons. Dereth's months, and worlds that
+  start from one, are on the game's own land and don't have it.
 
 Opening a row shows the world's era, when it was last saved, and what it changes (landblocks,
 statics, buildings, dungeons, rooms, spawns, weenies, textures and models). Then:
@@ -445,11 +450,20 @@ statics, buildings, dungeons, rooms, spawns, weenies, textures and models). Then
 - **Delete** asks to confirm, then deletes the world's folder. It waits until Lyceum is closed. The
   worlds it was published to keep playing it.
 
-**New World** asks for a name, a folder and an era (End of Retail or Infiltration), makes an empty
-world and opens the editor on it. **Open World** opens any world by its folder.
+**New World** asks for a name, a folder and what the world starts from, makes it and opens it:
 
-**Server Worlds** lists the server worlds you can fetch, such as New Dereth. **Fetch** downloads the
-world's newest version from its public repository into your Lyceum folder and opens it, with no
+- **A Month of Dereth:** the game as it was in the month you choose. The world holds only your own
+  changes and reads the rest from Dereth's files in the Library (`worlds/releases`), which the form
+  offers to download (`lyceum new --from`). Those files stay as long as they are needed; an update
+  puts a newer release beside them.
+- **New Dereth:** a copy of the official New Dereth.
+- **Empty World:** End of Retail's or Infiltration's land, with nothing of yours on it yet.
+
+**Open World** opens any world by its folder.
+
+**Official Worlds** lists Dereth and New Dereth. **Download** on Dereth puts its newest release in the
+Library, where **Edit Content** opens it; **Make Your Own** copies all of its months into a world of
+yours. **Download** on New Dereth fetches that world's newest version from its public repository into your Lyceum folder and opens it, with no
 git needed. A fetched world gets **Update**, which brings it to the newest version. It refuses,
 naming the files, while you have changed any, so an update never throws away your own edits.
 For now both take the repository's main branch; once a world's repository publishes releases, they

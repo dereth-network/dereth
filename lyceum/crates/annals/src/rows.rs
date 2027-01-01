@@ -296,7 +296,8 @@ impl<'a> Rows<'a> {
         match (at, row) {
             (Some(i), Some(row)) => {
                 let t = rows_of(&mut self.doc, kind)?.get_mut(i);
-                let t = t.ok_or_else(|| format!("the row of {item} isn't where it was read"))?;
+                let t =
+                    t.ok_or_else(|| format!("the row of {item} has moved since it was read"))?;
                 update_row(t, row, described);
             }
             (None, Some(row)) => {
@@ -648,11 +649,11 @@ fn update_row(t: &mut toml_edit::Table, row: &toml::Table, described: &J) {
 pub fn file_of(schema: &Schema, kind: &str, row: &toml::Table) -> Result<String, String> {
     let k = schema
         .named(kind)
-        .ok_or_else(|| format!("no kind of row is called {kind}"))?;
+        .ok_or_else(|| format!("there's no kind of row called {kind}"))?;
     let file = item_from(&k.file, row)?;
     match file.split('/').all(is_plain_name) {
         true => Ok(file),
-        false => Err(format!("{file:?} can't be the name of a file")),
+        false => Err(format!("{file:?} isn't a valid file name")),
     }
 }
 

@@ -10,6 +10,9 @@
 //! turns by itself until it is dragged; the wheel brings it nearer, and a double-click frames it
 //! again.
 //!
+//! It stands and moves by its motion table; beside it are the stance and the motion to choose
+//! ([`super::motions`]).
+//!
 //! The Clothing look picker lists the clothing tables that dress the weenie's setup, each drawn on
 //! it and named by the weenies dressed in it; a clothing look is shown by that name and its id.
 //! The Color scheme picker lists the clothing look's schemes, each by the server's name with the
@@ -20,7 +23,10 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{mpsc, Arc};
 
+use dereth_animation::data::AnimAssets as _;
 use dereth_animation::parts::ObjDesc;
+use dereth_animation::MotionCommand;
+use dereth_assets::motion::ClothingTable;
 use dereth_client_contract::overlay::PreviewSpace;
 use dereth_client_shell::gpu::Renderer;
 use dereth_primitives::{DataId, Vec3};
@@ -29,14 +35,23 @@ use lyceum_foundry::content::{PropertyKind, SqlDoc};
 use lyceum_foundry::dresser::{Answer, Missing, Question, Reply};
 use lyceum_foundry::edit::Weenie;
 use lyceum_foundry::looks::plain;
+use lyceum_foundry::symbol::Kind;
+pub use lyceum_looks::drawer::framing;
+use lyceum_looks::dress::look_key;
+/// What the preview draws: a setup dressed in a description, at a size.
+pub use lyceum_looks::dress::Body as Drawn;
 
 use super::form::FormEdit;
+use super::motions::{Ask, Stands};
 use super::{EditorApp, UiAction};
 use crate::gui::PreviewPaint;
 use crate::look::{self, ClothingIndex, DatFiles, SqlProps};
 
 /// The editor's own preview space.
 pub const SPACE: PreviewSpace = PreviewSpace::Tool;
+
+/// The data id property of a weenie's motion table.
+const MOTION_TABLE: u32 = 2;
 
 /// The preview's side in the editor's head, in points.
 pub const SIDE: f32 = 120.0;
@@ -51,9 +66,9 @@ const ZOOM: (f32, f32) = (0.5, 4.0);
 
 /// The pickers' popouts: their width, a clothing look's cell and its picture, a button's size.
 const POPOUT_WIDTH: f32 = 430.0;
-const CLOTHING_CELL: egui::Vec2 = egui::vec2(78.0, 76.0);
+pub(super) const CLOTHING_CELL: egui::Vec2 = egui::vec2(78.0, 76.0);
 const BUTTON: egui::Vec2 = egui::vec2(190.0, 38.0);
-const GRID_HEIGHT: f32 = 330.0;
+pub(super) const GRID_HEIGHT: f32 = 330.0;
 
 /// A swatch's side, and the width of a scheme's name in its picker, in points.
 const SWATCH: f32 = 12.0;
@@ -62,14 +77,6 @@ const SCHEME_NAME: f32 = 170.0;
 /// A create list row's color scheme dropdown and shade slider, in points wide.
 const ROW_SCHEME: f32 = 110.0;
 const ROW_SHADE: f32 = 70.0;
-
-/// What the preview draws: a setup dressed in a description, at a size.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Drawn {
-    pub setup: DataId,
-    pub objdesc: ObjDesc,
-    pub scale: f32,
-}
 
 /// What a look is: its description, the color scheme its clothing look is in, and the server's
 /// answer it is from, where one came.
@@ -109,10 +116,11 @@ type Memo = (
     Option<Drawn>,
 );
 
-/// The preview's and the pickers' state.
-pub struct Appearance {
-    /// The look asked of the preview this frame, and the one in its space (with the files'
-    /// generation it was built from, and where it is framed: the point looked at and the reach).
+/// One object looked at as it turns.
+#[derive(Debug)]
+pub struct Preview {
+    /// The look asked of it this frame, and the one in its space (with the files' generation it
+    /// was built from, and where it is framed: the point looked at and the reach).
     pub want: Option<Drawn>,
     built: Option<(Drawn, u64, Vec3, f32)>,
     /// A look whose object would not build, not tried again until the look changes.
@@ -121,15 +129,101 @@ pub struct Appearance {
     pub heading: f32,
     pub turning: bool,
     pub zoom: f32,
+    /// Where it was drawn last.
+    pub rect: Option<egui::Rect>,
+    /// How many times its object was built.
+    pub builds: u64,
+    /// What its body is asked to do next, how it stands, and whether it had no way to the last
+    /// thing asked.
+    pub ask: Option<Ask>,
+    pub stands: Option<Stands>,
+    pub refused: bool,
+    last_time: Option<f64>,
+}
+
+impl Default for Preview {
+    fn default() -> Self {
+        Self {
+            want: None,
+            built: None,
+            failed: None,
+            heading: 0.0,
+            turning: true,
+            zoom: 1.0,
+            rect: None,
+            builds: 0,
+            ask: None,
+            stands: None,
+            refused: false,
+            last_time: None,
+        }
+    }
+}
+
+impl Preview {
+    /// The look in its space now.
+    #[must_use]
+    pub fn drawn(&self) -> Option<&Drawn> {
+        self.built.as_ref().map(|b| &b.0)
+    }
+
+    /// Draw it, `side` points square, as preview space `space` shows it: turning by itself,
+    /// turned by a drag, brought nearer by the wheel, framed again by a double-click.
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        side: f32,
+        space: PreviewSpace,
+        drawn: Option<Drawn>,
+        about: &str,
+    ) {
+        let (rect, r) =
+            ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click_and_drag());
+        ui.painter().rect_filled(rect, 0.0, egui::Color32::BLACK);
+        if drawn.is_some() {
+            ui.painter().add(egui::PaintCallback {
+                rect,
+                callback: Arc::new(PreviewPaint(space)),
+            });
+        }
+        if r.dragged() {
+            self.heading = (self.heading + r.drag_delta().x * DRAG_TURN).rem_euclid(360.0);
+            self.turning = false;
+        }
+        if r.double_clicked() {
+            self.zoom = 1.0;
+            self.turning = true;
+        }
+        if r.hovered() {
+            let notches: f32 = ui.input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::MouseWheel { delta, .. } => Some(delta.y),
+                        _ => None,
+                    })
+                    .sum()
+            });
+            if notches != 0.0 {
+                self.zoom = (self.zoom * dereth_primitives::num::math::powf(ZOOM_STEP, notches))
+                    .clamp(ZOOM.0, ZOOM.1);
+            }
+        }
+        r.on_hover_text(about);
+        self.want = drawn;
+        self.rect = Some(rect);
+    }
+}
+
+/// The preview's and the pickers' state.
+pub struct Appearance {
+    /// The weenie's look.
+    pub preview: Preview,
     /// The shade being dragged on its slider, before it is let go: the preview follows it.
     pub shade_held: Option<(Weenie, f64)>,
     /// A create list row's shade being dragged the same way: the weenie, the row's place in its
     /// create list, and the shade.
     pub row_shade_held: Option<(Weenie, usize, f64)>,
-    /// Where the preview was drawn last.
-    pub rect: Option<egui::Rect>,
-    /// How many times the preview's object was built.
-    pub builds: u64,
     memo: Option<Memo>,
     /// The look drawn last and whose it is, which stays until the server's tools have said what
     /// it is now; and the names of what it wears, the same way.
@@ -139,7 +233,6 @@ pub struct Appearance {
     index: Index,
     names: Option<(usize, BTreeMap<u32, Vec<String>>)>,
     pictures: HashMap<u64, egui::TextureHandle>,
-    last_time: Option<f64>,
     /// The picker open, what is typed in its search, and whether it was just opened.
     pub open: Option<LookPicker>,
     pub search: String,
@@ -149,21 +242,20 @@ pub struct Appearance {
     pub buttons: Vec<(LookPicker, egui::Rect)>,
     pub slider: Option<egui::Rect>,
     pub cells: Vec<(u32, egui::Rect)>,
+    /// The stance's and the motion's buttons beside the preview, Rest, and each row in view
+    /// of the one open.
+    pub stance_button: Option<egui::Rect>,
+    pub motion_button: Option<egui::Rect>,
+    pub rest_button: Option<egui::Rect>,
+    pub motion_rows: Vec<(MotionCommand, egui::Rect)>,
 }
 
 impl Default for Appearance {
     fn default() -> Self {
         Self {
-            want: None,
-            built: None,
-            failed: None,
-            heading: 0.0,
-            turning: true,
-            zoom: 1.0,
+            preview: Preview::default(),
             shade_held: None,
             row_shade_held: None,
-            rect: None,
-            builds: 0,
             memo: None,
             last: None,
             wears: None,
@@ -171,13 +263,16 @@ impl Default for Appearance {
             index: Index::Unread,
             names: None,
             pictures: HashMap::new(),
-            last_time: None,
             open: None,
             search: String::new(),
             just_opened: false,
             buttons: Vec::new(),
             slider: None,
             cells: Vec::new(),
+            stance_button: None,
+            motion_button: None,
+            rest_button: None,
+            motion_rows: Vec::new(),
         }
     }
 }
@@ -185,10 +280,7 @@ impl Default for Appearance {
 impl std::fmt::Debug for Appearance {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Appearance")
-            .field("built", &self.built.as_ref().map(|b| b.0.setup))
-            .field("heading", &self.heading)
-            .field("zoom", &self.zoom)
-            .field("builds", &self.builds)
+            .field("preview", &self.preview)
             .finish_non_exhaustive()
     }
 }
@@ -199,13 +291,11 @@ impl Appearance {
         self.buttons.clear();
         self.slider = None;
         self.cells.clear();
-        self.rect = None;
-    }
-
-    /// The look in the preview's space now.
-    #[must_use]
-    pub fn drawn(&self) -> Option<&Drawn> {
-        self.built.as_ref().map(|b| &b.0)
+        self.stance_button = None;
+        self.motion_button = None;
+        self.rest_button = None;
+        self.motion_rows.clear();
+        self.preview.rect = None;
     }
 
     /// The button of picker `p`, as drawn last.
@@ -215,53 +305,8 @@ impl Appearance {
     }
 }
 
-/// Where a body of box `(min, max)` is looked at as it turns about its own upright: a point on that
-/// upright halfway up the box, and how far about it the view reaches: half its height or how far
-/// it reaches from its upright at any turn, whichever is more, and a margin.
-#[must_use]
-pub fn framing(min: Vec3, max: Vec3) -> (Vec3, f32) {
-    const MARGIN: f32 = 1.1;
-    let across = dereth_primitives::num::math::hypotf(
-        min.x.abs().max(max.x.abs()),
-        min.y.abs().max(max.y.abs()),
-    );
-    let half = (max.z - min.z) * 0.5;
-    (
-        Vec3::new(0.0, 0.0, (min.z + max.z) * 0.5),
-        (across.max(half) * MARGIN).max(0.1),
-    )
-}
-
-/// A key naming a picture of `setup` dressed in `od`, the same from one run to the next.
-fn look_key(setup: DataId, od: &ObjDesc) -> u64 {
-    let mut h: u64 = 0xCBF2_9CE4_8422_2325;
-    let mut eat = |v: u32| {
-        for b in v.to_le_bytes() {
-            h ^= u64::from(b);
-            h = h.wrapping_mul(0x0000_0100_0000_01B3);
-        }
-    };
-    eat(setup.0);
-    eat(od.palette_id.0);
-    for p in &od.part_changes {
-        eat(p.part_index);
-        eat(p.part_id.0);
-    }
-    for t in &od.texture_changes {
-        eat(t.part_index);
-        eat(t.old_texture.0);
-        eat(t.new_texture.0);
-    }
-    for s in &od.subpalettes {
-        eat(s.palette_set.0);
-        eat(s.offset);
-        eat(s.length);
-    }
-    h
-}
-
 /// A row of swatches, one for each color.
-fn swatches(ui: &mut egui::Ui, colors: &[[u8; 3]]) {
+pub(super) fn swatches(ui: &mut egui::Ui, colors: &[[u8; 3]]) {
     for [r, g, b] in colors {
         let (rect, _) = ui.allocate_exact_size(egui::vec2(SWATCH, SWATCH), egui::Sense::hover());
         ui.painter()
@@ -277,7 +322,7 @@ fn swatches(ui: &mut egui::Ui, colors: &[[u8; 3]]) {
 
 /// The name a clothing look is known by: the name most of its weenies have, and how many other
 /// names they have.
-fn label_of(names: &[String]) -> Option<String> {
+pub(super) fn label_of(names: &[String]) -> Option<String> {
     match names {
         [] => None,
         [one] => Some(one.clone()),
@@ -296,7 +341,7 @@ fn clothing_words(names: &[String], id: u32) -> String {
 }
 
 /// What a clothing look's tooltip says: the first few weenies dressed in it, and its id.
-fn clothing_about(names: Option<&[String]>, id: u32, t: &crate::text::Table) -> String {
+pub(super) fn clothing_about(names: Option<&[String]>, id: u32, t: &crate::text::Table) -> String {
     format!(
         "{}\n{}",
         names.filter(|n| !n.is_empty()).map_or_else(
@@ -312,10 +357,31 @@ impl EditorApp {
     /// or when nothing writes it.
     fn look_text(&mut self, w: &Weenie) -> Option<String> {
         match (self.session.weenie_file(w), w) {
-            (Some((f, _)), _) => self.session.sql_text(&f),
+            (Some((f, _)), _) => {
+                let text = self.session.sql_text(&f)?;
+                // What it says of a pack's own clothing, by its number.
+                let pack = self.pack_of(&f);
+                Some(self.session.numbered(&pack, &text).into_owned())
+            }
             (None, Weenie::Class(c)) => self.server_class(*c).flatten(),
             (None, Weenie::Symbol(_)) => None,
         }
+    }
+
+    /// The name of the pack file `f` is in.
+    fn pack_of(&self, f: &std::path::Path) -> String {
+        let packs = self.session.packs();
+        let of = packs.iter().find(|p| f.starts_with(&p.dir));
+        of.unwrap_or(&packs[self.session.target()]).name.clone()
+    }
+
+    /// The clothing table `doc`, of weenie `w`, names, by its number.
+    fn clothing_base(&self, w: &Weenie, doc: &SqlDoc) -> Option<u32> {
+        let v = doc.property(PropertyKind::DataId, rules::id::CLOTHING_BASE)?;
+        let v = lyceum_foundry::content::bare(&v);
+        let file = self.session.weenie_file(w).map(|(f, _)| f);
+        let pack = self.pack_of(&file.unwrap_or_default());
+        lyceum_foundry::sql_ids::number(&self.session.numbered(&pack, &v))
     }
 
     /// The files the looks are read from: the world's, read again when they are.
@@ -439,6 +505,7 @@ impl EditorApp {
         } else {
             (Vec::new(), 0)
         };
+        let own = SqlProps(&doc).data_id(MOTION_TABLE);
         let setup = l.setup;
         let q = Question { look: l, wields };
         let drawn = match setup {
@@ -448,6 +515,10 @@ impl EditorApp {
                     let last = self.appearance.last.as_ref();
                     return last.filter(|(of, _)| of == w).and_then(|(_, d)| d.clone());
                 };
+                let motions = own.map(DataId).or_else(|| {
+                    let setup = self.core.anim_assets.setup(DataId(setup))?;
+                    setup.default_motion_table
+                });
                 #[allow(clippy::cast_possible_truncation)] // a size
                 let scale = SqlProps(&doc)
                     .float(rules::id::DEFAULT_SCALE)
@@ -456,6 +527,7 @@ impl EditorApp {
                     setup: DataId(setup),
                     objdesc: is.objdesc,
                     scale,
+                    motions,
                 })
             }
         };
@@ -476,59 +548,32 @@ impl EditorApp {
             return;
         }
         let t = self.text.table();
-        let (rect, r) =
-            ui.allocate_exact_size(egui::vec2(SIDE, SIDE), egui::Sense::click_and_drag());
-        ui.painter().rect_filled(rect, 0.0, egui::Color32::BLACK);
-        if drawn.is_some() {
-            ui.painter().add(egui::PaintCallback {
-                rect,
-                callback: Arc::new(PreviewPaint(SPACE)),
-            });
-        }
-        let a = &mut self.appearance;
-        if r.dragged() {
-            a.heading = (a.heading + r.drag_delta().x * DRAG_TURN).rem_euclid(360.0);
-            a.turning = false;
-        }
-        if r.double_clicked() {
-            a.zoom = 1.0;
-            a.turning = true;
-        }
-        if r.hovered() {
-            let notches: f32 = ui.input(|i| {
-                i.events
-                    .iter()
-                    .filter_map(|e| match e {
-                        egui::Event::MouseWheel { delta, .. } => Some(delta.y),
-                        _ => None,
-                    })
-                    .sum()
-            });
-            if notches != 0.0 {
-                a.zoom = (a.zoom * dereth_primitives::num::math::powf(ZOOM_STEP, notches))
-                    .clamp(ZOOM.0, ZOOM.1);
-            }
-        }
-        r.on_hover_text(t.get("appearance.turn"));
-        a.want = drawn;
-        a.rect = Some(rect);
+        let about = t.get("appearance.turn").to_owned();
+        let preview = &mut self.appearance.preview;
+        preview.show(ui, SIDE, SPACE, drawn, &about);
     }
 
-    /// The look asked of the preview this frame put in its space: built again when it changed,
+    /// The looks asked of the previews this frame put in their spaces.
+    pub(super) fn appearance_frame(&mut self) {
+        let mut own = std::mem::take(&mut self.appearance.preview);
+        self.preview_step(&mut own, SPACE);
+        self.appearance.preview = own;
+        let mut clothing = std::mem::take(&mut self.tables.clothing.preview);
+        self.preview_step(&mut clothing, super::clothing_page::SPACE);
+        self.tables.clothing.preview = clothing;
+    }
+
+    /// The look asked of preview `a` this frame put in `space`: built again when it changed,
     /// turned, framed, and its animation and effects run on. Outside the frame's drawing, as
     /// building an object needs the device.
-    pub(super) fn appearance_frame(&mut self) {
+    fn preview_step(&mut self, a: &mut Preview, id: PreviewSpace) {
         let now = self.core.timer.elapsed_time();
         #[allow(clippy::cast_possible_truncation)] // a frame's seconds
-        let dt = self
-            .appearance
-            .last_time
-            .map_or(0.0, |t| (now - t).clamp(0.0, 0.25)) as f32;
-        self.appearance.last_time = Some(now);
-        let Some(want) = self.appearance.want.take() else {
+        let dt = a.last_time.map_or(0.0, |t| (now - t).clamp(0.0, 0.25)) as f32;
+        a.last_time = Some(now);
+        let Some(want) = a.want.take() else {
             return;
         };
-        let a = &mut self.appearance;
         if a.turning {
             a.heading = (a.heading + TURN_RATE * dt).rem_euclid(360.0);
         }
@@ -539,9 +584,9 @@ impl EditorApp {
         let Some(r) = self.core.present.as_any_mut().downcast_mut::<Renderer>() else {
             return;
         };
-        if r.ensure_preview(SPACE, &assets) {
-            self.appearance.built = None;
-            if let Some(space) = r.preview_mut(SPACE) {
+        if r.ensure_preview(id, &assets) {
+            a.built = None;
+            if let Some(space) = r.preview_mut(id) {
                 space.set_light(
                     dereth_world_render::lighting::LightType::Directional,
                     crate::thumbs::LIGHT,
@@ -550,13 +595,11 @@ impl EditorApp {
                 space.mode.set_fov(crate::thumbs::FOV);
             }
         }
-        let fresh = self
-            .appearance
+        let fresh = a
             .built
             .as_ref()
             .is_none_or(|(d, g, ..)| *d != want || *g != generation);
-        let failed = self
-            .appearance
+        let failed = a
             .failed
             .as_ref()
             .is_some_and(|(d, g)| *d == want && *g == generation);
@@ -564,13 +607,15 @@ impl EditorApp {
             return;
         }
         if fresh {
-            self.appearance.built = None;
-            if let Some(space) = r.preview_mut(SPACE) {
+            a.built = None;
+            a.stands = None;
+            a.refused = false;
+            if let Some(space) = r.preview_mut(id) {
                 space.remove_all_objects();
             }
-            match r.add_preview_object_dressed(SPACE, &store, want.setup, Some(&want.objdesc)) {
+            match r.add_preview_object_dressed(id, &store, want.setup, Some(&want.objdesc)) {
                 Ok(Some(i)) => {
-                    let Some(space) = r.preview_mut(SPACE) else {
+                    let Some(space) = r.preview_mut(id) else {
                         return;
                     };
                     space.set_scale(i, want.scale);
@@ -578,29 +623,40 @@ impl EditorApp {
                         return;
                     };
                     let (center, reach) = framing(bb.min, bb.max);
-                    self.appearance.built = Some((want, generation, center, reach));
-                    self.appearance.builds += 1;
+                    if let Some(m) = want.motions {
+                        space.set_motion_table(i, m);
+                    }
+                    a.built = Some((want, generation, center, reach));
+                    a.builds += 1;
                 }
                 Ok(None) => {
-                    self.appearance.failed = Some((want, generation));
+                    a.failed = Some((want, generation));
                     return;
                 }
                 Err(e) => {
                     tracing::warn!("the weenie's preview: {e}");
-                    self.appearance.failed = Some((want, generation));
+                    a.failed = Some((want, generation));
                     return;
                 }
             }
         }
-        let Some((_, _, center, reach)) = self.appearance.built.as_ref() else {
+        let Some((_, _, center, reach)) = a.built.as_ref() else {
             return;
         };
         let (center, reach) = (*center, *reach);
-        if let Some(space) = r.preview_mut(SPACE) {
+        if let Some(space) = r.preview_mut(id) {
+            let table = a.built.as_ref().and_then(|b| b.0.motions);
+            if let (Some(ask), Some(table)) = (a.ask.take(), table) {
+                a.refused = !match ask {
+                    Ask::Rest => space.set_motion_table(0, table),
+                    Ask::Do(motions) => space.play_motions(0, &motions),
+                };
+            }
+            a.stands = space.object(0).and_then(|o| Stands::of(&o.body));
             space.set_heading(0, heading);
             space.mode.view_frame = crate::thumbs::camera(center, reach, crate::thumbs::FOV, zoom);
         }
-        if let Err(e) = r.preview_use_time(SPACE, f64::from(dt)) {
+        if let Err(e) = r.preview_use_time(id, f64::from(dt)) {
             tracing::warn!("the weenie's preview: {e}");
         }
     }
@@ -610,7 +666,7 @@ impl EditorApp {
     // ---------------------------------------------------------------------------------------
 
     /// The clothing tables of the files, read off the frame the first time they are asked for.
-    fn clothing_index(&mut self) -> Option<Arc<ClothingIndex>> {
+    pub(super) fn clothing_index(&mut self) -> Option<Arc<ClothingIndex>> {
         match &self.appearance.index {
             Index::Ready(i) => return Some(Arc::clone(i)),
             Index::Reading(rx) => {
@@ -647,7 +703,7 @@ impl EditorApp {
     }
 
     /// The names of the weenies dressed in each clothing table, the commonest first.
-    fn clothing_names(&mut self) -> &BTreeMap<u32, Vec<String>> {
+    pub(super) fn clothing_names(&mut self) -> &BTreeMap<u32, Vec<String>> {
         let n = self.weenies.len();
         if self.appearance.names.as_ref().is_none_or(|(m, _)| *m != n) {
             let mut counts: BTreeMap<u32, BTreeMap<String, usize>> = BTreeMap::new();
@@ -675,7 +731,7 @@ impl EditorApp {
 
     /// The picture of `setup` dressed in `od`, drawn as the model browser's are while `budget`
     /// lasts.
-    fn look_picture(
+    pub(super) fn look_picture(
         &mut self,
         setup: DataId,
         od: &ObjDesc,
@@ -816,16 +872,20 @@ impl EditorApp {
         out: &mut Vec<UiAction>,
     ) {
         let t = self.text.table();
-        let now = SqlProps(doc).data_id(rules::id::CLOTHING_BASE);
+        let now = self.clothing_base(w, doc);
+        let own = now.and_then(|n| self.session.symbol_of(Kind::Clothing, n));
         let mut budget = super::PICTURES_A_FRAME;
         let picture = self
             .dressed_in(doc, now)
-            .filter(|_| now.is_some())
+            .filter(|_| now.is_some() && own.is_none())
             .and_then(|(s, od)| self.look_picture(s, &od, &mut budget));
         let names = now.and_then(|n| self.clothing_names().get(&n).cloned());
         let name = names.as_deref().and_then(label_of);
         // Its name over its id; its id alone when nothing names it.
         let (words, id_line) = match (now, &name) {
+            (Some(n), _) if own.is_some() => {
+                (own.clone().unwrap_or_default(), Some(format!("0x{n:08X}")))
+            }
             (None, _) => (t.get("fields.none").to_owned(), None),
             (Some(n), Some(name)) => (name.clone(), Some(format!("0x{n:08X}"))),
             (Some(n), None) => (format!("0x{n:08X}"), None),
@@ -881,6 +941,33 @@ impl EditorApp {
                     chosen = app.clothing_popout(ui, &w2, &doc2, now);
                 },
             );
+            // Its own to change, or a copy made for it.
+            let setup = SqlProps(doc).data_id(rules::id::SETUP);
+            match (&own, now, setup) {
+                (Some(symbol), ..) => {
+                    let r = ui.link(t.get("clothing.change"));
+                    self.form_fields
+                        .push(("clothing change".to_owned(), r.rect));
+                    if r.clicked() {
+                        out.push(UiAction::OpenTab(super::Tab::Tables));
+                        self.open_clothing(symbol);
+                        self.tables.clothing.body = setup;
+                    }
+                }
+                (None, Some(n), Some(setup)) => {
+                    let r = ui
+                        .link(t.get("clothing.make_own"))
+                        .on_hover_text(t.get("clothing.make_own_tip"));
+                    self.form_fields.push(("clothing own".to_owned(), r.rect));
+                    if r.clicked() {
+                        let name = SqlProps(doc).string(1).unwrap_or_default();
+                        if self.clothing_of_its_own(w, &name, n, setup) {
+                            out.push(UiAction::OpenTab(super::Tab::Tables));
+                        }
+                    }
+                }
+                _ => {}
+            }
             // A creature's clothes are mostly what it wields.
             if !worn.is_empty() {
                 ui.add(
@@ -909,7 +996,10 @@ impl EditorApp {
                     FormEdit::Property {
                         kind: PropertyKind::DataId,
                         id: rules::id::CLOTHING_BASE,
-                        value: c.map(|n| format!("0x{n:08X}")),
+                        value: c.map(|n| match self.session.symbol_of(Kind::Clothing, n) {
+                            Some(s) => format!("{{{{clothing:{s}}}}}"),
+                            None => format!("0x{n:08X}"),
+                        }),
                     },
                 ));
             }
@@ -982,6 +1072,18 @@ impl EditorApp {
         let search = self.appearance.search.trim().to_lowercase();
         let names = self.clothing_names().clone();
         let mut list: Vec<Option<u32>> = vec![None];
+        // The packs' own first, then the files'.
+        let own: BTreeMap<u32, String> = self
+            .own_clothing()
+            .into_iter()
+            .filter_map(|o| Some((o.id?, o.name)))
+            .collect();
+        list.extend(own.iter().filter_map(|(id, name)| {
+            let dresses = |c: &ClothingTable| c.clothing_bases.contains_key(&DataId(setup));
+            let found = search.is_empty() || name.contains(&search);
+            let fits = found && self.look_files().clothing(*id).is_some_and(|c| dresses(&c));
+            fits.then_some(Some(*id))
+        }));
         list.extend(
             index
                 .dressing(setup)
@@ -1022,8 +1124,11 @@ impl EditorApp {
             for row in shown {
                 ui.horizontal(|ui| {
                     for table in list.iter().skip(row * columns).take(columns) {
+                        // A picture is of the files' own things.
+                        let mine = table.and_then(|id| own.get(&id));
                         let picture = self
                             .dressed_in(doc, *table)
+                            .filter(|_| mine.is_none())
                             .and_then(|(s, od)| self.look_picture(s, &od, &mut budget));
                         let (caption, about) = match table {
                             None => (
@@ -1034,6 +1139,7 @@ impl EditorApp {
                                 let label = names.get(id).and_then(|n| label_of(n));
                                 let about =
                                     clothing_about(names.get(id).map(Vec::as_slice), *id, &t);
+                                let label = mine.cloned().or(label);
                                 (label.unwrap_or_else(|| format!("{id:08X}")), about)
                             }
                         };
@@ -1060,7 +1166,7 @@ impl EditorApp {
     }
 
     /// The colors of scheme `key` of clothing table `table` at `shade`.
-    fn scheme_colors(&mut self, table: u32, key: u32, shade: f64) -> Vec<[u8; 3]> {
+    pub(super) fn scheme_colors(&mut self, table: u32, key: u32, shade: f64) -> Vec<[u8; 3]> {
         look::scheme_colors(self.look_files(), table, key, shade)
     }
 
@@ -1076,7 +1182,7 @@ impl EditorApp {
     ) -> bool {
         let t = self.text.table();
         let props = SqlProps(doc);
-        let Some(table_id) = props.data_id(rules::id::CLOTHING_BASE) else {
+        let Some(table_id) = self.clothing_base(w, doc) else {
             return false;
         };
         let Some(table) = self.look_files().clothing(table_id) else {

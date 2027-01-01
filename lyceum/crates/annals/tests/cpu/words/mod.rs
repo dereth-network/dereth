@@ -2,6 +2,7 @@
 
 mod askings;
 mod finds;
+mod kinds;
 mod lines;
 pub mod names;
 mod places;

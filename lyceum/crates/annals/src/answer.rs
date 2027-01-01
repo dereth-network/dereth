@@ -17,16 +17,18 @@ use crate::change::About;
 use crate::draft::View;
 use crate::parcel;
 use crate::patterns::Changed;
+use crate::reply::Reply;
 use crate::repository::Home;
 use crate::run::Read;
 use crate::schema::Schema;
+use crate::shifts::{reaches, shifts};
 use crate::store::ItemId;
 use crate::sum::Sum;
-use crate::tell::{called, count, number, said, some, FEW};
+use crate::tell::{called, capital, count, number, said, some, FEW};
 use crate::typing::tells_alike;
 use crate::value::{encode, Val};
 use crate::verdict::{Say, Verdict};
-use crate::words::Words;
+use crate::words::{Words, MONTHS};
 use crate::work::Work;
 
 /// The file's text for a program, and the one for a person.
@@ -61,8 +63,17 @@ pub struct Answered {
     /// What it is called, and the month it was done in, so that the answer can be read by itself.
     pub title: String,
     pub month: String,
-    /// How many things it changes.
+    /// How many things it changes as it was sent.
     pub things: usize,
+    /// How many more it was to change that the world had already as it makes them.
+    pub there: usize,
+    /// It does nothing, as others of the change say otherwise of all it does.
+    pub idle: bool,
+    /// How many it changes in the end, when that is another number for what is said of the others;
+    /// and the things that makes the difference, those that are changed too and those that aren't.
+    pub now: Option<usize>,
+    pub more: Called,
+    pub less: Called,
     /// What is said of it as a whole; `None`, nobody has said anything of it yet.
     pub say: Option<Say>,
     pub why: String,
@@ -111,6 +122,7 @@ impl Answer {
     /// keeps it made of it, and `home` whose world it is.
     #[must_use]
     pub fn of(sent: Sent<'_>, view: &View<'_>, work: &Work, home: &Home) -> Self {
+        let shifts = shifts((sent.view, sent.work), (view, work));
         let acts = work.acts().take(work.received()).enumerate();
         let acts = acts.map(|(n, act)| {
             let parts = sent.sum.acts.get(n).map_or(&[][..], Vec::as_slice);
@@ -143,10 +155,27 @@ impl Answer {
             let other = |v: &Verdict| whole.is_none_or(|w| w.say != v.say) || !v.why.is_empty();
             let tells = |v: &&Verdict| !v.is_whole() && other(v);
             let all = sent.work.act(n).unwrap_or(act);
+            let shift = shifts.iter().find(|s| s.act == n);
+            let idle = sent.sum.is_idle(n);
+            // One that did nothing as it was sent does all of what it does now anew.
+            let anew = shift.filter(|s| idle && !s.other.is_empty());
+            let other = |all: &BTreeSet<String>| all.iter().map(one).collect();
             Answered {
                 title: said(sent.view, sent.words, all),
                 month: act.month.clone(),
                 things: things.len(),
+                there: sent.sum.there.get(n).map_or(0, BTreeSet::len),
+                idle,
+                now: anew.map(|s| s.other.len()).or_else(|| {
+                    let moved = shift.filter(|s| s.more.len() + s.less.len() > 0);
+                    moved.map(|s| s.now)
+                }),
+                more: anew
+                    .map(|s| &s.other)
+                    .or(shift.map(|s| &s.more))
+                    .map(other)
+                    .unwrap_or_default(),
+                less: shift.map(|s| other(&s.less)).unwrap_or_default(),
                 say: whole.map(|v| v.say),
                 why: whole.map(|v| v.why.clone()).unwrap_or_default(),
                 but: act.verdicts.iter().filter(tells).map(of).collect(),
@@ -162,6 +191,7 @@ impl Answer {
                 credit: String::new(),
                 account: String::new(),
                 terms: None,
+                replies: Vec::new(),
                 ..sent.about.clone()
             },
             text: work.reply().to_owned(),
@@ -201,39 +231,39 @@ impl Answer {
     pub fn counts(&self) -> Counts {
         let mut out = Counts::default();
         for a in &self.acts {
-            // What is said of a thing says more than what is said of a field of it.
-            let mut whole: BTreeMap<&String, Say> = BTreeMap::new();
-            let mut parts: BTreeSet<&String> = BTreeSet::new();
-            for v in &a.but {
-                match v.field {
-                    None => whole.extend(v.things.keys().map(|t| (t, v.say))),
-                    Some(_) => parts.extend(v.things.keys()),
-                }
-            }
-            parts.retain(|t| !whole.contains_key(t));
-            let mut things = Each {
-                part: parts.len(),
-                ..Each::default()
-            };
-            for s in whole.values() {
-                *things.of(Some(*s)) += 1;
-            }
-            let rest = a.things.saturating_sub(whole.len() + parts.len());
-            *things.of(a.say) += rest;
-            if a.but.iter().all(|o| Some(o.say) == a.say) {
-                *out.acts.of(a.say) += 1;
+            let things = a.counts();
+            if a.is_there() {
+                out.acts.there += 1;
+            } else if a.is_idle() {
+                out.acts.idle += 1;
+            } else if let Some(say) = a.one_say() {
+                *out.acts.of(say) += 1;
             } else {
                 out.acts.part += 1;
                 out.of_part.left += things.left;
                 out.of_part.asked += things.asked;
                 out.of_part.part += things.part;
             }
-            out.open += usize::from(things.unsaid > 0);
+            // One that does something only now asks for a word as well.
+            let anew = a.idle && a.now.is_some() && a.say.is_none();
+            out.open += usize::from(things.unsaid > 0 || anew);
+            let said = a.say.into_iter().chain(a.but.iter().map(|o| o.say));
+            out.questions += said.filter(|s| *s == Say::Ask).count();
             out.things.add(things);
         }
         let otherwise = self.otherwise.iter().flat_map(|o| o.things.keys());
         out.otherwise = otherwise.collect::<BTreeSet<_>>().len();
         out
+    }
+
+    /// The questions in it, with nothing said to them yet.
+    #[must_use]
+    pub fn questions(&self) -> Vec<Reply> {
+        let asked = self.verdicts().into_iter();
+        let asked = asked.filter(|(_, v)| v.say == Say::Ask);
+        asked
+            .map(|(act, v)| Reply::to(self.about.revision, act, &v))
+            .collect()
     }
 
     /// What of it isn't over when the rest goes in: what waits for whoever sent it, and what went in
@@ -253,7 +283,7 @@ impl Answer {
         }
         let waits = waits
             .into_iter()
-            .map(|(why, who)| format!("{} waits{}", some(&who, FEW), because(why)));
+            .map(|(why, who)| format!("open question about {}{}", some(&who, FEW), because(why)));
         let otherwise = self.otherwise.iter();
         let otherwise = otherwise.map(|o| format!("{}, {}", who(&o.things, FEW), o.said));
         let mut out: Vec<String> = waits.chain(otherwise).collect();
@@ -265,6 +295,23 @@ impl Answer {
         out
     }
 
+    /// What was sent and doesn't go in with the rest, as whoever keeps the world leaves it: each
+    /// change by its title, and of one that is taken, the things.
+    #[must_use]
+    pub fn left_out(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for a in &self.acts {
+            if a.one_say() == Some(Some(Say::Leave)) {
+                out.push(a.title.replace('`', ""));
+                continue;
+            }
+            let left = a.but.iter().filter(|o| o.say == Say::Leave);
+            let of = |o: &Of| format!("{}{} of {}", who(&o.things, FEW), o.part(), a.title);
+            out.extend(left.map(|o| of(o).replace('`', "")));
+        }
+        out
+    }
+
     // ---- as text ---------------------------------------------------------------------------------
 
     /// It for a person to read, as Markdown.
@@ -272,36 +319,45 @@ impl Answer {
     pub fn markdown(&self) -> String {
         let mut out = String::new();
         let title = match self.about.title.as_str() {
-            "" => "your change",
+            "" => "your changes",
             t => t,
         };
-        let _ = writeln!(out, "# Answer: {title}\n");
+        let _ = writeln!(out, "# Review: {title}\n");
         let counts = self.counts().said();
-        let _ = writeln!(out, "To revision {}: {counts}.", self.about.revision.max(1));
+        let _ = writeln!(out, "Version {}: {counts}.", self.about.revision.max(1));
         if !self.text.is_empty() {
             let _ = writeln!(out, "\n{}", self.text);
         }
         for (n, a) in self.acts.iter().enumerate() {
             let _ = writeln!(out, "\n## {}. {}\n", n + 1, a.title);
-            let whole = match a.say {
-                Some(s) => capital(s.word()),
-                None => "Not looked at yet".to_owned(),
-            };
-            let things = count(a.things, "thing");
-            let _ = writeln!(out, "{whole} ({things} in {}){}", a.month, because(&a.why));
+            let (what, now) = a.said();
+            let _ = writeln!(out, "{what}, in {}{}", dated(&a.month), because(&a.why));
+            if let Some(now) = now {
+                let _ = writeln!(out, "- {now}");
+            }
             for o in &a.but {
                 let (who, why) = (who(&o.things, MANY), because(&o.why));
-                let _ = writeln!(out, "- {}: {who}{}{why}", o.say.word(), o.part());
+                let _ = writeln!(out, "- {}: {who}{}{why}", capital(o.say.shown()), o.part());
             }
         }
         if !self.otherwise.is_empty() {
-            let _ = writeln!(out, "\n## Taken as something else\n");
+            let _ = writeln!(out, "\n## Accepted with edits\n");
             for o in &self.otherwise {
-                let _ = writeln!(out, "- {}, {} ({})", who(&o.things, MANY), o.said, o.month);
+                let _ = writeln!(
+                    out,
+                    "- {}, {}, in {}",
+                    who(&o.things, MANY),
+                    o.said,
+                    dated(&o.month)
+                );
             }
         }
         if !self.also.is_empty() {
-            let _ = writeln!(out, "\nAlso changed with it: {}.", who(&self.also, MANY));
+            let _ = writeln!(
+                out,
+                "\nAlso changed by the reviewer: {}.",
+                who(&self.also, MANY)
+            );
         }
         parcel::prose(&out)
     }
@@ -330,6 +386,20 @@ impl Answer {
             put(&mut t, "title", &a.title);
             put(&mut t, "month", &a.month);
             t.insert("things".into(), whole(a.things));
+            if a.there > 0 {
+                t.insert("there".into(), whole(a.there));
+            }
+            if a.idle {
+                t.insert("idle".into(), true.into());
+            }
+            if let Some(now) = a.now {
+                t.insert("now".into(), whole(now));
+            }
+            for (k, all) in [("more", &a.more), ("less", &a.less)] {
+                if !all.is_empty() {
+                    t.insert(k.into(), things_to(all));
+                }
+            }
             put(&mut t, "say", a.say.map_or("", Say::word));
             put(&mut t, "why", &a.why);
             let but = a.but.iter().map(|o| {
@@ -401,8 +471,8 @@ impl Answer {
         let t = parcel::table(&parcel::unpack(bytes, TEXT)?)?;
         match t.get("format").and_then(toml::Value::as_integer) {
             Some(1) => {}
-            Some(n) if n > 1 => return Err("it was made by a newer Lyceum".to_owned()),
-            _ => return Err("it isn't an answer to a change".to_owned()),
+            Some(n) if n > 1 => return Err("it was made by a newer version of Lyceum".to_owned()),
+            _ => return Err("it isn't a review file".to_owned()),
         }
         let none = toml::Table::new();
         let world = t.get("world").and_then(toml::Value::as_table);
@@ -413,6 +483,7 @@ impl Answer {
             all.cloned().collect()
         };
         let integer = |t: &toml::Table, k: &str| t.get(k).and_then(toml::Value::as_integer);
+        let number = |t: &toml::Table, k: &str| usize::try_from(integer(t, k)?).ok();
         let say = |t: &toml::Table| Say::of(&text_of(t, "say"));
         Ok(Self {
             about: About {
@@ -432,9 +503,12 @@ impl Answer {
                 .map(|a| Answered {
                     title: text_of(a, "title"),
                     month: text_of(a, "month"),
-                    things: integer(a, "things")
-                        .and_then(|n| usize::try_from(n).ok())
-                        .unwrap_or(0),
+                    things: number(a, "things").unwrap_or(0),
+                    there: number(a, "there").unwrap_or(0),
+                    idle: a.get("idle").and_then(toml::Value::as_bool) == Some(true),
+                    now: number(a, "now"),
+                    more: things_of(a.get("more")),
+                    less: things_of(a.get("less")),
                     say: say(a),
                     why: prose_of(a, "why"),
                     but: tables(a, "but")
@@ -467,6 +541,100 @@ impl Answer {
     }
 }
 
+impl Answered {
+    /// How many of its things were taken, left and asked.
+    #[must_use]
+    pub fn counts(&self) -> Each {
+        // What is said of a thing says more than what is said of a field of it.
+        let mut whole: BTreeMap<&String, Say> = BTreeMap::new();
+        let mut parts: BTreeSet<&String> = BTreeSet::new();
+        for v in &self.but {
+            match v.field {
+                None => whole.extend(v.things.keys().map(|t| (t, v.say))),
+                Some(_) => parts.extend(v.things.keys()),
+            }
+        }
+        parts.retain(|t| !whole.contains_key(t));
+        let mut out = Each {
+            part: parts.len(),
+            there: self.there,
+            ..Each::default()
+        };
+        for s in whole.values() {
+            *out.of(Some(*s)) += 1;
+        }
+        let rest = self.things.saturating_sub(whole.len() + parts.len());
+        *out.of(self.say) += rest;
+        out
+    }
+
+    /// What became of all of it, when that is one word, said of it as a whole or of each of its
+    /// things (`None` in it, nothing yet); `None`, of its things one became this and another that.
+    #[must_use]
+    pub fn one_say(&self) -> Option<Option<Say>> {
+        if self.but.iter().all(|o| Some(o.say) == self.say) {
+            return Some(self.say);
+        }
+        let each = self.counts();
+        let all = [
+            (each.taken, Some(Say::Take)),
+            (each.left, Some(Say::Leave)),
+            (each.asked, Some(Say::Ask)),
+            (each.unsaid, None),
+        ];
+        let mut all = all.into_iter().filter(|a| a.0 > 0);
+        let first = all.next().filter(|_| each.part == 0)?;
+        all.next().is_none().then_some(first.1)
+    }
+
+    /// Whether the world had all of it already.
+    #[must_use]
+    pub fn is_there(&self) -> bool {
+        self.there > 0 && self.says_nothing()
+    }
+
+    /// Whether it does nothing for what others of the change say, and there is nothing in it to
+    /// decide. Without those it may do something after all.
+    #[must_use]
+    pub fn is_idle(&self) -> bool {
+        self.idle && self.now.is_none() && self.says_nothing()
+    }
+
+    fn says_nothing(&self) -> bool {
+        self.things == 0 && self.say.is_none() && self.but.is_empty()
+    }
+
+    /// What became of it, in words: *Accepted*, *9 entries accepted, 1 rejected, 16 asked about*; and what makes it
+    /// another than it was as it was sent.
+    #[must_use]
+    pub fn said(&self) -> (String, Option<String>) {
+        let there = match self.there {
+            0 => String::new(),
+            _ if self.is_there() => String::new(),
+            n => format!(", {} already in the world", number(n)),
+        };
+        let what = match self.one_say() {
+            _ if self.is_there() => {
+                format!("Already in the world: {}", count(self.there, "entry"))
+            }
+            _ if self.is_idle() => "No effect: another change overrides it".to_owned(),
+            None => self.counts().said("entry"),
+            Some(Some(s)) => format!(
+                "{}: {}{there}",
+                capital(s.shown()),
+                count(self.things, "entry")
+            ),
+            Some(None) => format!("Not reviewed yet: {}{there}", count(self.things, "entry")),
+        };
+        let now = self.now.map(|n| {
+            let numbers = Some((n, self.things));
+            let what = reaches(&who(&self.more, FEW), &who(&self.less, FEW), numbers);
+            format!("Because of the other decisions, {what}")
+        });
+        (what, now)
+    }
+}
+
 impl Of {
     /// The field it is of, after the names of the things: `, Power`.
     fn part(&self) -> String {
@@ -488,6 +656,10 @@ pub struct Each {
     pub unsaid: usize,
     /// Those of which one part or another has a verdict of its own.
     pub part: usize,
+    /// Those the world had already.
+    pub there: usize,
+    /// Of changes, those that do nothing.
+    pub idle: usize,
 }
 
 /// How much became what: of the acts, and of the things they change.
@@ -501,6 +673,8 @@ pub struct Counts {
     pub otherwise: usize,
     /// How many acts have something that nothing is said of.
     pub open: usize,
+    /// How many questions there are in it: of acts, of things, and of fields of things.
+    pub questions: usize,
 }
 
 impl Each {
@@ -520,20 +694,25 @@ impl Each {
         self.asked += other.asked;
         self.unsaid += other.unsaid;
         self.part += other.part;
+        self.there += other.there;
+        self.idle += other.idle;
     }
 
     fn all(self) -> usize {
-        self.taken + self.left + self.asked + self.unsaid + self.part
+        self.taken + self.left + self.asked + self.unsaid + self.part + self.there + self.idle
     }
 
-    /// Them in words, each of them called `one`: *6 things taken, 3 left, 1 in part*.
+    /// Them in words, each of them called `one`: *6 entries accepted, 3 rejected, 1 partly
+    /// accepted*.
     fn said(self, one: &str) -> String {
         let all = [
-            (self.taken, "taken"),
-            (self.left, "left"),
-            (self.asked, "asked"),
-            (self.unsaid, "not looked at yet"),
-            (self.part, "in part"),
+            (self.taken, "accepted"),
+            (self.left, "rejected"),
+            (self.asked, "asked about"),
+            (self.unsaid, "not reviewed yet"),
+            (self.part, "partly accepted"),
+            (self.there, "already in the world"),
+            (self.idle, "with no effect"),
         ];
         let all = all.into_iter().filter(|a| a.0 > 0).enumerate();
         let said = all.map(|(i, (n, what))| match i {
@@ -548,25 +727,30 @@ impl Counts {
     /// Whether nothing waits: all of it was looked at, and nothing is asked.
     #[must_use]
     pub fn is_over(&self) -> bool {
-        self.things.unsaid == 0 && self.things.asked == 0
+        self.things.unsaid == 0 && self.questions == 0
     }
 
-    /// It in words, by its acts when there are several: *24 changes taken, 1 left, 2 in part (3
-    /// things left, 1 asked), 2 things taken as something else*.
+    /// It in words, by its acts when there are several: *24 changes accepted, 1 rejected, 2
+    /// partly accepted (3 entries rejected, 1 asked about), 2 entries accepted with edits*.
     #[must_use]
     pub fn said(&self) -> String {
         let mut out = if self.acts.all() == 1 {
-            self.things.said("thing")
+            self.things.said("entry")
         } else {
             self.acts.said("change")
         };
-        let of_part = self.of_part.said("thing");
+        let of_part = self.of_part.said("entry");
         if self.acts.all() > 1 && !of_part.is_empty() {
             let _ = write!(out, " ({of_part})");
         }
         if self.otherwise > 0 {
-            let things = count(self.otherwise, "thing");
-            let _ = write!(out, ", {things} taken as something else");
+            let things = count(self.otherwise, "entry");
+            let _ = write!(out, ", {things} accepted with edits");
+        }
+        // One about a field of a thing isn't told by what became of the thing.
+        if self.questions > 0 && self.things.asked == 0 && self.acts.asked == 0 {
+            let questions = count(self.questions, "question");
+            let _ = write!(out, ", {questions} asked");
         }
         out
     }
@@ -636,7 +820,7 @@ fn otherwise(sent: Sent<'_>, view: &View<'_>, work: &Work) -> Vec<Otherwise> {
                     None => "not there",
                 };
                 let Some(field) = &field else {
-                    return Some(format!("{}, sent as {}", there(&now), there(&was)));
+                    return Some(format!("{} now, {} when sent", there(&now), there(&was)));
                 };
                 let item = sent.view.item(things.keys().next()?)?;
                 let kind = sent.view.kind_of(item);
@@ -667,16 +851,15 @@ fn otherwise(sent: Sent<'_>, view: &View<'_>, work: &Work) -> Vec<Otherwise> {
 /// What is otherwise in `now` than in `was`, which read the same: the parts nobody is shown.
 fn apart(schema: &Schema, now: &toml::Value, was: &toml::Value) -> String {
     let (Some(now), Some(was)) = (now.as_table(), was.as_table()) else {
-        return "sent as another that reads the same".to_owned();
+        return "sent as another value that looks the same".to_owned();
     };
     let names: BTreeSet<&String> = now.keys().chain(was.keys()).collect();
-    let word =
-        |v: Option<&toml::Value>| v.map_or_else(|| "nothing".to_owned(), ToString::to_string);
+    let word = |v: Option<&toml::Value>| v.map_or_else(|| "none".to_owned(), ToString::to_string);
     let parts = names.into_iter().filter(|k| !schema.is_noted(k));
     let parts = parts.filter(|k| now.get(*k) != was.get(*k));
     let parts = parts.map(|k| {
         let (now, was) = (word(now.get(k)), word(was.get(k)));
-        format!("its {k} {now}, sent as {was}")
+        format!("its {k} is {now}, sent as {was}")
     });
     parts.collect::<Vec<_>>().join("; ")
 }
@@ -718,10 +901,26 @@ fn kept(v: Val<'_>) -> Vec<u8> {
     out
 }
 
+/// The month with the id `id` as a person says it, with the id: *June 2009 (2009-06-old-ghosts)*.
+fn dated(id: &str) -> String {
+    let mut parts = id.splitn(3, '-');
+    let year = parts.next().filter(|y| y.len() == 4);
+    let year = year.and_then(|y| y.parse::<u16>().ok());
+    let month = parts.next().filter(|m| m.len() == 2);
+    let month = month.and_then(|m| m.parse::<usize>().ok()?.checked_sub(1));
+    let month = month.and_then(|m| MONTHS.get(m));
+    match year.zip(month) {
+        Some((year, month)) => format!("{month} {year} ({id})"),
+        None => id.to_owned(),
+    }
+}
+
 /// `things` by name, so many of them at most.
 fn who(things: &Called, most: usize) -> String {
     let one = |(name, title): (&String, &String)| match title.as_str() {
         "" => name.clone(),
+        // The one thing of its kind has no number to tell it by.
+        t if !name.contains(' ') => t.to_owned(),
         t => format!("{t} ({name})"),
     };
     let all: Vec<String> = things.iter().map(one).collect();
@@ -733,12 +932,6 @@ fn because(why: &str) -> String {
         "" => String::new(),
         why => format!(": {}", why.replace('\n', " ")),
     }
-}
-
-fn capital(word: &str) -> String {
-    let mut all = word.chars();
-    let first = all.next().map(|c| c.to_uppercase().to_string());
-    first.unwrap_or_default() + all.as_str()
 }
 
 fn put(t: &mut toml::Table, k: &str, v: &str) {

@@ -1388,6 +1388,214 @@ mod server_movement {
         assert!(sent_back(&ts, runner, own), "not into it");
     }
 
+    /// The runner put by the console at the spot of `arrival()`, `said` after the place; where its
+    /// body is then, and the direction in which it looks.
+    fn put_by_the_console(
+        ts: &mut TestServer,
+        client: ClientId,
+        said: &[&str],
+    ) -> (Position, Vec3) {
+        let spot = arrival();
+        let cell = format!("0x{:08X}", spot.cell());
+        let [x, y, z] = [spot.position_x, spot.position_y, spot.position_z].map(|v| v.to_string());
+        let words = [cell.as_str(), &x, &y, &z]
+            .into_iter()
+            .chain(said.iter().copied());
+        let words: Vec<String> = words.map(str::to_owned).collect();
+        empyrean_command::empyrean::playtest_character::teleloc(&mut ts.world, "runner", &words)
+            .expect("in the world");
+        ts.advance(3.0);
+        ts.send_game_action(client, &CharacterLoginCompleteNotification);
+        ts.advance(1.0);
+        let at = body(ts);
+        let frame = phys_ext::to_physics_position(&at).frame;
+        let heading = dereth_primitives::frame::get_heading(&frame).to_radians();
+        let (east, north) = (
+            empyrean_common::math::sinf(heading),
+            empyrean_common::math::cosf(heading),
+        );
+        (at, Vec3::new(east, north, 0.0))
+    }
+
+    #[test]
+    fn the_console_puts_a_character_beside_what_stands_there_and_facing_it() {
+        for said in [&[][..], &["1", "0", "0", "0"]] {
+            let (mut ts, clients) = far_pair();
+            let mut there = arrival();
+            // Off the spot, so that the free place is south-east of it.
+            there.position_x -= 0.3;
+            there.position_y += 0.3;
+            wide_creature(&mut ts, &there);
+            let (at, looks) = put_by_the_console(&mut ts, clients[0], said);
+            let (dx, dy) = (50.0 - at.position_x, 60.0 - at.position_y);
+            let far = empyrean_common::math::hypotf(dx, dy);
+            assert!((0.3..4.05).contains(&far), "beside it: {at:?}");
+            let ahead = (looks.x * dx + looks.y * dy) / far;
+            // A heading that is said is kept.
+            assert_eq!(ahead > 0.999, said.is_empty(), "{at:?} looks {looks:?}");
+        }
+    }
+
+    fn creature(class: u32, name: &str) -> Weenie {
+        Weenie::new(class, name, WeenieType::Creature)
+            .with_did(PropertyDataId::CombatTable, 0x3000_0000)
+            .with_did(PropertyDataId::Setup, empyrean_testkit::land::TEST_SETUP)
+    }
+
+    /// A landblock with a creature of `class` on the spot of `arrival()`: its own, or brought there
+    /// by a generator that stands elsewhere. The world has a guard, of class 2, and no class 4.
+    fn guarded(class: u32, is_brought: bool) -> MemContent {
+        guarded_at(&arrival(), class, is_brought)
+    }
+
+    /// [`guarded`], with the creature on `spot`.
+    fn guarded_at(spot: &Position, class: u32, is_brought: bool) -> MemContent {
+        use empyrean_content::models::world::{
+            LandblockInstance, LandblockInstanceLink, WeeniePropertiesGenerator,
+        };
+        use empyrean_entity::enums::{PropertyFloat, PropertyInt};
+        const GUARD: u32 = 0x72B2_C001;
+        const BRINGS: u32 = 0x72B2_C002;
+        let at = [spot.position_x, spot.position_y, spot.position_z];
+        let mut generator = Weenie::new(3, "generator", WeenieType::Generic)
+            .with_did(PropertyDataId::Setup, empyrean_testkit::land::TEST_SETUP)
+            .with_int(PropertyInt::InitGeneratedObjects, 1)
+            .with_int(PropertyInt::MaxGeneratedObjects, 1)
+            .with_float(PropertyFloat::RegenerationInterval, 1.0);
+        // What the links are to be made like, itself nothing.
+        generator.weenie_properties_generator = vec![WeeniePropertiesGenerator {
+            id: 1,
+            object_id: 3,
+            probability: -1.0,
+            weenie_class_id: 3666,
+            init_create: 1,
+            max_create: 1,
+            where_create: empyrean_entity::enums::RegenLocationType::Specific.bits(),
+            ..Default::default()
+        }];
+        let mut guard = LandblockInstance::new(GUARD, class, spot.cell(), at);
+        guard.is_link_child = is_brought;
+        let content = MemContent::new()
+            .weenie(creature(1, "human"))
+            .weenie(creature(2, "guard"))
+            .weenie(generator)
+            .landblock_instance(guard);
+        if !is_brought {
+            return content;
+        }
+        let mut brings = LandblockInstance::new(BRINGS, 3, spot.cell(), [60.0, 70.0, 20.0]);
+        brings.landblock_instance_link.push(LandblockInstanceLink {
+            id: 1,
+            parent_guid: BRINGS,
+            child_guid: GUARD,
+            ..Default::default()
+        });
+        content.landblock_instance(brings)
+    }
+
+    /// Where the creature of `class` in the landblock of `arrival()` is.
+    fn creature_there(ts: &TestServer, class: u32) -> Position {
+        let landblocks = &ts.world.landblock_manager.landblocks;
+        let landblock = landblocks.get(arrival().landblock_id()).expect("loaded");
+        let mut there = landblock
+            .world_object_guids()
+            .filter_map(|&guid| ts.world.objects.get(guid));
+        let one = there.find(|o| o.biota.weenie_class_id == class);
+        one.expect("there").location().expect("a location")
+    }
+
+    #[test]
+    fn who_belongs_on_the_spot_has_it_when_the_console_puts_the_first_character_there() {
+        for is_brought in [false, true] {
+            let (mut ts, clients) = world(&[("runner", RUNNER, start())]);
+            ts.world.content = Arc::new(guarded(2, is_brought));
+            let (runner, looks) = put_by_the_console(&mut ts, clients[0], &[]);
+            let guard = creature_there(&ts, 2);
+            assert!(guard.distance_to(&arrival()) < 0.1, "{guard:?}");
+            let (dx, dy) = (50.0 - runner.position_x, 60.0 - runner.position_y);
+            let far = empyrean_common::math::hypotf(dx, dy);
+            assert!((0.3..4.05).contains(&far), "beside it: {runner:?}");
+            assert!((looks.x * dx + looks.y * dy) / far > 0.999, "{runner:?}");
+        }
+    }
+
+    #[test]
+    fn who_came_after_the_character_and_was_set_down_beside_it_is_faced() {
+        for is_brought in [false, true] {
+            let (mut ts, clients) = world(&[("runner", RUNNER, start())]);
+            // A little south-east of the spot, so that the free place north of it, where the guard
+            // comes to stand, isn't where the character looks anyway.
+            let mut belongs = arrival();
+            belongs.position_x += 0.35;
+            belongs.position_y -= 0.35;
+            ts.world.content = Arc::new(guarded_at(&belongs, 2, is_brought));
+            // Not as the console does it: the character has the spot before the guard comes.
+            empyrean_world::world_objects::player_location::teleport(
+                &mut ts.world,
+                ObjectGuid::new(RUNNER),
+                &arrival(),
+                false,
+            );
+            ts.advance(3.0);
+            ts.send_game_action(clients[0], &CharacterLoginCompleteNotification);
+            ts.advance(3.0);
+            let (at, looks) = put_by_the_console(&mut ts, clients[0], &[]);
+            let guard = creature_there(&ts, 2);
+            assert!(guard.distance_to(&belongs) > 0.3, "moved aside: {guard:?}");
+            let (dx, dy) = (
+                guard.position_x - at.position_x,
+                guard.position_y - at.position_y,
+            );
+            let far = empyrean_common::math::hypotf(dx, dy);
+            assert!(dy / far < 0.9, "not north of it: {at:?} {guard:?}");
+            assert!(
+                (looks.x * dx + looks.y * dy) / far > 0.999,
+                "{at:?} {guard:?} {looks:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_console_waits_for_who_a_generator_brings_a_little_later() {
+        let (mut ts, clients) = world(&[("runner", RUNNER, start())]);
+        // The generator can bring nobody until the world has class 4.
+        ts.world.content = Arc::new(guarded(4, true));
+        let spot = arrival();
+        let mut words = vec![format!("0x{:08X}", spot.cell())];
+        words.extend([spot.position_x, spot.position_y, spot.position_z].map(|v| v.to_string()));
+        empyrean_command::empyrean::playtest_character::teleloc(&mut ts.world, "runner", &words)
+            .expect("in the world");
+        ts.advance(1.5);
+        assert!(
+            body(&ts).distance_to(&start()) < 0.1,
+            "waits: {:?}",
+            body(&ts)
+        );
+        ts.world.content = Arc::new(guarded(4, true).weenie(creature(4, "late")));
+        ts.advance(3.0);
+        ts.send_game_action(clients[0], &CharacterLoginCompleteNotification);
+        ts.advance(1.0);
+        let far = body(&ts).distance_to(&spot);
+        assert!((0.3..4.05).contains(&far), "beside it: {:?}", body(&ts));
+    }
+
+    #[test]
+    fn the_console_does_not_wait_long_for_who_does_not_come() {
+        let (mut ts, clients) = world(&[("runner", RUNNER, start())]);
+        ts.world.content = Arc::new(guarded(4, true));
+        put_by_the_console(&mut ts, clients[0], &[]);
+        ts.advance(3.0);
+        assert!(body(&ts).distance_to(&arrival()) < 0.1, "{:?}", body(&ts));
+    }
+
+    #[test]
+    fn the_console_puts_a_character_on_a_free_spot_facing_north() {
+        let (mut ts, clients) = far_pair();
+        let (at, looks) = put_by_the_console(&mut ts, clients[0], &[]);
+        assert!(at.distance_to(&arrival()) < 0.01, "{at:?}");
+        assert!(looks.y > 0.999, "{looks:?}");
+    }
+
     #[test]
     fn a_player_sent_to_a_free_spot_is_told_that_spot_to_the_last_digit() {
         let (mut ts, clients) = far_pair();

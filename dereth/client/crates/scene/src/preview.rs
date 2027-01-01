@@ -1075,14 +1075,29 @@ mod imp {
             gpu: &mut Gpu,
             model: DataId,
         ) -> Result<Option<usize>, RenderError> {
+            self.add_model_dressed(store, gpu, model, None)
+        }
+
+        /// [`Self::add_model`] in the textures and colors of `objdesc`, where a graphics object is
+        /// part 0.
+        ///
+        /// # Errors
+        /// As [`Self::add_object`].
+        pub fn add_model_dressed(
+            &mut self,
+            store: &RetailDatStore,
+            gpu: &mut Gpu,
+            model: DataId,
+            objdesc: Option<&dereth_animation::parts::ObjDesc>,
+        ) -> Result<Option<usize>, RenderError> {
             if model.raw() >> 24 != 0x01 {
-                return self.add_object(store, gpu, model);
+                return self.add_object_dressed(store, gpu, model, objdesc);
             }
             let data = Arc::new(dereth_animation::data::SetupData {
                 parts: vec![model],
                 ..dereth_animation::data::SetupData::default()
             });
-            self.add_setup_data(store, gpu, model, data, None, None)
+            self.add_setup_data(store, gpu, model, data, objdesc, None)
         }
 
         fn add_setup_data(
@@ -1235,6 +1250,31 @@ mod imp {
             self.objects
                 .get(i)
                 .map_or(0, |o| o.body.sequence.curr_frame_number() as u32)
+        }
+
+        /// Give object `i` motion table `table`, which has it stand as the table's default does.
+        /// Returns false, and leaves it as it was, when there is no such object or table.
+        pub fn set_motion_table(&mut self, i: usize, table: DataId) -> bool {
+            let o = self.objects.get_mut(i);
+            o.is_some_and(|o| o.body.set_motion_table(table))
+        }
+
+        /// Have object `i` do `motions` by its motion table, one after another: whatever it was
+        /// still on the way through is dropped first, and what it goes on doing stays. Returns
+        /// false at the first the table has no way to from how the object then stands.
+        pub fn play_motions(
+            &mut self,
+            i: usize,
+            motions: &[dereth_animation::MotionCommand],
+        ) -> bool {
+            let Some(o) = self.objects.get_mut(i) else {
+                return false;
+            };
+            o.body.remove_link_animations();
+            let params = dereth_animation::motion::MovementParameters::default();
+            motions
+                .iter()
+                .all(|m| o.body.do_interpreted_motion(*m, &params) == 0)
         }
 
         /// Set the preview object's heading in degrees.

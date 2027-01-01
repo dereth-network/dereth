@@ -491,12 +491,14 @@
     latest: null, latest_notes: "", latest_size: null,
     offer: { kind: "none" }, checking: false, busy: false, progress: null, message: null, error: false, running: false, auto: null, worlds: [],
     home: product === "lyceum" ? "C:\\Users\\you\\Documents\\Lyceum" : null,
-    offered: product === "lyceum" ? [{ name: "New Dereth", folder: "New Dereth", about: "The official New Dereth world database. Open and edit with Lyceum and contribute your changes back to the community!", owner: "dereth-network", repo: "empyrean-world-newdereth", branch: "main" }] : [],
+    offered: product === "lyceum" ? [{ name: "Dereth", folder: "empyrean-world", about: "Asheron's Call from 1999 to 2014, month by month.", owner: "dereth-network", repo: "empyrean-world", branch: "main", copied: true }, { name: "New Dereth", folder: "New Dereth", about: "The official New Dereth world database. Open and edit with Lyceum and contribute your changes back to the community!", owner: "dereth-network", repo: "empyrean-world-newdereth", branch: "main", copied: false }] : [],
   }));
   // The fetched official worlds Lyceum has opened, whose files the demo counts as changed.
   const lyChanged = new Set();
   // A Lyceum world as the backend lists it.
-  const lyWorld = (path, home, extra = {}) => ({ path, home, key: path.split("\\").slice(-2, -1)[0], era: "eor", saved: Math.floor(Date.now() / 1000) - 3 * 86400, outdated: false, facts: null, fetched: null, ...extra });
+  const lyWorld = (path, home, extra = {}) => ({ path, home, key: path.split("\\").slice(-2, -1)[0], title: null, era: "eor", saved: Math.floor(Date.now() / 1000) - 3 * 86400, outdated: false, facts: null, fetched: null, months: false, content: false, land: true, made_from: null, begins: null, starts: [], ...extra });
+  // Dereth in the Library, once it is downloaded.
+  let derethHere = null;
   // The ACE world each era's world database is made from, as Get world database records it.
   const BASES = { eor: { era: "eor", version: "v0.9.295" }, infiltration: { era: "infiltration", version: "v0.8.8" }, launch: { era: "launch", version: "v0.1.0" } };
   const offerOf = (c) => c.checkout || !c.latest ? { kind: "none" } : !c.installed ? { kind: "download", version: c.latest } : c.installed.version !== c.latest ? { kind: "update", version: c.latest } : { kind: "none" };
@@ -576,14 +578,19 @@
     month("2002-10-festivus", "Festivus", "2002-10-15", "launch", false),
     month("2002-11-the-iron-coast", "The Iron Coast", "2002-11-12", "launch"),
     month("2002-12-the-hall-of-the-tusker-king", "The Hall of the Tusker King", "2002-12-10", "launch"),
+    month("2003-06-heart-of-woe", "Heart of Woe", "2003-06-19", "launch"),
+    month("2003-07-a-swelling-tide", "A Swelling Tide", "2003-07-15", "launch"),
     month("2005-02-infiltration", "Infiltration", "2005-02-15", "infiltration"),
     month("2005-07-throne-of-destiny", "Throne of Destiny", "2005-07-17", "eor"),
     month("2005-08-friend-and-foe", "Friend and Foe", "2005-08-16", "eor"),
     month("2014-03-spring-2014", "Spring 2014", "2014-03-11", "eor"),
     month("2014-05-may-patch", "May Patch", "2014-05-08", "eor"),
   ];
+  // The first update of a world that starts from a month, and the month it starts from.
+  const firstUpdate = month("2003-07-first-update", "First Update", "2003-07-01", "launch");
+  const starts = (world) => components.find((c) => c.product === "lyceum").worlds.find((w) => w.path === world)?.starts;
   const makeMonth = (h, id) => {
-    const { title, date } = months.find((m) => m.id === id);
+    const { title, date } = [...months, firstUpdate].find((m) => m.id === id);
     Object.assign(h, { busy: "Getting its month ready...", making: { step: "downloading", what: "the game, month by month", done: 48e6, total: 592e6 },
       plays: { ...h.plays, month_systems: { ...eras.find((e) => e.name === h.settings.era)?.features, squelch_filters: true } },
       world_release: { name: "Dereth", layer: id, release: "v0.3.0", month: id, named: { id, title, date }, notes: "", offered: null, offered_notes: "", pending: null, undo: null, movable: null, movable_notes: "", moved_from: null, message: null, checked: null, releases_from: null } });
@@ -637,26 +644,33 @@
     },
     // As the backend: the months of the newest release, some of them here, by the eras players name.
     // `#server=offline`: they can't be read.
-    world_months: () => {
+    world_months: ({ world }) => {
       if (window.demoOffline) throw "Could not reach GitHub. Check your internet connection and try again.";
-      const own = (from, to) => months.filter((m) => m.date >= from && m.date < to && m.written).map((m) => m.id);
-      return { release: "v0.3.0", months, eras: [
+      // One that starts from a month has those up to it and then its own update.
+      const last = months.findIndex((m) => m.id === starts(world));
+      const there = last < 0 ? months : [...months.slice(0, last + 1), firstUpdate];
+      const own = (from, to) => there.filter((m) => m.date >= from && m.date < to && m.written).map((m) => m.id);
+      return { release: "v0.3.0", months: there, open: last >= 0 ? firstUpdate.id : world ? months.find((m) => m.written && m.date >= "2003")?.id ?? null : null, eras: [
         { name: "Launch", span: "Nov 1999 to Oct 2001", months: own("1999", "2001-10-23") },
         { name: "Dark Majesty", span: "Oct 2001 to Feb 2005", months: own("2001-10-23", "2005-07") },
         { name: "Throne of Destiny", span: "Jul 2005 to Mar 2014", months: own("2005-07", "2014-05") },
-        { name: "End of Retail", span: "May 2014", months: own("2014-05", "2020") }] };
+        { name: "End of Retail", span: "May 2014", months: own("2014-05", "2020") }]
+        .filter((e) => last < 0 || e.months.length)
+        .map((e) => (last >= 0 && e.months.includes(firstUpdate.id) ? { ...e, span: `${e.span.split(" to ")[0]} to Jul 2003` } : e)) };
     },
-    month_needs: ({ month }) => {
-      const m = months.find((x) => x.id === month);
+    month_needs: ({ month, world }) => {
+      const m = [...months, firstUpdate].find((x) => x.id === month);
       const own = month === "2014-05-may-patch";
-      const downloads = own ? [{ kind: "world", what: "End of Retail's world", bytes: 49e6 }]
+      const downloads = world ? [{ kind: "data-files", what: "Infiltration data files", bytes: 283e6 }] : own ? [{ kind: "world", what: "End of Retail's world", bytes: 49e6 }]
         : [{ kind: "months", what: "the game, month by month", bytes: 131e6 }, { kind: "capture", what: "cell-2001-03-26", bytes: 44e6 }, { kind: "capture", what: "portal-2001-04-02", bytes: 51e6 }];
       return { month: m, data_files: m.era === "eor" ? "End of Retail" : "Infiltration", dats: m.era === "eor" ? "C:\\Turbine\\Asheron's Call" : null, downloads,
         bytes: downloads.reduce((sum, d) => sum + d.bytes, 0), disk: 14e8, free: 213e9, fits: true };
     },
-    create_month_host: ({ settings, month }) => {
-      const id = handlers.create_host({ settings: { ...settings, era: months.find((m) => m.id === month).era } });
+    create_month_host: ({ settings, month, world }) => {
+      const id = handlers.create_host({ settings: { ...settings, era: [...months, firstUpdate].find((m) => m.id === month).era } });
       makeMonth(hostBy(id), month);
+      const own = components.find((c) => c.product === "lyceum").worlds.find((w) => w.path === world);
+      if (own) hostBy(id).world_release.made_of = { world, title: own.title ?? own.key };
       return id;
     },
     host_moves: ({ id }) => {
@@ -664,6 +678,7 @@
       return { on: months.find((m) => m.id === named.id), to: months.filter((m) => m.written && m.date > named.date), characters: true, why: null };
     },
     move_host_month: ({ id, month }) => makeMonth(hostBy(id), month),
+    remake_host_month: ({ id }) => { const { made_of, month } = hostBy(id).world_release; makeMonth(hostBy(id), month); hostBy(id).world_release.made_of = made_of; },
     cancel_host_month: ({ id }) => { Object.assign(hostBy(id), { busy: null, making: null, message: "Stopped." }); },
     // The month being made is ready.
     demo_month_made: ({ id }) => { const h = hostBy(id); Object.assign(h, { busy: null, making: null, prepared: true, message: `This world plays ${h.world_release.named.title}.` }); },
@@ -757,7 +772,9 @@
     open_local_world: () => "custom-1",
     check_sharing: () => { sharing = { lan: "192.168.1.20", router: true, public: "203.0.113.7", shared_address: false, forwards: [[9000, null]], checking: false, outside: sharing.outside ?? {} }; },
     choose_lyceum_parent: () => "D:\\Worlds",
-    new_lyceum_world: ({ name, era }) => { const c = components.find((c) => c.product === "lyceum"); c.worlds.unshift(lyWorld(`C:\\Users\\you\\Documents\\Lyceum\\${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}\\world.toml`, true, { era, saved: Math.floor(Date.now() / 1000), facts: {} })); message = { kind: "info", text: "The app opens Lyceum here." }; },
+    fetch_dereth: () => { derethHere = { version: "v0.3.0", world: "C:\\Users\\you\\AppData\\Local\\Dereth\\library\\worlds\\releases\\empyrean-world-v0.3.0-0123456789\\world.toml" }; return "Dereth v0.3.0 is downloaded."; },
+    dereth_months: () => { const all = handlers.world_months({}); return { ...all, open: null }; },
+    new_lyceum_world: ({ name, era, month }) => { const c = components.find((c) => c.product === "lyceum"); c.worlds.unshift(lyWorld(`C:\\Users\\you\\Documents\\Lyceum\\${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}\\world.toml`, true, month ? { title: name, saved: null, months: true, content: true, land: false, starts: month, begins: `Dereth, ${months.find((m) => m.id === month).when}` } : era === "months" ? { title: name, era: "launch", saved: null, months: true, content: true, land: false, made_from: "v0.3.0" } : { era, content: era === "newdereth", saved: Math.floor(Date.now() / 1000), facts: {} })); message = { kind: "info", text: "The app opens Lyceum here." }; },
     open_host_folder: () => {},
     remove_host: ({ id }) => { hosts.splice(hosts.findIndex((h) => h.id === id), 1); },
     set_host_service: ({ id, enabled }) => { const h = hostBy(id); h.service = enabled; h.message = enabled ? "Runs in the background from now on." : "Runs only while the launcher is open from now on."; },
@@ -848,7 +865,7 @@
     open_worlds_folder: () => {},
     choose_lyceum_world: () => {},
     upgrade_lyceum_world: ({ world }) => { const c = components.find((c) => c.product === "lyceum"); c.worlds.find((w) => w.path === world).outdated = false; c.message = "2 source file(s) upgraded; world.lock is unchanged."; },
-    fetch_world_repository: ({ name }) => { const c = components.find((c) => c.product === "lyceum"); const path = `${c.home}\\${name}\\world.toml`; c.worlds.unshift(lyWorld(path, true, { era: "newdereth", fetched: "v0.1.0" })); return path; },
+    fetch_world_repository: ({ name }) => { const c = components.find((c) => c.product === "lyceum"); const path = `${c.home}\\${name}\\world.toml`; c.worlds.unshift(lyWorld(path, true, { era: "newdereth", content: true, fetched: "v0.1.0" })); return path; },
     update_world_repository: ({ world, overwrite }) => {
       if (lyChanged.has(world) && !overwrite) return { kind: "changed" };
       lyChanged.delete(world);
@@ -896,7 +913,8 @@
       ac2_look: structuredClone(ac2Look),
       newdereth: newDerethView(),
       new_dereth: true,
-      downloads: { offers: OFFERS, retail: RETAIL_OFFER, status: download && { ...download }, guide: "https://www.accpp.net/manual-installation" },
+      dereth_here: derethHere,
+      downloads: { offers: OFFERS.map((o) => ({ ...o, held: [...state.dat_sets, ...(state.auberean?.dat_sets ?? [])].some((s) => s.path.endsWith(`library\\${o.id}`)) })), retail: RETAIL_OFFER, status: download && { ...download }, guide: "https://www.accpp.net/manual-installation" },
       retail_fixes: state.retail && platform === "windows"
         ? { hosted: state.retail.client_id === "acclient-6096", fixes: RETAIL_FIXES.map((f) => ({ ...f, on: retailFixes[f.name] ?? f.on })) }
         : null,

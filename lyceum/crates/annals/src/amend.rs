@@ -125,6 +125,11 @@ impl<'a> Amended<'a> {
         Some(out)
     }
 
+    /// Have `does` change the whole list, what an entry of it is up to the others.
+    pub fn rework<T>(&mut self, does: impl FnOnce(&mut Vec<Value>) -> T) -> T {
+        counted(self.habits.like(self.of), &mut self.list, does)
+    }
+
     /// Put `entry` in at `at`, before the one that is there.
     pub fn put(&mut self, at: &At, entry: Value) {
         let place = at.place();
@@ -326,7 +331,7 @@ fn entries(v: Val<'_>) -> Vec<Val<'_>> {
 }
 
 /// Whether the entry kept as `now` is what became of `was`.
-fn alike(habit: &Habit, was: &[u8], now: &[u8]) -> bool {
+pub(crate) fn alike(habit: &Habit, was: &[u8], now: &[u8]) -> bool {
     let (Some(was), Some(now)) = (Val::read(was).table(), Val::read(now).table()) else {
         return false;
     };
@@ -337,7 +342,7 @@ fn alike(habit: &Habit, was: &[u8], now: &[u8]) -> bool {
 }
 
 /// The entry `e` as it is kept but for what it says of its own place and what nobody reads.
-fn own(schema: &Schema, habits: &Habits, of: &ListOf, e: Val<'_>) -> Vec<u8> {
+pub(crate) fn own(schema: &Schema, habits: &Habits, of: &ListOf, e: Val<'_>) -> Vec<u8> {
     let mut out = Vec::new();
     match e {
         Val::Table(t) => encode(&Value::Table(told(schema, habits, of, t)), &mut out),

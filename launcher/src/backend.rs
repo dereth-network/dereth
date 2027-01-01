@@ -384,11 +384,20 @@ pub(crate) fn catalogue() -> &'static Catalogue {
     LIST.get_or_init(Catalogue::built_in)
 }
 
+/// A set on offer.
+#[derive(Debug, Clone, Serialize)]
+pub struct OfferView {
+    #[serde(flatten)]
+    pub offer: dereth_launch::downloads::Offer,
+    /// It was downloaded and is in the Library: there is nothing to download.
+    pub held: bool,
+}
+
 /// The Library's downloads: the sets on offer, and how the last one went, until the player clears
 /// it.
 #[derive(Debug, Clone, Serialize)]
 pub struct DownloadsView {
-    pub offers: Vec<dereth_launch::downloads::Offer>,
+    pub offers: Vec<OfferView>,
     /// The retail client's install on offer, which the Library's Retail row downloads.
     pub retail: Option<dereth_launch::downloads::InstallOffer>,
     pub status: Option<crate::downloads::Status>,
@@ -1211,7 +1220,7 @@ impl Backend {
             newdereth: self.newdereth_view(),
             new_dereth: self.new_dereth,
             downloads: DownloadsView {
-                offers: dereth_launch::downloads::offers(catalogue()),
+                offers: self.offers(catalogue()),
                 retail: dereth_launch::downloads::retail_offer(catalogue()),
                 status: self.download.clone(),
                 guide: catalogue().guide.clone(),
@@ -2275,6 +2284,7 @@ impl Backend {
             {
                 return Err("Another download is still going.".into());
             }
+            b.add_others_downloads(catalogue);
             let (source, kind) = crate::downloads::source(catalogue, id)
                 .ok_or_else(|| format!("{id} is not a set the archive offers."))?;
             let place = crate::downloads::Place::in_library(&b.library_dir(), &source.id);
@@ -2537,6 +2547,48 @@ impl Backend {
         library::add_find(&mut self.state, find);
         self.save();
         crate::downloads::End::Done(None)
+    }
+
+    /// The sets `catalogue` offers, each with whether it was downloaded and is in the Library.
+    pub(crate) fn offers(&self, catalogue: &Catalogue) -> Vec<OfferView> {
+        let library = self.library_dir();
+        let view = |offer: dereth_launch::downloads::Offer| {
+            let dir = crate::downloads::Place::in_library(&library, &offer.id).set;
+            let held = self.state.sets(offer.game).iter().any(|s| s.path == dir);
+            OfferView { offer, held }
+        };
+        let all = dereth_launch::downloads::offers(catalogue);
+        all.into_iter().map(view).collect()
+    }
+
+    /// Add to the Library each of `catalogue`'s sets that is whole in its folder but was put there by
+    /// another program: Lyceum and the server's tool download into the same place. A few looks at
+    /// the disk where there is nothing new.
+    pub(crate) fn add_others_downloads(&mut self, catalogue: &Catalogue) {
+        if self
+            .download
+            .as_ref()
+            .is_some_and(crate::downloads::Status::going)
+        {
+            return;
+        }
+        let library = self.library_dir();
+        for source in &catalogue.sets {
+            let (game, kind) = dereth_launch::downloads::kind_of(source);
+            let dir = crate::downloads::Place::in_library(&library, &source.id).set;
+            // Removing a set of the other game's forgets it and leaves its files.
+            if game != Game::Dereth
+                || self.state.sets(game).iter().any(|s| s.path == dir)
+                || !dir.is_dir()
+                || dir.join(dereth_datfetch::INCOMPLETE).exists()
+            {
+                continue;
+            }
+            let files = crate::downloads::read_set(kind, &dir);
+            if dereth_launch::downloads::check(source, &files).is_ok() {
+                self.add_downloaded(kind, &dir);
+            }
+        }
     }
 
     /// Stop the download that is going; what it downloaded is kept for the next try.

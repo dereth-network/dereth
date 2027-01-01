@@ -11,9 +11,13 @@ autotests = false
 [dependencies]
 # The pack format shared by the world builders: a world's layers, its rows, and the rules they fold by.
 dereth-pack.workspace = true
+# The chance of a recipe, the same on every computer.
+dereth-primitives.workspace = true
 # Many files read, and many items folded, at once.
 rayon.workspace = true
 serde_json.workspace = true
+# What a picture or a model a change names is told by.
+sha2.workspace = true
 # Its rows written in the order they are read, as the server's rows writer writes them.
 toml = { workspace = true, features = ["preserve_order"] }
 # A pack file changed in place, its comments and layout kept.

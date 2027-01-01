@@ -32,6 +32,14 @@ fn the_command_answers_its_usage_and_refuses_what_is_not_a_command() {
     ] {
         assert!(text.contains(command), "{command}: {text}");
     }
+    // A command's own help is its own lines, whatever stands before the asking.
+    for asked in [&["change", "--help"][..], &["change", "write", "-h"]] {
+        let help = lyceum(asked);
+        assert!(help.status.success());
+        let text = String::from_utf8_lossy(&help.stdout).into_owned();
+        assert!(text.contains("--though-refused"), "{text}");
+        assert!(text.lines().all(|l| l.starts_with("lyceum change ")));
+    }
     let wrong = lyceum(&["forge"]);
     assert_eq!(wrong.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&wrong.stderr).contains("forge is not a command"));
@@ -403,7 +411,7 @@ fn a_month_or_a_change_is_refused_when_its_line_says_too_little_or_too_much() {
     for (line, says) in [
         (
             &["month"][..],
-            "month takes list, find, show, faults or rows",
+            "month takes list, find, show, faults, rows or play",
         ),
         (&["month", "list"], "list takes a world file"),
         (
@@ -424,19 +432,41 @@ fn a_month_or_a_change_is_refused_when_its_line_says_too_little_or_too_much() {
                 "--most",
                 "few",
             ],
-            "--most is a whole number",
+            "--most must be a whole number",
         ),
         (
             &["month", "rows", "world.toml", "2012-02"],
             "rows takes a world file, a month and a new folder",
         ),
         (
+            &[
+                "month",
+                "rows",
+                "world.toml",
+                "2012-02",
+                "out",
+                "--with",
+                "a.toml",
+                "--yours",
+                "settings",
+            ],
+            "rows takes --with or --yours, not both",
+        ),
+        (
+            &["month", "play", "world.toml"],
+            "play takes a world file and a month",
+        ),
+        (
             &["change", "apply"],
-            "change takes add, check, write, make or answer",
+            "change takes add, take, check, write, make, answer or of",
+        ),
+        (
+            &["change", "take", "world.toml", "work.toml", "a.es"],
+            "take takes --month <month>",
         ),
         (
             &["change", "answer", "world.toml", "a.zip"],
-            "answer takes a world file, a change and what is said of it",
+            "answer takes a world file, a change file and a review",
         ),
         (
             &["change", "check", "world.toml", "a.zip", "--dry-run"],
@@ -446,10 +476,96 @@ fn a_month_or_a_change_is_refused_when_its_line_says_too_little_or_too_much() {
             &["change", "make", "world.toml", "work.toml"],
             "change make takes --out <file>",
         ),
+        (
+            &["change", "of", "world.toml", "--release", "world.toml"],
+            "change of takes --release",
+        ),
     ] {
         let out = lyceum(line);
         assert_eq!(out.status.code(), Some(2), "{line:?}");
         let said = String::from_utf8_lossy(&out.stderr);
         assert!(said.contains(says), "{line:?}: {said}");
     }
+}
+
+/// What is done in a change set after its merge was stopped would be taken for merged with it.
+#[test]
+fn a_change_set_that_is_only_partly_merged_is_left_as_it_is() {
+    let dir = std::env::temp_dir().join(format!("lyceum-cli-partly-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("work.toml");
+    std::fs::write(&file, "format = 1\n").unwrap();
+    std::fs::write(dir.join("work.toml.writing"), "").unwrap();
+    let given = dir.join("a.txt");
+    std::fs::write(&given, "").unwrap();
+    let (name, given) = (file.to_str().unwrap(), given.to_str().unwrap());
+    for what in ["add", "take"] {
+        let mut args = vec!["change", what, "world.toml", name, given];
+        if what == "take" {
+            args.extend(["--month", "2001-01"]);
+        }
+        let out = lyceum(&args);
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success());
+        assert!(
+            said.contains("merging it was interrupted"),
+            "{what}: {said}"
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "format = 1\n");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Some files of a world whose update was cut short are in another folder: read as it is, it would
+/// seem to lack them.
+#[test]
+fn a_world_whose_update_isnt_finished_is_not_read() {
+    let dir = std::env::temp_dir().join(format!("lyceum-cli-updated-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("mine")).unwrap();
+    let world = dir.join("mine/world.toml");
+    std::fs::write(&world, "key = \"mine\"\n").unwrap();
+    let into = dir.join("rows");
+    let rows = || {
+        let (world, into) = (world.to_str().unwrap(), into.to_str().unwrap());
+        let out = lyceum(&["month", "rows", world, "2001-06", into]);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let words = "an update of this world isn't finished";
+    assert!(!rows().contains(words));
+    std::fs::create_dir_all(dir.join(".mine-fetching")).unwrap();
+    let said = rows();
+    assert!(said.contains(words), "{said}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn new_from_a_month_prints_the_new_worlds_file_and_says_in_one_line_why_it_cant() {
+    let dir = std::env::temp_dir().join(format!("lyceum-cli-from-{}", std::process::id()));
+    let other = dir.join("other/world.toml");
+    std::fs::create_dir_all(dir.join("other/base")).unwrap();
+    std::fs::write(
+        &other,
+        "key = \"other\"\npacks = [\"base\"]\n[base]\ndate = \"1999-11-02\"\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("other/base/pack.toml"), "name = \"base\"\n").unwrap();
+    let new = |month: &str| {
+        let (to, from) = (dir.join("mine"), other.to_str().unwrap());
+        let to = to.to_str().unwrap();
+        lyceum(&[
+            "new", to, "--from", from, "--month", month, "--title", "Mine",
+        ])
+    };
+    let out = new("2003-06");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(said, "lyceum: other has no month 2003-06\n");
+    let out = new("base");
+    assert!(out.status.success());
+    let said = String::from_utf8_lossy(&out.stdout);
+    let world = dir.join("mine/world.toml");
+    assert_eq!(std::path::Path::new(said.trim_end()), world);
+    assert!(world.is_file());
+    std::fs::remove_dir_all(&dir).unwrap();
 }

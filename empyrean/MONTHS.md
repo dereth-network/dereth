@@ -107,9 +107,14 @@ The Dereth launcher hosts months with this command, in the folders it keeps its 
 - `--serves <layer>` hosts the month in a folder another program made. It says which month that world serves
   now, by its folder's name in `patches/` (`base` for the launch), or `none` while it has served nothing. The
   same rules go for it: characters are backed up and checked, and never go back. No `README.txt` is written.
+- `--end-of-retail` in place of `--out` only says, as a line of JSON, whether this computer has the
+  end-of-retail data files, which every client needs for its interface, or the month brings them. Ask before a
+  month that takes long to download.
 - `--progress` prints a line of JSON for each step: `downloading` (with `what`, `done` and `total` in bytes),
   `unpacking`, `backing-up`, `building` and `checking`.
 - `--json` makes the last line one of JSON: the address, the configuration and the client's switches.
+
+`lyceum month play` does all of it for a month you are changing, and opens the game.
 
 ## Earlier months
 

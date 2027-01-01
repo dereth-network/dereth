@@ -20,6 +20,11 @@ pub enum Val<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct List<'a>(&'a [u8]);
 
+impl List<'_> {
+    /// The one with nothing in it.
+    pub(crate) const NONE: Self = Self(&[]);
+}
+
 /// Values by name, in the order of their names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Table<'a>(&'a [u8]);

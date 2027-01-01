@@ -2545,6 +2545,52 @@ impl SetObjects {
     }
 }
 
+/// Not ACE (V-tried-conversations): an emote action that ran.
+#[derive(Debug, Clone)]
+pub struct Run {
+    /// When, by the world's monotonic clock.
+    pub at: std::time::Duration,
+    pub owner: ObjectGuid,
+    pub owner_class: u32,
+    pub target: Option<ObjectGuid>,
+    pub set: Arc<PropertiesEmote>,
+    pub action: usize,
+    /// Which of the captured messages it sent; those of the sets it ran are among them.
+    pub sent: std::ops::Range<usize>,
+}
+
+/// [`execute_emote`], written down when the world wants to know what runs.
+fn execute_and_note(
+    w: &mut World,
+    this: ObjectGuid,
+    emote_set: &Arc<PropertiesEmote>,
+    (emote_idx, emote): (usize, &PropertiesEmoteAction),
+    target_object: Option<ObjectGuid>,
+) -> f32 {
+    use crate::network::game_messages::game_message::captured;
+    let at = w.now.monotonic;
+    let owner_class = w.emotes_run.is_some().then(|| weenie_class_id(w, this));
+    let noted = w.emotes_run.as_mut().zip(owner_class);
+    let noted = noted.map(|(all, owner_class)| {
+        let from = captured();
+        all.push(Run {
+            at,
+            owner: this,
+            owner_class,
+            target: target_object,
+            set: Arc::clone(emote_set),
+            action: emote_idx,
+            sent: from..from,
+        });
+        all.len() - 1
+    });
+    let delay = execute_emote(w, this, emote_set, emote, target_object);
+    if let Some(run) = noted.and_then(|n| w.emotes_run.as_mut()?.get_mut(n)) {
+        run.sent.end = captured();
+    }
+    delay
+}
+
 /// `Nested--; if (Nested == 0) IsBusy = false;`
 fn end_nested(w: &mut World, this: ObjectGuid) {
     let e = em_mut(w, this);
@@ -2714,12 +2760,12 @@ fn do_enqueue(
             );
         }
         if w.objects.contains(this) {
-            execute_emote(w, this, emote_set, emote, target_object);
+            execute_and_note(w, this, emote_set, (emote_idx, emote), target_object);
         }
         return;
     }
 
-    let next_delay = execute_emote(w, this, emote_set, emote, target_object);
+    let next_delay = execute_and_note(w, this, emote_set, (emote_idx, emote), target_object);
 
     // DIVERGE (V560): an object gone after its own emote ends its set here (ACE's would go on
     // with the detached object).

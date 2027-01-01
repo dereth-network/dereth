@@ -85,6 +85,16 @@ impl PropertyManagerState {
         lock(&self.shard_config)
     }
 
+    /// Not ACE: these settings for another world, whose changes to them are kept nowhere.
+    #[must_use]
+    pub fn detached(&self) -> Self {
+        Self {
+            caches: Mutex::new(self.caches().clone()),
+            shard_config: shard_config_handle(Box::new(MemShard::new())),
+            worker_thread: None,
+        }
+    }
+
     /// Not ACE: the cache entry for `key`, for tests and diagnostics (`None` when not cached).
     #[must_use]
     pub fn cached_bool(&self, key: &str) -> Option<ConfigurationEntry<bool>> {
@@ -126,7 +136,7 @@ fn lock<T: ?Sized>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 // ACE: PropertyManager.CachedBooleanSettings, PropertyManager.CachedLongSettings, PropertyManager.CachedDoubleSettings, PropertyManager.CachedStringSettings
 /// caching internally to the server
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct Caches {
     bools: BTreeMap<String, ConfigurationEntry<bool>>,
     longs: BTreeMap<String, ConfigurationEntry<i64>>,

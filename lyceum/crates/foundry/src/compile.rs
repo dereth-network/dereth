@@ -29,8 +29,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use dereth_artwork::dyes::Dyes;
+use dereth_artwork::make;
+use dereth_artwork::records::NewRecord;
 use dereth_assets::world::{CellLandblock, LandblockInfo, ObjectEntry};
-use dereth_assets::{Region, Surface, SurfaceTexture};
+use dereth_assets::Region;
 use dereth_dat::overlay::{container_name, OverlayDir, OverlayWriter};
 use dereth_dat::{decompose, ModernDat};
 use dereth_primitives::land_grid::LandGrid;
@@ -41,15 +44,14 @@ use crate::dats::{files_of, DatSet};
 use crate::error::{Error, Loc};
 use crate::lock::Lock;
 use crate::source::{
-    self, CellRef, Height, LandblockEdits, Located, MoveBuilding, MoveStatic, NewRecord, Pack,
-    PixelFormat, Place, RecordRef, Rotation, Target, Which,
+    self, CellRef, Height, LandblockEdits, Located, MoveBuilding, MoveStatic, Pack, Place,
+    RecordRef, Rotation, Target, Which,
 };
 use crate::sql::{self, Token};
 use crate::symbol::Kind;
 use crate::world::World;
 
-/// The version a new record is stamped with, as a patched record is marked.
-pub const NEW_RECORD_VERSION: u16 = 3;
+pub use dereth_artwork::make::NEW_RECORD_VERSION;
 
 /// The region record, whose height table turns a vertex's index into meters.
 pub const REGION: DataId = DataId(0x1300_0000);
@@ -164,6 +166,9 @@ pub struct Compiled {
     /// again when their rows change ([`recompile_tables`]).
     pub tables_below: BTreeMap<u32, Option<Staged>>,
     pub tables_said: Vec<String>,
+    /// What the packs' clothing ([`crate::clothing`]) was written over, by id: `None` for a record
+    /// that wasn't there.
+    pub clothing_below: BTreeMap<u32, Option<Staged>>,
     /// The pieces of the AC2 dungeon kits the packs ask for: the land's own, or made from the
     /// player's install.
     pub ac2_pieces: Vec<crate::ac2_kit::Ac2Piece>,
@@ -795,28 +800,16 @@ pub fn number(
             continue;
         }
         let id = match kind {
-            // The files before Throne of Destiny reach a model's detail record by the model's own
-            // id: the record takes the id its nearest level's implies.
-            Kind::Degrade if base.layout() == dereth_dat::ContainerEra::Classic => {
-                let level = crate::model_import::nearest_level(symbol);
-                let model = lock.get(Kind::GfxObj, &level).ok_or_else(|| {
-                    Error::Refused(format!("{symbol} has no model {level} to be found by"))
-                })?;
-                let id = dereth_assets::geometry::implicit_degrade_id(DataId(model)).raw();
-                if base.has_portal(DataId(id)) || lock.holds_record_id(id) {
-                    return Err(Error::Refused(format!(
-                        "{symbol}: {id:#010X}, the id {level} reaches its detail by, is taken"
-                    )));
-                }
-                id
-            }
             Kind::GfxObj
             | Kind::Setup
             | Kind::Environment
             | Kind::Degrade
             | Kind::RenderSurface
             | Kind::SurfaceTexture
-            | Kind::Surface => {
+            | Kind::Surface
+            | Kind::Palette
+            | Kind::PaletteSet
+            | Kind::Clothing => {
                 let (lo, hi) = kind.span().unwrap_or((0, 0));
                 // The portal files' records only: a cell file's (a landblock's land, `0xXXYYFFFF`)
                 // shares these spans' numbers, and a finer or imported land stages one for every
@@ -828,18 +821,10 @@ pub fn number(
                     .copied()
                     .filter(|id| (lo..=hi).contains(id))
                     .max();
-                let mut id = highest_in(base, lo, hi)
-                    .max(staged_in_span.unwrap_or(0))
-                    .saturating_add(1);
-                while id <= hi && (base.has_portal(DataId(id)) || lock.holds_record_id(id)) {
-                    id += 1;
-                }
-                if id > hi {
-                    return Err(Error::Refused(format!(
-                        "no {kind} id is left for {symbol}: {lo:#010X} to {hi:#010X} is full"
-                    )));
-                }
-                id
+                let above = highest_in(base, lo, hi).max(staged_in_span.unwrap_or(0));
+                make::number(lock, *kind, symbol, base.layout(), above, &|id| {
+                    base.has_portal(DataId(id))
+                })?
             }
             Kind::Wcid => {
                 let held: BTreeSet<u32> = lock.of(Kind::Wcid).map(|(_, id)| id).collect();
@@ -975,74 +960,26 @@ fn defined_records(packs: &[Pack], overrides: &[Override]) -> Defs {
     out
 }
 
-/// A picture, read: width, height, and four bytes a pixel, red, green, blue, alpha.
-fn read_picture(at: &Loc, path: &Path) -> Result<(u32, u32, Vec<u8>), Error> {
-    let bytes = std::fs::read(path).map_err(|e| Error::io(path, e))?;
-    let bad = |why: String| Error::source(at, format!("{}: {why}", path.display()));
-    let mut decoder = png::Decoder::new(bytes.as_slice());
-    decoder.set_transformations(png::Transformations::normalize_to_color8());
-    let mut reader = decoder.read_info().map_err(|e| bad(e.to_string()))?;
-    let mut buf = vec![0; reader.output_buffer_size()];
-    let info = reader
-        .next_frame(&mut buf)
-        .map_err(|e| bad(e.to_string()))?;
-    let (w, h) = (info.width, info.height);
-    if !w.is_power_of_two() || !h.is_power_of_two() || w > 2048 || h > 2048 {
-        return Err(bad(format!(
-            "{w} x {h}: a texture's sides are powers of two, up to 2048"
-        )));
+/// The palettes the packs' dyed sets and pictures make with them, added to what `defs` defines.
+fn dyed_palettes(
+    packs: &[Pack],
+    base: &DatSet,
+    c: &Compiled,
+    defs: &mut Defs,
+) -> Result<(), Error> {
+    let rows = (packs.iter().flat_map(|p| &p.records)).filter(|r| !defs.skip.contains(&r.at));
+    let view = View { base, c };
+    let dyed = make::dyed(rows.clone(), base.era, &|id| view.get_portal(id.raw()))?;
+    for (sym, at) in dyed {
+        defs.defined.insert((Kind::Palette, sym), at);
     }
-    let channels = match info.color_type {
-        png::ColorType::Grayscale => 1,
-        png::ColorType::GrayscaleAlpha => 2,
-        png::ColorType::Rgb => 3,
-        png::ColorType::Rgba => 4,
-        png::ColorType::Indexed => return Err(bad("an indexed picture was not expanded".into())),
-    };
-    let mut rgba = Vec::with_capacity(w as usize * h as usize * 4);
-    for row in buf[..info.buffer_size()].chunks_exact(info.line_size) {
-        for px in row[..w as usize * channels].chunks_exact(channels) {
-            rgba.extend_from_slice(&match channels {
-                1 => [px[0], px[0], px[0], 255],
-                2 => [px[0], px[0], px[0], px[1]],
-                3 => [px[0], px[1], px[2], 255],
-                _ => [px[0], px[1], px[2], px[3]],
-            });
+    for r in rows {
+        for (kind, sym) in r.item.brings() {
+            let key = (kind, sym.to_owned());
+            defs.defined.entry(key).or_insert_with(|| r.at.clone());
         }
     }
-    Ok((w, h, rgba))
-}
-
-/// A picture's pixels in a record's format, top row first.
-fn pixels(format: PixelFormat, rgba: &[u8]) -> Vec<u8> {
-    let quads = rgba.as_chunks::<4>().0;
-    match format {
-        PixelFormat::A8R8G8B8 => quads
-            .iter()
-            .flat_map(|p| [p[2], p[1], p[0], p[3]])
-            .collect(),
-        PixelFormat::R8G8B8 => quads.iter().flat_map(|p| [p[2], p[1], p[0]]).collect(),
-    }
-}
-
-fn resolve(
-    lock: &Lock,
-    defined: &Defined,
-    at: &Loc,
-    kind: Kind,
-    r: &RecordRef,
-) -> Result<DataId, Error> {
-    match r {
-        RecordRef::Id(id) => Ok(*id),
-        RecordRef::Symbol(sym) => {
-            if !defined.contains_key(&(kind, sym.clone())) {
-                return Err(Error::source(at, format!("no pack defines {kind} {sym}")));
-            }
-            lock.get(kind, sym)
-                .map(DataId)
-                .ok_or_else(|| Error::source(at, format!("{kind} {sym} was not numbered")))
-        }
-    }
+    Ok(())
 }
 
 fn build_records(
@@ -1050,191 +987,53 @@ fn build_records(
     defs: &Defs,
     view_base: &DatSet,
     c: &mut Compiled,
+    clothing_only: bool,
 ) -> Result<(), Error> {
-    let era = view_base.era;
-    let defined = &defs.defined;
-    // The pictures this build makes, by id: in files whose image textures hold their pixels, a
-    // texture is made from its first image's.
-    let mut pictures: BTreeMap<u32, crate::pictures::Rgba> = BTreeMap::new();
-    // Those textures, made once every picture is: each with its source, its first image and its
-    // version.
-    let mut holding: Vec<(DataId, Loc, DataId, u16)> = Vec::new();
-    for p in packs {
-        for r in &p.records {
-            if defs.skip.contains(&r.at) {
-                continue;
-            }
-            let at = &r.at;
-            let kind = r.item.kind();
-            let id = match r.item.target() {
-                Target::New(sym) => {
-                    resolve(&c.lock, defined, at, kind, &RecordRef::Symbol(sym.clone()))?
-                }
-                Target::Replace(id) => {
-                    if id.raw() >> 24 != kind.span().map_or(0, |(lo, _)| lo >> 24) {
-                        return Err(Error::source(
-                            at,
-                            format!("{:#010X} is not a {kind}", id.raw()),
-                        ));
-                    }
-                    *id
-                }
-            };
-            let version = {
-                let view = View { base: view_base, c };
-                match r.item.target() {
-                    Target::Replace(_) => {
-                        let Some((_, v)) = view.get_portal(id.raw()) else {
-                            return Err(Error::source(
-                                at,
-                                format!(
-                                    "{:#010X} is not in the files; a new record has a name",
-                                    id.raw()
-                                ),
-                            ));
-                        };
-                        v
-                    }
-                    Target::New(_) => NEW_RECORD_VERSION,
-                }
-            };
-            let held = |r: Result<Vec<u8>, dereth_assets::AssetError>| {
-                r.map_err(|e| {
-                    Error::source(
-                        at,
-                        format!(
-                            "{:#010X} cannot be written in {}: {e}",
-                            id.raw(),
-                            files_of(era)
-                        ),
-                    )
-                })
-            };
-            let bytes = match &r.item {
-                NewRecord::Geometry { record, .. } => {
-                    if let Some(picture) = record.picture() {
-                        pictures.insert(id.raw(), picture);
-                    }
-                    record.encode(era, id, |kind, reference| {
-                        resolve(&c.lock, defined, at, kind, reference)
-                    })?
-                }
-                NewRecord::RenderSurface {
-                    picture,
-                    format,
-                    category,
-                    ..
-                } => {
-                    let (width, height, rgba) = read_picture(at, picture)?;
-                    let picture = crate::pictures::Rgba {
-                        width,
-                        height,
-                        pixels: rgba,
-                    };
-                    let bytes = held(crate::pictures::image_record(era, id, &picture, || {
-                        (format.id(), *category, pixels(*format, &picture.pixels))
-                    }))?;
-                    pictures.insert(id.raw(), picture);
-                    bytes
-                }
-                NewRecord::SurfaceTexture {
-                    levels, category, ..
-                } => {
-                    let levels: Vec<DataId> = levels
-                        .iter()
-                        .map(|l| resolve(&c.lock, defined, at, Kind::RenderSurface, l))
-                        .collect::<Result<_, _>>()?;
-                    match era.container_era() {
-                        dereth_dat::ContainerEra::Classic => {
-                            let Some(first) = levels.first() else {
-                                return Err(Error::source(at, "an image texture has an image"));
-                            };
-                            holding.push((id, at.clone(), *first, version));
-                            continue;
-                        }
-                        dereth_dat::ContainerEra::Modern => held(
-                            SurfaceTexture {
-                                id,
-                                data_category: *category,
-                                // The constant every image texture carries.
-                                unknown_byte: 2,
-                                source_levels: levels,
-                            }
-                            .encode_for(era),
-                        )?,
-                    }
-                }
-                NewRecord::Surface {
-                    surface_type,
-                    texture,
-                    palette,
-                    color,
-                    translucency,
-                    luminosity,
-                    diffuse,
-                    ..
-                } => held(
-                    Surface {
-                        surface_type: *surface_type,
-                        orig_texture_id: texture
-                            .as_ref()
-                            .map(|t| resolve(&c.lock, defined, at, Kind::SurfaceTexture, t))
-                            .transpose()?,
-                        orig_palette_id: if texture.is_some() {
-                            Some(match palette {
-                                Some(RecordRef::Id(id)) => *id,
-                                Some(RecordRef::Symbol(s)) => {
-                                    return Err(Error::source(
-                                        at,
-                                        format!("{s}: a palette is named by its id"),
-                                    ))
-                                }
-                                None => DataId(0),
-                            })
-                        } else {
-                            None
-                        },
-                        color_value: *color,
-                        translucency: *translucency,
-                        luminosity: *luminosity,
-                        diffuse: *diffuse,
-                    }
-                    .encode_for(era, id),
-                )?,
-            };
-            c.records.entry(ModernDat::Portal).or_default().insert(
-                id.raw(),
-                Staged {
-                    bytes: bytes.into(),
-                    version,
-                },
-            );
-        }
-    }
-    for (id, at, first, version) in holding {
-        let picture = match pictures.get(&first.raw()) {
-            Some(p) => p.clone(),
-            None => {
-                let view = View { base: view_base, c };
-                let Some((bytes, _)) = view.get_portal(first.raw()) else {
-                    return Err(Error::source(
-                        &at,
-                        format!("image {:#010X} is not in the files", first.raw()),
-                    ));
-                };
-                crate::pictures::picture_of_image(era, first, &bytes)
-                    .map_err(|e| Error::source(&at, format!("{:#010X}: {e}", first.raw())))?
-            }
+    let rows = packs.iter().flat_map(|p| &p.records);
+    let rows = rows.filter(|r| !defs.skip.contains(&r.at));
+    let made = {
+        let view = View { base: view_base, c };
+        let over = make::Over {
+            era: view_base.era,
+            record: &|id| view.get_portal(id.raw()),
+            files: &make::DiskResources,
+            defined: &|kind, sym| defs.defined.contains_key(&(kind, sym.to_owned())),
+            id: &|kind, sym| c.lock.get(kind, sym),
         };
-        let bytes = crate::pictures::texture_holding(era, id, &picture)
-            .map_err(|e| Error::source(&at, format!("{:#010X}: {e}", id.raw())))?;
-        c.records.entry(ModernDat::Portal).or_default().insert(
-            id.raw(),
-            Staged {
-                bytes: bytes.into(),
-                version,
-            },
-        );
+        // The clothing decides how the pictures it wears are made, so those are made again with it.
+        let again = |r: &NewRecord| r.is_clothing() || matches!(r, NewRecord::Dyed(_));
+        let mut dyes = Dyes::default();
+        let now = rows.clone().filter(|r| !clothing_only || again(&r.item));
+        let mut made = make::make(now, &over, &mut dyes)?;
+        let colored = {
+            let by_id: BTreeMap<u32, &make::Made> = made.iter().map(|m| (m.id.raw(), m)).collect();
+            let over = make::Over {
+                record: &|id| match by_id.get(&id.raw()) {
+                    Some(m) => Some((m.bytes.clone(), m.version)),
+                    None => (over.record)(id),
+                },
+                ..over
+            };
+            dyes.finish(rows, &over)?
+        };
+        let again: BTreeSet<DataId> = colored.iter().map(|m| m.id).collect();
+        made.retain(|m| !again.contains(&m.id));
+        made.extend(colored);
+        made
+    };
+    if made.is_empty() {
+        return Ok(());
+    }
+    let portal = c.records.entry(ModernDat::Portal).or_default();
+    for m in made {
+        let staged = Staged {
+            bytes: m.bytes.into(),
+            version: m.version,
+        };
+        let was = portal.insert(m.id.raw(), staged);
+        if m.clothing {
+            c.clothing_below.entry(m.id.raw()).or_insert(was);
+        }
     }
     Ok(())
 }
@@ -2886,7 +2685,8 @@ pub fn compile_with(
     read_imports(world, base, &mut c)?;
     land_layer(world, base, &mut c)?;
     check_vertices(packs, &c.grid)?;
-    let defs = defined_records(packs, &c.overrides);
+    let mut defs = defined_records(packs, &c.overrides);
+    dyed_palettes(packs, base, &c, &mut defs)?;
     // Every symbol the SQL names, and every new cell, read before anything is numbered.
     let (tokens, mut wanted) = sql_symbols(packs, &defs.defined)?;
     wanted.extend(cell_symbols(packs, None));
@@ -2900,7 +2700,7 @@ pub fn compile_with(
         world.id_start(Kind::Wcid),
     )?;
     c.lock = lock;
-    build_records(packs, &defs, base, &mut c)?;
+    build_records(packs, &defs, base, &mut c, false)?;
     c.settled.insert(Part::Records, defs.settled.clone());
     ac2_kits(packs, &world.imports, base, ac2, &mut c)?;
     edit_landblocks(packs, base, &mut c, None)?;
@@ -2971,6 +2771,37 @@ pub fn recompile_tables(packs: &[Pack], base: &DatSet, c: &mut Compiled) -> Resu
             }
         }
     }
+    c.records.retain(|_, r| !r.is_empty());
+    Ok(())
+}
+
+/// Make the packs' palettes, palette sets and clothing tables again, after their rows changed: what
+/// they were written over is put back, new ones are numbered after those the lockfile holds, and
+/// they are made as [`compile`] makes them. Every other record stands.
+///
+/// # Errors
+/// As [`compile`].
+pub fn recompile_clothing(packs: &[Pack], base: &DatSet, c: &mut Compiled) -> Result<(), Error> {
+    let portal = c.records.entry(ModernDat::Portal).or_default();
+    for (id, was) in std::mem::take(&mut c.clothing_below) {
+        match was {
+            Some(s) => {
+                portal.insert(id, s);
+            }
+            None => {
+                portal.remove(&id);
+            }
+        }
+    }
+    let mut defs = defined_records(packs, &c.overrides);
+    dyed_palettes(packs, base, c, &mut defs)?;
+    let wanted: BTreeSet<(Kind, String)> = defs.defined.keys().cloned().collect();
+    let mut lock = c.lock.clone();
+    let numbered = number(&mut lock, &wanted, base, &c.imported, &c.tombstones, 0)?;
+    c.lock = lock;
+    c.numbered.extend(numbered);
+    build_records(packs, &defs, base, c, true)?;
+    c.settled.insert(Part::Records, defs.settled);
     c.records.retain(|_, r| !r.is_empty());
     Ok(())
 }
@@ -3061,14 +2892,22 @@ pub fn refresh_sql(
     lock: &Lock,
     c: &mut Compiled,
 ) -> Result<(), Error> {
-    let defined = defined_records(packs, &c.overrides).defined;
+    let mut defs = defined_records(packs, &c.overrides);
+    dyed_palettes(packs, base, c, &mut defs)?;
+    let defined = defs.defined;
     let (tokens, mut wanted) = sql_symbols(packs, &defined)?;
     wanted.extend(cell_symbols(packs, None));
     let mut lock = lock.clone();
-    // The cells keep the numbers their records were made with, and the loot tables the numbers
-    // they were first given, which the editor knows them by; so do the spawns a dropped
+    // The cells and the clothing keep the numbers their records were made with, and the loot tables
+    // the numbers they were first given, which the editor knows them by; so do the spawns a dropped
     // building's or copied dungeon's row names, which a world repository's placements carry.
-    for kind in [Kind::Cell, Kind::Treasure] {
+    for kind in [
+        Kind::Cell,
+        Kind::Treasure,
+        Kind::Palette,
+        Kind::PaletteSet,
+        Kind::Clothing,
+    ] {
         for (symbol, id) in c.lock.of(kind) {
             if lock.get(kind, symbol).is_none() {
                 lock.insert(kind, symbol, id);

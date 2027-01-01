@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use dereth_pack::records::{parts, Given, Part, Slot};
 use serde_json::Value as Json;
 
+use crate::odds::Odds;
 use crate::schema::Kind;
 use crate::scores::Scores;
 use crate::value::{encode, Table, Val};
@@ -29,6 +30,8 @@ pub struct Meaning {
     rules: Vec<(String, Want)>,
     /// By enum, the values the game hasn't always had, each with the test of the months it has.
     exists: BTreeMap<String, BTreeMap<i64, usize>>,
+    /// By kind of row, by its place, the fields that work in the months the game hasn't their value.
+    kept: Vec<BTreeSet<String>>,
     /// Items the server makes with no row that says so.
     made: BTreeSet<String>,
     /// Each era's own rules, by the names of the rules row's fields, as the annals keep values.
@@ -50,12 +53,116 @@ pub(crate) struct Says {
     pub echoes: Vec<Echo>,
     /// The tables a person says as one number.
     pub scores: Scores,
+    /// What one says and does to a player.
+    pub talks: Option<Talks>,
+    /// The lists whose entries are drawn, by their fields, and how likely each is.
+    pub odds: HashMap<String, Odds>,
+    /// How a treasure of the kind is rolled.
+    pub rolls: Option<Rolls>,
     pub stands: Option<Stands>,
     pub leads: Option<Leads>,
     /// When one of the kind trades with people where it stands.
     pub trades: Option<Vec<Test>>,
     /// For a kind whose items are there for nothing unless something gives them: when one is so.
     pub given: Option<Vec<Test>>,
+    /// The field without which one of the kind has no model, and can't be in the game.
+    pub body: Option<String>,
+    /// What one is only half made without.
+    pub needs: Vec<Need>,
+    /// The field with the name the game finds one by, which no two of the kind may share.
+    pub own_name: Option<String>,
+    /// Which of the kind the game makes characters from.
+    pub characters: Option<Characters>,
+}
+
+/// The things of a kind that the game makes the characters of people from, by the names it finds
+/// them by, in small letters.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Characters {
+    players: BTreeSet<String>,
+    /// Those of the people who run the server.
+    staff: BTreeSet<String>,
+    /// The fields that give a character powers over others.
+    pub powers: BTreeSet<String>,
+}
+
+impl Characters {
+    fn read(c: &Json) -> Option<Self> {
+        let all = |of: &str| -> Option<BTreeSet<String>> {
+            let all = c[of].as_array()?.iter();
+            all.map(|n| n.as_str().map(str::to_owned)).collect()
+        };
+        Some(Self {
+            players: all("players")?,
+            staff: all("staff")?,
+            powers: all("powers")?,
+        })
+    }
+
+    /// Whose characters are made from the thing the game finds by `name`: staff's, or (`false`)
+    /// players'; nobody's, mostly.
+    #[must_use]
+    pub fn whose(&self, name: &str) -> Option<bool> {
+        let name = name.to_lowercase();
+        let staff = self.staff.contains(&name);
+        (staff || self.players.contains(&name)).then_some(staff)
+    }
+}
+
+/// Something a thing is only half made without.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Need {
+    /// The field it is in, or the table one entry of which will do.
+    pub field: String,
+    is_table: bool,
+    /// What the field has to be; without, anything will do.
+    want: Option<Want>,
+    /// When one needs it.
+    when: Vec<Test>,
+    /// What spares one of it: a field that is written to be one of these. One left out isn't.
+    unless: Vec<(String, Vec<Plain>)>,
+    /// What is wrong with one without it, and with several: `{field}` is what the field is called.
+    pub says: [String; 2],
+}
+
+impl Need {
+    /// The fields it looks at, or the starts of their names.
+    pub(crate) fn asks(&self, name: &str) -> bool {
+        let own = match self.is_table {
+            true => self.is_in(name),
+            false => name == self.field,
+        };
+        let spares = self.unless.iter().any(|(f, _)| f == name);
+        own || spares || self.when.iter().any(|t| t.field() == Some(name))
+    }
+
+    /// Whether the field `name` is an entry of its table.
+    fn is_in(&self, name: &str) -> bool {
+        let rest = name.strip_prefix(self.field.as_str());
+        self.is_table && rest.is_some_and(|r| r.starts_with('.'))
+    }
+
+    /// Whether a thing lacks it whose fields `row` gives, and that has the fields `names`.
+    pub(crate) fn is_lacked<'r, 'n>(
+        &self,
+        row: &dyn Fn(&str) -> Option<Val<'r>>,
+        mut names: impl Iterator<Item = &'n str>,
+    ) -> bool {
+        if !self.when.iter().all(|t| t.holds(None, row, &|_| false)) {
+            return false;
+        }
+        let is = |f: &str, any: &[Plain]| row(f).is_some_and(|v| any.iter().any(|p| p.val() == v));
+        if self.unless.iter().any(|(f, any)| is(f, any)) {
+            return false;
+        }
+        let v = row(&self.field);
+        let has = match (&self.want, self.is_table) {
+            (_, true) => names.any(|n| self.is_in(n)),
+            (Some(want), _) => want.takes(v),
+            (None, _) => v.is_some(),
+        };
+        !has
+    }
 }
 
 /// The values at one path of a kind's rows.
@@ -128,6 +235,46 @@ pub(crate) struct Naming {
     pub gives: bool,
     /// Whether nothing is wrong with a name no item has.
     pub loose: bool,
+    /// Whether the server refuses a world where no item has the name.
+    pub refused: bool,
+    /// The enum whose words say what stands there where the world has no such item.
+    pub own: Option<String>,
+    /// Of a cell, where the point in it is said.
+    pub point: Option<PointOf>,
+}
+
+/// Where the point is said that is meant in a cell: in one field, a list of three numbers, or in
+/// three, one for each.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PointOf {
+    List(String),
+    Each([String; 3]),
+}
+
+impl PointOf {
+    fn read(s: &Json) -> Option<Self> {
+        if let Some(field) = s.as_str() {
+            return Some(Self::List(field.to_owned()));
+        }
+        let all = s.as_array()?.iter();
+        let all: Vec<String> = all.filter_map(Json::as_str).map(str::to_owned).collect();
+        Some(Self::Each(all.try_into().ok()?))
+    }
+
+    /// The point, in what `field` gives for the names of the fields it is in. A number that isn't
+    /// said is nought.
+    pub fn of<'v>(&self, field: &dyn Fn(&str) -> Option<Val<'v>>) -> Option<[f64; 3]> {
+        match self {
+            Self::List(name) => {
+                let all: Vec<f64> = field(name)?.list()?.iter().map_while(Val::number).collect();
+                all.try_into().ok()
+            }
+            Self::Each(names) => {
+                let number = |name: &String| field(name).and_then(Val::number);
+                Some(names.each_ref().map(|name| number(name).unwrap_or(0.0)))
+            }
+        }
+    }
 }
 
 /// A way an item's name is written: a value between two texts.
@@ -197,6 +344,58 @@ pub(crate) struct Echo {
     pub when: Vec<Test>,
 }
 
+/// Where a kind's rows say what one says and does to a player.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Talks {
+    /// The list with it.
+    pub field: String,
+    /// The kind of item a player's quests are, by its place.
+    pub quests: Option<u8>,
+}
+
+/// How what a treasure makes is drawn.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Rolls {
+    /// The kind, by its place, that is rolled instead of it where one has the same number.
+    pub after: Option<u8>,
+    /// What it may make in turn, each with a chance and an amount of its own.
+    pub gives: Vec<Gives>,
+}
+
+/// Some things a treasure may make: the fields that say how likely, in percent, and how many, and
+/// what they are, one and several of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Gives {
+    pub chance: String,
+    pub least: String,
+    pub most: String,
+    pub what: [String; 2],
+}
+
+impl Rolls {
+    fn read(doc: &Json, kinds: &[Kind]) -> Option<Self> {
+        doc.as_object()?;
+        let gives = doc["gives"].as_array().into_iter().flatten();
+        let gives = gives.filter_map(|g| {
+            let text = |f: &str| g[f].as_str().map(str::to_owned);
+            let what = |i: usize| g["what"][i].as_str().map(str::to_owned);
+            Some(Gives {
+                chance: text("chance")?,
+                least: text("least")?,
+                most: text("most")?,
+                what: [what(0)?, what(1)?],
+            })
+        });
+        Some(Self {
+            after: (0..)
+                .zip(kinds)
+                .find(|(_, k)| doc["after"].as_str() == Some(&k.name))
+                .map(|k| k.0),
+            gives: gives.collect(),
+        })
+    }
+}
+
 /// Where a kind's rows stand, and what stands there: two of one at one spot are one too many.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Stands {
@@ -221,6 +420,22 @@ pub(crate) enum Leads {
     /// One leads where the class does whose number it has in this field, and is called what the
     /// place is.
     As(String),
+    /// One says where to go from what stands as a class: the one that has the number it has in the
+    /// field `of` in its own field `by`. The place is called what the class is, with that number.
+    From {
+        of: String,
+        by: String,
+        cell: String,
+        point: PointOf,
+    },
+    /// One takes whoever it is used on to its own cell and point, when it is of one of these sorts:
+    /// its rows don't say of which it is, but the client's files do.
+    Sends {
+        cell: String,
+        point: PointOf,
+        sorts: Vec<i64>,
+        names: PlaceNames,
+    },
 }
 
 /// What of the title of a thing that leads to a place is the place's name.
@@ -229,6 +444,8 @@ pub(crate) struct PlaceNames {
     /// Words that may stand before it and behind it: of each, the first that do are left out.
     before: Vec<Vec<String>>,
     after: Vec<Vec<String>>,
+    /// Words with which something else begins, such as from where one is sent.
+    until: Vec<Vec<String>>,
     /// Words that say a way, and no place: what has one has no name of a place.
     ways: BTreeSet<String>,
 }
@@ -244,6 +461,7 @@ impl PlaceNames {
         Self {
             before: all("before"),
             after: all("after"),
+            until: all("until"),
             ways: ways.into_iter().flatten().collect(),
         }
     }
@@ -253,19 +471,28 @@ impl PlaceNames {
         let words: Vec<&str> = title.split_whitespace().collect();
         let folded: Vec<String> = words.iter().map(|w| fold(w)).collect();
         let (mut from, mut to) = (0, words.len());
-        let has = |w: &String| self.ways.contains(w);
-        if folded.iter().any(has) {
-            return None;
-        }
         if let Some(b) = self.before.iter().find(|b| folded.starts_with(b)) {
             from = b.len();
         }
-        if let Some(a) = self.after.iter().find(|a| folded[from..].ends_with(a)) {
+        let mut ends =
+            (from..to).filter(|i| self.until.iter().any(|u| folded[*i..].starts_with(u)));
+        to = ends.next().unwrap_or(to);
+        if let Some(a) = self.after.iter().find(|a| folded[from..to].ends_with(a)) {
             to -= a.len();
         }
-        (from < to).then(|| words[from..to].join(" "))
+        if folded[from..to].iter().any(|w| self.ways.contains(w)) {
+            return None;
+        }
+        let name = words[from..to].join(" ");
+        Some(name.trim_end_matches('.').to_owned()).filter(|n| !n.is_empty())
     }
 }
+
+/// The enums whose values people know by the names rows write: what an emote is done for, and what
+/// it does. They're found by their other words too.
+const KNOWN: [&str; 2] = ["EmoteCategory", "EmoteType"];
+/// How such a word ends for what the server does nothing for.
+const IDLE: &str = " with no effect";
 
 /// An enum's values, each with the name rows write and the word a person reads.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -273,11 +500,27 @@ pub struct Enum {
     /// Whether a value is any set of them, each a bit or several.
     pub flags: bool,
     values: BTreeMap<i64, (String, String)>,
+    /// What else a value is called, where its word is its name.
+    also: BTreeMap<i64, String>,
     /// The values by their names and words, as [`fold`] has them.
     found: HashMap<String, i64>,
 }
 
 impl Enum {
+    /// One that goes by the names rows write.
+    fn known(values: &Json, words: &Json) -> Self {
+        let mut out = Self::read(values, words, false);
+        for (v, (name, word)) in &mut out.values {
+            let shown = match word.ends_with(IDLE) {
+                true => format!("{name} (no effect)"),
+                false => name.clone(),
+            };
+            out.found.entry(fold(&shown)).or_insert(*v);
+            out.also.insert(*v, std::mem::replace(word, shown));
+        }
+        out
+    }
+
     fn read(values: &Json, words: &Json, flags: bool) -> Self {
         let mut out = Self {
             flags,
@@ -300,6 +543,11 @@ impl Enum {
             out.found.insert(fold(name), *v);
         }
         out
+    }
+
+    /// Every value, and what a person calls it.
+    pub fn all(&self) -> impl Iterator<Item = (i64, &str)> {
+        self.values.iter().map(|(v, (_, word))| (*v, word.as_str()))
     }
 
     /// The name of `value` as rows write it, when one of them is called so.
@@ -401,13 +649,19 @@ impl Enum {
         let near = self.near(text);
         let near = &near[..near.len().min(3)];
         match near.split_last() {
-            None => format!("{field} is never called {text}"),
-            Some((last, [])) => format!("{field} is never called {text}: do you mean {last}?"),
+            None => format!("{text} isn't a valid {field}"),
+            Some((last, [])) => format!("{text} isn't a valid {field}. Did you mean {last}?"),
             Some((last, more)) => format!(
-                "{field} is never called {text}: do you mean {} or {last}?",
+                "{text} isn't a valid {field}. Did you mean {} or {last}?",
                 more.join(", ")
             ),
         }
+    }
+
+    /// What else `value` is called, by which it can be looked for.
+    #[must_use]
+    pub fn also(&self, value: i64) -> Option<&str> {
+        self.also.get(&value).map(String::as_str)
     }
 
     /// Every value, in order, with its name and its word.
@@ -792,6 +1046,22 @@ impl Test {
         }
     }
 
+    /// The part it asks of beside the value, in the same entry.
+    pub(crate) fn here(&self) -> Option<&str> {
+        match self {
+            Self::Field(Beside::Here(f), _) => Some(f),
+            _ => None,
+        }
+    }
+
+    /// The bit it wants a part beside the value to have, and that part.
+    pub(crate) fn bit(&self) -> Option<(&str, i64)> {
+        match self {
+            Self::Field(Beside::Here(f), Want::Has(bit)) => Some((f, *bit)),
+            _ => None,
+        }
+    }
+
     pub(crate) fn holds<'r>(
         &self,
         beside: Option<Table<'_>>,
@@ -817,7 +1087,11 @@ impl Meaning {
         let flags = strings(&doc["flags"]);
         let mut out = Self::default();
         for (name, values) in object(&doc["enums"]) {
-            let e = Enum::read(&values, &doc["words"][&name], flags.contains(&name));
+            let words = &doc["words"][&name];
+            let e = match KNOWN.contains(&name.as_str()) {
+                true => Enum::known(&values, words),
+                false => Enum::read(&values, words, flags.contains(&name)),
+            };
             out.enums.insert(name, e);
         }
         for (name, values) in object(&doc["properties"]) {
@@ -863,6 +1137,11 @@ impl Meaning {
             }
             out.exists.insert(e, own);
         }
+        let kept = |k: &Kind| {
+            let fields = doc["kept"][&k.name].as_array().into_iter().flatten();
+            fields.filter_map(|f| Some(f.as_str()?.to_owned()))
+        };
+        out.kept = kinds.iter().map(|k| kept(k).collect()).collect();
         for (pattern, numbers) in object(&doc["made"]) {
             let naming = Naming {
                 forms: Form::read(&pattern, kinds).into_iter().collect(),
@@ -932,6 +1211,22 @@ impl Meaning {
             }
         }
         out.scores = Scores::read(&doc["scores"][&kind.name]);
+        let t = &doc["talks"][&kind.name];
+        out.talks = t["in"].as_str().map(|field| Talks {
+            field: field.to_owned(),
+            quests: (0..)
+                .zip(kinds)
+                .find(|(_, k)| t["quests"].as_str() == Some(&k.name))
+                .map(|k| k.0),
+        });
+        let odds = doc["odds"][&kind.name].as_object().into_iter().flatten();
+        out.odds = odds
+            .filter_map(|(field, o)| {
+                let odds = Odds::read(o, |tests| self.tests(tests, true))?;
+                Some((field.clone(), odds))
+            })
+            .collect();
+        out.rolls = Rolls::read(&doc["rolls"][&kind.name], kinds);
         let s = &doc["stands"][&kind.name];
         let text = |f: &str| s[f].as_str().map(str::to_owned);
         if let (Some(cell), Some(at), Some(what), Some(unless)) = (
@@ -949,15 +1244,41 @@ impl Meaning {
         }
         let p = &doc["places"][&kind.name];
         let text = |f: &str| p[f].as_str().map(str::to_owned);
-        out.leads = match (text("to"), text("cell"), text("at"), text("as")) {
-            (Some(field), Some(cell), Some(at), _) => Some(Leads::To {
-                field,
-                cell,
-                at,
-                names: PlaceNames::read(p),
-            }),
-            (.., of) => of.map(Leads::As),
-        };
+        out.leads =
+            if let (Some(field), Some(cell), Some(at)) = (text("to"), text("cell"), text("at")) {
+                let names = PlaceNames::read(p);
+                Some(Leads::To {
+                    field,
+                    cell,
+                    at,
+                    names,
+                })
+            } else if let (Some(of), Some(by), Some(cell), Some(point)) = (
+                text("of"),
+                text("by"),
+                text("cell"),
+                PointOf::read(&p["point"]),
+            ) {
+                Some(Leads::From {
+                    of,
+                    by,
+                    cell,
+                    point,
+                })
+            } else if let (Some(cell), Some(point), Some(sorts)) = (
+                text("cell"),
+                PointOf::read(&p["point"]),
+                p["sorts"].as_array(),
+            ) {
+                Some(Leads::Sends {
+                    cell,
+                    point,
+                    sorts: sorts.iter().filter_map(Json::as_i64).collect(),
+                    names: PlaceNames::read(p),
+                })
+            } else {
+                text("as").map(Leads::As)
+            };
         out.trades = match p.get("trades") {
             Some(tests) => self.tests(tests, false),
             None => None,
@@ -966,7 +1287,30 @@ impl Meaning {
             Some(tests) => self.tests(tests, false),
             None => None,
         };
+        let field = |of: &str| doc[of][&kind.name].as_str().map(str::to_owned);
+        let needs = doc["needs"][&kind.name].as_array().into_iter().flatten();
+        out.needs = needs.filter_map(|n| self.need(n)).collect();
+        (out.body, out.own_name) = (field("bodies"), field("own_names"));
+        out.characters = Characters::read(&doc["characters"][&kind.name]);
         out
+    }
+
+    /// What `n` says a thing needs; `None` when it says it in a way the annals don't know.
+    fn need(&mut self, n: &Json) -> Option<Need> {
+        let says = |i: usize| n["says"][i].as_str().map(str::to_owned);
+        let table = n["table"].as_str();
+        let any =
+            |v: &Json| -> Option<Vec<Plain>> { v.as_array()?.iter().map(Plain::read).collect() };
+        let unless = n["unless"].as_object().into_iter().flatten();
+        let unless = unless.map(|(f, v)| Some((f.clone(), any(v)?)));
+        Some(Need {
+            field: table.or_else(|| n["field"].as_str())?.to_owned(),
+            is_table: table.is_some(),
+            want: Want::read(n),
+            when: self.tests(&n["when"], false)?,
+            unless: unless.collect::<Option<_>>()?,
+            says: [says(0)?, says(1)?],
+        })
     }
 
     /// What `m` says a value says; `None` when it says it in a way the annals don't know.
@@ -999,6 +1343,9 @@ impl Meaning {
                 alike: text("alike"),
                 gives: m["gives"].as_bool().unwrap_or(false),
                 loose: m["loose"].as_bool().unwrap_or(false),
+                refused: m["refused"].as_bool().unwrap_or(false),
+                own: text("own"),
+                point: PointOf::read(&m["point"]),
             })
         };
         Some(Saying {
@@ -1058,7 +1405,8 @@ impl Meaning {
                 let e = match &s.what {
                     What::Enum(e) => self.enums.get(e),
                     What::Property(t) => self.properties.get(t),
-                    _ => None,
+                    What::Names(n) => n.own.as_ref().and_then(|e| self.enums.get(e)),
+                    What::ValueOf { .. } => None,
                 };
                 Some((p, e?))
             })
@@ -1074,6 +1422,33 @@ impl Meaning {
             *kind,
             name.map_or_else(|| format!("{map}.{n}"), |p| format!("{map}.{p}")),
         ))
+    }
+
+    /// Where an item of the kind at `kind` says what it says and does to a player.
+    #[must_use]
+    pub fn talks(&self, kind: u8) -> Option<&Talks> {
+        self.kind(kind)?.talks.as_ref()
+    }
+
+    /// The field the game finds an item of the kind at `kind` by, and which of them it makes
+    /// characters from.
+    #[must_use]
+    pub fn characters(&self, kind: u8) -> Option<(&str, &Characters)> {
+        let own = self.kind(kind)?;
+        Some((own.own_name.as_deref()?, own.characters.as_ref()?))
+    }
+
+    /// How likely the entries of the list `field` of an item of the kind at `kind` are, where they
+    /// are drawn.
+    #[must_use]
+    pub fn odds(&self, kind: u8, field: &str) -> Option<&Odds> {
+        self.kind(kind)?.odds.get(field)
+    }
+
+    /// How a treasure of the kind at `kind` is rolled, when it is one.
+    #[must_use]
+    pub fn rolls(&self, kind: u8) -> Option<&Rolls> {
+        self.kind(kind)?.rolls.as_ref()
     }
 
     pub(crate) fn kind(&self, kind: u8) -> Option<&Says> {
@@ -1237,6 +1612,13 @@ impl Meaning {
     /// always.
     pub(crate) fn exists(&self, name: &str, value: i64) -> Option<usize> {
         self.exists.get(name)?.get(&value).copied()
+    }
+
+    /// Whether the field `field` works also in the months the game hasn't its value.
+    pub(crate) fn keeps(&self, kind: u8, field: &str) -> bool {
+        self.kept
+            .get(usize::from(kind))
+            .is_some_and(|k| k.contains(field))
     }
 
     /// Whether the game hasn't always had every value of the enum `name`.
@@ -1452,6 +1834,33 @@ mod tests {
         let all: Vec<_> = skill.iter().collect();
         assert_eq!(all[0], (1, "Axe", "Axe"));
         assert_eq!(all[2], (47, "MissileWeapons", "Missile Weapons"));
+    }
+
+    #[test]
+    fn emotes_go_by_the_names_the_rows_write_and_are_found_by_their_other_words() {
+        let values = serde_json::json!({ "21": "InqQuest", "7": "Use", "90": "SetEyeTexture" });
+        let words = serde_json::json!({
+            "21": "Ask for a quest done lately", "7": "Is used",
+            "90": "Set their eyes with no effect",
+        });
+        let e = Enum::known(&values, &words);
+        assert_eq!(
+            (e.word(21).as_str(), e.name(21)),
+            ("InqQuest", Some("InqQuest"))
+        );
+        assert_eq!(e.also(21), Some("Ask for a quest done lately"));
+        for said in ["InqQuest", "inq quest", "ask for a quest done lately"] {
+            assert_eq!(e.value(said), Some(21), "{said}");
+        }
+        // One the server does nothing for still says so.
+        assert_eq!(e.word(90), "SetEyeTexture (no effect)");
+        assert_eq!(e.value("SetEyeTexture (no effect)"), Some(90));
+        let found = |text: &str| -> Vec<String> {
+            let all = crate::typing::words(&e, text, &|_| None);
+            all.into_iter().map(|o| o.text).collect()
+        };
+        assert_eq!(found("quest done"), ["InqQuest"]);
+        assert_eq!(found("use"), ["Use"]);
     }
 
     #[test]

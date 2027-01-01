@@ -4,10 +4,14 @@
 //!
 //! | what | looked for in, in order | fetched from |
 //! |---|---|---|
-//! | the base pair | the `--dats` folders alone when any is given; else the launcher's Library and what was fetched before | the archive, as the launcher's Library downloads a set |
+//! | the base pair | the `--dats` folders, the launcher's Library, what was fetched before | the archive, as the launcher's Library downloads a set |
+//! | a land of the world's own | as the base pair | nowhere: the launcher's Library builds it |
 //! | a capture | the `--captures` folders, the launcher's captures, what was fetched before | the archive, as the launcher downloads a capture |
 //! | an image file | as a capture | its own address, once; a month is hosted without one that can't be got |
 //! | a world database | the `--dumps` folder, or the per-user cache | its release, as `empyrean-import fetch` does |
+//!
+//! A folder of data files is the one named or up to [`DEPTH`] below it, by the same rule as the world
+//! builder's ([`data_folders`], [`pairs_in`]).
 //!
 //! What is fetched here is kept beside the world databases in the per-user cache, or in the `--keep`
 //! folder, laid out as the launcher's Library is. The launcher names its Library, and nobody else
@@ -20,11 +24,13 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
-use dereth_dat::DatFile;
+use dereth_dat::{pairs_in, ClassicDat, ModernDat};
 use dereth_datfetch::files::{
-    capture_held, image, image_held, Answer, End, Net, Place, Run, CAPTURES,
+    capture_file, data_folders, image, image_held, land_folders, Answer, End, Net, Place, Run,
+    CAPTURES, DEPTH,
 };
-use dereth_datfetch::{CaptureSource, Catalogue, Fetch, Progress, SetSource, Stage, INCOMPLETE};
+use dereth_datfetch::{CaptureSource, Catalogue, Fetch, Progress, SetSource, Stage};
+use dereth_pack::land::{BuiltLand, WorldLand};
 use dereth_primitives::ContainerEra;
 use empyrean_common::world_release;
 use empyrean_world_db::checkpoint::{Pin, DUMPS_VAR};
@@ -32,16 +38,6 @@ use empyrean_world_db::checkpoint::{Pin, DUMPS_VAR};
 use super::months::{Month, Pair};
 use crate::fetch;
 use crate::steps::Steps;
-use crate::world::restores::capture_file;
-
-/// The names a pair's portal and cell file have: before Throne of Destiny, and from it on.
-const PAIR_FILES: [(&str, &str); 2] = [
-    ("portal.dat", "cell.dat"),
-    ("client_portal.dat", "client_cell_1.dat"),
-];
-
-/// How many folders below a folder given its data files may be.
-const DEPTH: usize = 2;
 
 /// Where a month's files are looked for, and where what is fetched is kept.
 #[derive(Debug, Clone, Default)]
@@ -106,12 +102,24 @@ impl Places {
 
     /// The folder on this computer holding the pair `pair` whole, the named folders first.
     pub(super) fn pair(&self, pair: Pair) -> Option<PathBuf> {
+        let mut all = self.data().flatten();
+        all.find(|dir| pair_files(dir, pair).is_some())
+    }
+
+    /// The folder on this computer holding a land the world that asks for `land` can be served on.
+    fn land(&self, land: &WorldLand) -> Option<PathBuf> {
+        let built = |dir: &Path| BuiltLand::read(dir).ok().flatten();
+        let all = self.data();
+        let mut all = all.flat_map(|f| land_folders(&f).collect::<Vec<_>>());
+        all.find(|dir| built(dir).is_some_and(|b| b.serves(land)))
+    }
+
+    /// The folders of data files there may be, the named ones first: those of each place at once.
+    fn data(&self) -> impl Iterator<Item = Vec<PathBuf>> + '_ {
         let kept = [self.library.as_ref(), Some(&self.fetched)];
-        self.dats
-            .iter()
-            .chain(&self.sets)
-            .chain(kept.into_iter().flatten())
-            .find_map(|d| pair_under(d, pair, DEPTH))
+        let all = self.dats.iter().chain(&self.sets);
+        all.chain(kept.into_iter().flatten())
+            .map(|d| data_folders(d, DEPTH))
     }
 }
 
@@ -145,48 +153,17 @@ fn launcher_folders(var: &dyn Fn(&str) -> Option<OsString>) -> Option<(PathBuf, 
 /// The portal and the cell file of `pair` in the folder `dir`, which may hold another pair beside
 /// it under the other names.
 pub(super) fn pair_files(dir: &Path, pair: Pair) -> Option<[PathBuf; 2]> {
-    let is = |file: &Path, iteration: u32| {
-        DatFile::read_iterations(file).is_ok_and(|i| i.highest == iteration)
-    };
-    PAIR_FILES
-        .iter()
-        .map(|(portal, cell)| [dir.join(portal), dir.join(cell)])
-        .find(|[portal, cell]| is(portal, pair.portal) && is(cell, pair.cell))
+    let (era, _) = pairs_in(dir).into_iter().find(|(_, i)| i.serves(pair))?;
+    Some(match era {
+        ContainerEra::Classic => [ClassicDat::Portal, ClassicDat::Cell].map(|f| f.in_dir(dir)),
+        ContainerEra::Modern => [ModernDat::Portal, ModernDat::Cell].map(|f| f.in_dir(dir)),
+    })
 }
 
 /// The pair in the folder `dir` a server of the era `era`'s files opens; `None` where there is none.
 pub(super) fn pair_in(dir: &Path, era: ContainerEra) -> Option<Pair> {
-    let [older, later] = PAIR_FILES;
-    let (portal, cell) = match era {
-        ContainerEra::Classic => older,
-        ContainerEra::Modern => later,
-    };
-    let highest = |name: &str| {
-        let read = DatFile::read_iterations(&dir.join(name));
-        read.ok().map(|i| i.highest)
-    };
-    Some(Pair {
-        portal: highest(portal)?,
-        cell: highest(cell)?,
-    })
-}
-
-/// The folder holding `pair`: `dir`, or one below it.
-fn pair_under(dir: &Path, pair: Pair, depth: usize) -> Option<PathBuf> {
-    if !dir.join(INCOMPLETE).exists() && pair_files(dir, pair).is_some() {
-        return Some(dir.to_path_buf());
-    }
-    if depth == 0 {
-        return None;
-    }
-    let mut below: Vec<PathBuf> = std::fs::read_dir(dir)
-        .ok()?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_dir())
-        .collect();
-    below.sort();
-    below.iter().find_map(|d| pair_under(d, pair, depth - 1))
+    let mut pairs = pairs_in(dir).into_iter();
+    pairs.find(|(of, _)| *of == era).map(|(_, pair)| pair)
 }
 
 /// Something a month needs: where it is on this computer, or where it is got from.
@@ -200,6 +177,8 @@ pub(super) enum Need<T> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Needs {
     pub(super) pair: Need<SetSource>,
+    /// The folder of the land of its world's own, for a month on one.
+    pub(super) land: Option<PathBuf>,
     pub(super) captures: BTreeMap<String, Need<CaptureSource>>,
     /// Each image file, by its SHA-256, or its address.
     pub(super) images: BTreeMap<String, Need<String>>,
@@ -212,6 +191,8 @@ pub(super) struct Needs {
 pub(super) struct Files {
     /// The folder holding the base pair.
     pub(super) pair: PathBuf,
+    /// The folder of the land of its world's own, for a month on one.
+    pub(super) land: Option<PathBuf>,
     /// Each capture's file, by its id, and each image's, by its SHA-256.
     pub(super) captures: BTreeMap<String, PathBuf>,
 }
@@ -221,16 +202,22 @@ fn size(n: u64) -> String {
     format!("{} MB", n.div_ceil(1_000_000))
 }
 
+/// What a month needs and can't have.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Lacks {
+    /// A sentence for each.
+    pub(super) said: Vec<String>,
+    /// The bytes to download, when it lacks only what nobody allowed to be downloaded.
+    pub(super) bytes: Option<u64>,
+}
+
 /// What `month` needs, found in `places` or offered by the archive's list `catalogue`.
 ///
 /// # Errors
-/// What is neither, a sentence for each.
-pub(super) fn look(
-    month: &Month,
-    places: &Places,
-    catalogue: &Catalogue,
-) -> Result<Needs, Vec<String>> {
+/// What is neither.
+pub(super) fn look(month: &Month, places: &Places, catalogue: &Catalogue) -> Result<Needs, Lacks> {
     let mut missing = Vec::new();
+    let mut offered = Vec::new();
     for dir in places
         .dats
         .iter()
@@ -241,7 +228,20 @@ pub(super) fn look(
             missing.push(format!("There is no folder {}.", dir.display()));
         }
     }
-    let pair = pair(month, places, catalogue).map_err(|e| missing.push(e));
+    let pair = pair(month, places, catalogue).map_err(|(why, bytes)| {
+        missing.push(why);
+        offered.extend(bytes);
+    });
+    let land = month.land.as_ref().and_then(|land| {
+        let here = places.land(land);
+        if here.is_none() {
+            missing.push(format!(
+                "The land of {} is not on this computer. Build it in the launcher's Library.",
+                month.of
+            ));
+        }
+        here
+    });
     let mut captures = BTreeMap::new();
     let folders = places.captures();
     for id in &month.captures {
@@ -252,10 +252,7 @@ pub(super) fn look(
             ));
             continue;
         };
-        let here = folders
-            .iter()
-            .filter(|f| capture_held(f, source))
-            .find_map(|f| capture_file(&f.join(id)));
+        let here = folders.iter().find_map(|f| capture_file(f, source));
         let need = match here {
             Some(path) => Need::Here(path),
             None if places.offline => {
@@ -263,6 +260,7 @@ pub(super) fn look(
                     "The capture {id} is not on this computer. Name the folder holding it with --captures, or leave out --offline to download it ({}).",
                     size(source.download_bytes())
                 ));
+                offered.push(source.download_bytes());
                 continue;
             }
             None => Need::Get(source.clone()),
@@ -293,46 +291,77 @@ pub(super) fn look(
     match pair {
         Ok(pair) if missing.is_empty() => Ok(Needs {
             pair,
+            land,
             captures,
             images,
             dumps,
         }),
-        _ => Err(missing),
+        _ => Err(Lacks {
+            bytes: (offered.len() == missing.len()).then(|| offered.iter().sum()),
+            said: missing,
+        }),
     }
 }
 
+/// What is said of a month whose data files its world doesn't name.
+pub(super) fn unsaid(month: &Month) -> String {
+    format!("{} doesn't say which data files it is played on.", month.id)
+}
+
+/// The pair the files of the set `s` are.
+pub(super) fn pair_of(s: &SetSource) -> Option<Pair> {
+    Some(Pair {
+        portal: s.iterations.portal?,
+        cell: s.iterations.cell?,
+        local: s.iterations.local,
+    })
+}
+
+/// The iterations of `pair`'s files, for a person.
+fn numbers(pair: Pair) -> String {
+    let local = pair.local.map(|n| format!(", language {n}"));
+    let local = local.unwrap_or_default();
+    format!("portal {}, cell {}{local}", pair.portal, pair.cell)
+}
+
 /// The base pair `month` needs, here or where to get it.
-fn pair(month: &Month, places: &Places, catalogue: &Catalogue) -> Result<Need<SetSource>, String> {
-    let pair = month
-        .pair
-        .ok_or_else(|| format!("{} doesn't say which data files it is played on.", month.id))?;
+///
+/// # Errors
+/// Why it can't be had, and the bytes to download when nobody allowed that.
+fn pair(
+    month: &Month,
+    places: &Places,
+    catalogue: &Catalogue,
+) -> Result<Need<SetSource>, (String, Option<u64>)> {
+    let pair = month.pair.ok_or_else(|| (unsaid(month), None))?;
     let what = format!(
-        "the data files {} is built over (portal {}, cell {})",
-        month.id, pair.portal, pair.cell
+        "the data files {} is built over ({})",
+        month.id,
+        numbers(pair)
     );
     if let Some(dir) = places.pair(pair) {
         return Ok(Need::Here(dir));
     }
-    if !places.dats.is_empty() {
-        return Err(format!(
-            "No folder named with --dats holds {what}. Name one that does, or leave out --dats to have them found or downloaded."
-        ));
-    }
     let offered = catalogue
         .sets
         .iter()
-        .find(|s| (s.iterations.portal, s.iterations.cell) == (Some(pair.portal), Some(pair.cell)));
+        .find(|s| pair_of(s).is_some_and(|p| p.serves(pair)));
     match offered {
-        None => Err(format!(
-            "The archive's list doesn't offer {what}. Name the folder holding them with --dats."
+        None => Err((
+            format!(
+                "The archive's list doesn't offer {what}. Name the folder holding them with --dats."
+            ),
+            None,
         )),
-        Some(s) if places.offline => Err(format!(
-            "The {} data files (portal {}, cell {}), which {} is built over, are not on this computer. Name the folder holding them with --dats, or leave out --offline to download them ({}).",
-            s.label,
-            pair.portal,
-            pair.cell,
-            month.id,
-            size(s.download_bytes())
+        Some(s) if places.offline => Err((
+            format!(
+                "The {} data files ({}), which {} is built over, are not on this computer. Name the folder holding them with --dats, or leave out --offline to download them ({}).",
+                s.label,
+                numbers(pair),
+                month.id,
+                size(s.download_bytes())
+            ),
+            Some(s.download_bytes()),
         )),
         Some(s) => Ok(Need::Get(s.clone())),
     }
@@ -402,7 +431,7 @@ impl Needs {
                     );
                     let what = format!("the capture {id}");
                     run(&what, steps, &place, fetch, net, &check)?;
-                    capture_file(&place.set)
+                    capture_file(&places.fetched.join(CAPTURES), &source)
                         .ok_or_else(|| format!("{}: no data file in it", place.set.display()))?
                 }
             };
@@ -419,7 +448,11 @@ impl Needs {
                 Err(why) => println!("Goes on without a picture: {why}"),
             }
         }
-        Ok(Files { pair, captures })
+        Ok(Files {
+            pair,
+            land: self.land,
+            captures,
+        })
     }
 }
 

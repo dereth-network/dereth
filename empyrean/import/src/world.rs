@@ -13,6 +13,7 @@
 //! empyrean-import world cutover --world <world.toml> --layer <id> --shard <shard database>
 //! empyrean-import world cutover --pack <world.pack> --shard <shard database>
 //! empyrean-import world host <month> --out <folder> | --list
+//! empyrean-import world number --world <world.toml> [--dats <folder>]... [--captures <folder>]
 //! ```
 //!
 //! `--rows` names a folder with every row of the world as it is at the layer
@@ -106,6 +107,10 @@
 //!
 //! `host` makes a folder a server hosts one month from, with everything the month needs found or
 //! fetched, and moves such a folder on to a later month ([`host`]).
+//!
+//! `number` gives the textures, models and looks the world brings of its own their ids, in its
+//! `world.lock` ([`own`]). `check` and `build` lay them over the files of each month they are in, and
+//! `check` refuses one that has no id.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -135,7 +140,25 @@ pub fn content(
     captures: Option<&Path>,
 ) -> Result<WorldContent, String> {
     let f = empyrean_world_db::world::open_through(world, dumps, layer)?;
-    checked(prepare(f, dats, captures)?)
+    checked(prepare(f, world, dats, captures)?)
+}
+
+/// The world at `layer` (the last when `None`) as a server has it when it lays the world's own layer
+/// over a land ([`ServedLand`]): its content, with the rows of the game's tables.
+///
+/// # Errors
+/// As [`content`].
+fn served_content(
+    world: &Path,
+    layer: Option<&str>,
+    dumps: Option<&Path>,
+) -> Result<empyrean_content::MemContent, String> {
+    let content = content(world, layer, dumps, &[], None)?;
+    let rows = table_rows_of(world, layer).unwrap_or_default();
+    Ok(rows.into_iter().fold(
+        empyrean_content::MemContent::from_content(content),
+        empyrean_content::MemContent::table_rows,
+    ))
 }
 
 fn checked(f: Folding) -> Result<WorldContent, String> {
@@ -166,18 +189,24 @@ pub fn open_with(
 ) -> Result<Folding, String> {
     prepare(
         empyrean_world_db::world::open(world, dumps)?,
+        world,
         dats,
         captures,
     )
 }
 
-fn prepare(f: Folding, dats: &[PathBuf], captures: Option<&Path>) -> Result<Folding, String> {
+fn prepare(
+    f: Folding,
+    world: &Path,
+    dats: &[PathBuf],
+    captures: Option<&Path>,
+) -> Result<Folding, String> {
     let given = if dats.is_empty() {
         None
     } else {
         Some(Dats::scan(dats)?)
     };
-    let f = with_restores(f, given.as_ref(), captures);
+    let f = with_restores(f, world, given.as_ref(), captures)?;
     Ok(match given {
         Some(d) => f.with_dats(d),
         None => f,
@@ -185,11 +214,18 @@ fn prepare(f: Folding, dats: &[PathBuf], captures: Option<&Path>) -> Result<Fold
 }
 
 /// `f` with what is made of each of its layers' restores from `dats` and the captures in
-/// `captures`.
-fn with_restores(f: Folding, dats: Option<&Dats>, captures: Option<&Path>) -> Folding {
+/// `captures`, with what the world `world` brings of its own over them.
+fn with_restores(
+    mut f: Folding,
+    world: &Path,
+    dats: Option<&Dats>,
+    captures: Option<&Path>,
+) -> Result<Folding, String> {
+    let brings = own::over_months(world, None)?;
+    own::restore_portals(&mut f, &brings);
     let restores = f.restores();
     if restores.is_empty() {
-        return f;
+        return Ok(f);
     }
     let scratch = restores::Scratch::fresh();
     let built = restores::build(
@@ -198,9 +234,10 @@ fn with_restores(f: Folding, dats: Option<&Dats>, captures: Option<&Path>) -> Fo
         dats,
         captures,
         &scratch.0,
+        &brings,
     );
     // The folder goes when the layers checked on it do.
-    f.with_restored(built, std::sync::Arc::new(scratch))
+    Ok(f.with_restored(built, std::sync::Arc::new(scratch)))
 }
 
 /// The world's pack with no keys, no calendar, no table rows and no migrations.
@@ -274,7 +311,6 @@ pub fn table_rows_of(world: &Path, layer: Option<&str>) -> Result<Vec<TableRows>
             .position(|l| l.id == id)
             .ok_or_else(|| format!("{}: no layer {id}", world.display()))?,
     };
-    let root = world.parent().unwrap_or(Path::new("."));
     let mut out = Vec::new();
     for l in lineage.layers.iter().take(n + 1) {
         // Each field of each item the layer's packs set, with the file that sets it.
@@ -293,7 +329,7 @@ pub fn table_rows_of(world: &Path, layer: Option<&str>) -> Result<Vec<TableRows>
             files.sort();
             for path in files {
                 let name = path
-                    .strip_prefix(root)
+                    .strip_prefix(&l.world)
                     .unwrap_or(&path)
                     .components()
                     .map(|c| c.as_os_str().to_string_lossy().into_owned())
@@ -374,7 +410,14 @@ pub fn calendar_of(world: &Path, era: EraId) -> Result<Option<WorldCalendar>, St
     if !era.rules().calendar.needs_launch() {
         return Ok(None);
     }
-    let text = std::fs::read_to_string(world).map_err(|e| format!("{}: {e}", world.display()))?;
+    let base =
+        dereth_pack::lineage::Lineage::read_world_file::<empyrean_world_db::world::Ac1World>(
+            &dereth_pack::store::DiskStore,
+            world,
+        )
+        .map_err(|e| e.to_string())?
+        .base_file;
+    let text = std::fs::read_to_string(&base).map_err(|e| format!("{}: {e}", base.display()))?;
     WorldCalendar::of_world_file(&text).map_err(|e| format!("{}: {e}", world.display()))
 }
 
@@ -575,17 +618,7 @@ fn run_check(args: &[String]) -> Result<bool, String> {
     let served = match &land {
         Some(dir) if !dats.is_empty() => {
             let files = land_files(&dats, dir)?;
-            let rows = table_rows_of(&world, None).unwrap_or_default();
-            let c = rows.into_iter().fold(
-                empyrean_content::MemContent::from_content(content(
-                    &world,
-                    None,
-                    dumps.as_deref(),
-                    &[],
-                    None,
-                )?),
-                empyrean_content::MemContent::table_rows,
-            );
+            let c = served_content(&world, None, dumps.as_deref())?;
             let laid = ServedLand::lay(&c, &files, dir)?;
             Some((files, c, laid))
         }
@@ -607,7 +640,7 @@ fn run_check(args: &[String]) -> Result<bool, String> {
         }
         Some(d)
     };
-    f = with_restores(f, given.as_ref(), captures.as_deref());
+    f = with_restores(f, &world, given.as_ref(), captures.as_deref())?;
     if let Some(d) = given {
         f = f.with_dats(d);
     }
@@ -941,7 +974,7 @@ fn run_build(args: &[String]) -> Result<bool, String> {
             empyrean_world_db::world::open_through(&world, dumps.as_deref(), layer.as_deref())?;
         return series::build(
             &world,
-            prepare(folding, &dats, captures.as_deref())?,
+            prepare(folding, &world, &dats, captures.as_deref())?,
             destination,
         );
     }
@@ -960,7 +993,7 @@ fn run_build(args: &[String]) -> Result<bool, String> {
                 eprintln!("{said}");
                 return Ok(false);
             }
-            Err(names::Stop::Why(why)) => return Err(why),
+            Err(names::Stop::Lacks(why, _) | names::Stop::Why(why)) => return Err(why),
         }
         (c, None)
     } else if let Some(dir) = folder {
@@ -971,7 +1004,7 @@ fn run_build(args: &[String]) -> Result<bool, String> {
         if out.is_some() || sql.is_some() || dats.is_empty() {
             return Err("--stage needs --dats and cannot be combined with --out or --sql".into());
         }
-        let stage = stage::Stage::new(dir, key, previous, shard)?;
+        let stage = stage::Stage::new(dir, key, previous, shard, own::over_months(&world, None)?)?;
         let c = stage.content(&world, id, dumps.as_deref(), &dats, captures)?;
         (c, Some(stage))
     } else {
@@ -1038,7 +1071,7 @@ fn run_build(args: &[String]) -> Result<bool, String> {
     Ok(true)
 }
 
-const USAGE: &str = "usage: empyrean-import world check --world <world.toml> [--json] [--dumps <folder>] [--dats <folder>]... [--captures <folder>] [--land <folder> [--report <file>]]\n       empyrean-import world build --world <world.toml> [--layer <id>] --out <world.pack> [--sql <folder>] [--dumps <folder>] [--dats <folder>]... [--captures <folder>]\n       empyrean-import world build --world <world.toml> --layer <id> --rows <folder> [--unchanged <folder>] --out <world.pack> [--sql <folder>]\n       empyrean-import world build --world <world.toml> [--layer <id>] --each <new folder> [--dumps <folder>] [--dats <folder>]... [--captures <folder>]\n       empyrean-import world build --world <world.toml> --layer <id> --stage <new folder> --world-key <name> --dats <folder>... --captures <folder> [--previous <served overlay>] [--shard <shard backup>] [--dumps <folder>]\n       empyrean-import world release --world <world.toml> --version <x.y.z>|next --out <folder> [--previous <manifest.json>] [--builder <commit>] [--dumps <folder>] [--dats <folder>]... [--captures <folder>]\n       empyrean-import world plan --world <world.toml> [--previous <manifest.json>]\n       empyrean-import world diff --world <world.toml> --against <world.toml> [--dumps <folder>]\n       empyrean-import world known --world <world.toml> --out <folder> [--layer <id>] [--dumps <folder>]\n       empyrean-import world cutover --world <world.toml> --layer <id> --shard <shard database>\n       empyrean-import world cutover --pack <world.pack> --shard <shard database>\n       empyrean-import world host <month> --out <folder> | --list";
+const USAGE: &str = "usage: empyrean-import world check --world <world.toml> [--json] [--dumps <folder>] [--dats <folder>]... [--captures <folder>] [--land <folder> [--report <file>]]\n       empyrean-import world build --world <world.toml> [--layer <id>] --out <world.pack> [--sql <folder>] [--dumps <folder>] [--dats <folder>]... [--captures <folder>]\n       empyrean-import world build --world <world.toml> --layer <id> --rows <folder> [--unchanged <folder>] --out <world.pack> [--sql <folder>]\n       empyrean-import world build --world <world.toml> [--layer <id>] --each <new folder> [--dumps <folder>] [--dats <folder>]... [--captures <folder>]\n       empyrean-import world build --world <world.toml> --layer <id> --stage <new folder> --world-key <name> --dats <folder>... --captures <folder> [--previous <served overlay>] [--shard <shard backup>] [--dumps <folder>]\n       empyrean-import world release --world <world.toml> --version <x.y.z>|next --out <folder> [--previous <manifest.json>] [--builder <commit>] [--dumps <folder>] [--dats <folder>]... [--captures <folder>]\n       empyrean-import world plan --world <world.toml> [--previous <manifest.json>]\n       empyrean-import world diff --world <world.toml> --against <world.toml> [--dumps <folder>]\n       empyrean-import world known --world <world.toml> --out <folder> [--layer <id>] [--dumps <folder>]\n       empyrean-import world cutover --world <world.toml> --layer <id> --shard <shard database>\n       empyrean-import world cutover --pack <world.pack> --shard <shard database>\n       empyrean-import world host <month> --out <folder> | --list\n       empyrean-import world number --world <world.toml> [--dats <folder>]... [--captures <folder>]";
 
 /// `empyrean-import world ...`.
 pub fn run(args: &[String]) -> ExitCode {
@@ -1051,6 +1084,7 @@ pub fn run(args: &[String]) -> ExitCode {
         Some("known") => known::run(&args[1..]),
         Some("cutover") => cutover::run(&args[1..]),
         Some("host") => host::run(&args[1..]),
+        Some("number") => own::run_number(&args[1..]),
         _ => Err(USAGE.into()),
     };
     match result {
@@ -1069,6 +1103,7 @@ pub mod digest;
 mod host;
 pub mod known;
 mod names;
+mod own;
 pub mod release;
 pub mod restores;
 mod series;

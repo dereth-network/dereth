@@ -767,3 +767,28 @@ fn an_install_with_another_program_is_refused() {
     assert_eq!(f.kind, FailureKind::Damaged);
     assert!(f.message.contains("acclient.exe"), "{}", f.message);
 }
+
+#[cfg(feature = "files")]
+#[test]
+fn data_files_are_looked_for_two_folders_deep_and_never_where_they_are_unfinished() {
+    use crate::files::{data_folders, land_folders, DEPTH};
+    let root = std::env::temp_dir().join(format!("datfetch-folders-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    for below in ["b/set/more", "a/overlay", ".making/set", "half/whole"] {
+        std::fs::create_dir_all(root.join(below)).unwrap();
+    }
+    std::fs::write(root.join("half").join(crate::INCOMPLETE), "").unwrap();
+    std::fs::write(root.join("a/file.dat"), "").unwrap();
+    let below = |all: &[&str]| -> Vec<_> { all.iter().map(|p| root.join(p)).collect() };
+    let all = data_folders(&root, DEPTH);
+    let two = below(&["", "a", "a/overlay", "b", "b/set", "half/whole"]);
+    assert_eq!(all, two);
+    assert_eq!(data_folders(&root, 1), below(&["", "a", "b"]));
+    assert!(data_folders(&root.join("nowhere"), 0).len() == 1);
+    // A land is a folder of its own, or a part of a set; one that isn't whole is none.
+    std::fs::create_dir_all(root.join("b/overlay")).unwrap();
+    std::fs::write(root.join("b/overlay").join(crate::INCOMPLETE), "").unwrap();
+    let lands: Vec<_> = land_folders(&below(&["a", "b"])).collect();
+    assert_eq!(lands, below(&["a/overlay", "a", "b"]));
+    std::fs::remove_dir_all(&root).unwrap();
+}

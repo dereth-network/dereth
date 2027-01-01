@@ -31,6 +31,8 @@ pub struct EditorShell {
     pub uploads: Vec<(OverlayTexture, TextureData)>,
     /// What an upload or a draw answered when it failed.
     pub errors: Vec<String>,
+    /// The window has the keyboard again since the editor last asked.
+    pub came_back: bool,
     /// The display's extent, as the runtime last said.
     pub display: Option<(i32, i32)>,
 }
@@ -44,6 +46,7 @@ impl Shell for EditorShell {
         for e in events {
             match lifecycle(&e) {
                 Some(l) => {
+                    self.came_back |= matches!(e, HostEvent::Focused(true));
                     // A new window size is the whole window's: the world view's part of it is
                     // laid out again at the next frame.
                     if matches!(

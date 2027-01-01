@@ -654,6 +654,7 @@ pub struct Gpu {
     /// How many dynamic draws this device has issued.
     pub draw_calls: u64,
     gamma: f32,
+    ground: [u8; 3],
     present_sync_interval: u32,
     last_present_sync_interval: Option<u32>,
     sampler_binds: Cell<[u64; SAMPLER_COUNT as usize]>,
@@ -900,6 +901,7 @@ impl Gpu {
             portal_stamps: 0,
             draw_calls: 0,
             gamma: 0.0,
+            ground: [0; 3],
             present_sync_interval: 0,
             last_present_sync_interval: None,
             sampler_binds: Cell::new([0; SAMPLER_COUNT as usize]),
@@ -995,6 +997,9 @@ impl Gpu {
         let depth = self.depth_view();
         let (fw, fh) = self.size;
 
+        let [r, g, b] = self.ground.map(|c| f64::from(c) / 255.0);
+        let ground = wgpu::Color { r, g, b, a: 1.0 };
+
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -1008,12 +1013,7 @@ impl Gpu {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.0,
-                            g: 0.0,
-                            b: 0.0,
-                            a: 1.0,
-                        }),
+                        load: wgpu::LoadOp::Clear(ground),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -1355,6 +1355,11 @@ impl Gpu {
     #[must_use]
     pub fn gamma(&self) -> f32 {
         self.gamma
+    }
+
+    /// The color a frame has where nothing is drawn, `[r, g, b]`: black until it is set.
+    pub fn set_ground(&mut self, ground: [u8; 3]) {
+        self.ground = ground;
     }
 
     /// The last presented frame, read back. Only an off-screen device can.

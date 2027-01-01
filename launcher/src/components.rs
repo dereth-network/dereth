@@ -136,9 +136,9 @@ impl WorldWork {
     pub fn at(world: &str, step: crate::world_repos::Step) -> Self {
         use crate::world_repos::Step;
         let (done, total, files) = match step {
-            Step::Checking { done, total } | Step::Unpacking { done, total } => {
-                (Some(done), Some(total), true)
-            }
+            Step::Checking { done, total }
+            | Step::Unpacking { done, total }
+            | Step::Copying { done, total } => (Some(done), Some(total), true),
             Step::Downloading { done, total } => (Some(done), total, false),
             Step::Looking => (None, None, false),
         };
@@ -198,6 +198,22 @@ pub struct LyceumWorld {
     /// are from (`v0.1.0`; its branch's commit before the first), which Update brings up to the
     /// newest.
     pub fetched: Option<String>,
+    /// It is a world of months ([`crate::lyceum_world::has_months`]), which Lyceum opens at them.
+    pub months: bool,
+    /// Its content is edited ([`crate::lyceum_world::has_content`]), and its land and dungeons are
+    /// ([`crate::lyceum_world::has_land`]): what its row offers.
+    pub content: bool,
+    pub land: bool,
+    /// For somebody's own copy of an official world: the release it was made from (`v0.3.0`).
+    pub made_from: Option<String>,
+    /// For a world that begins at a month of another one: that world and month
+    /// (`Dereth, June 2003`).
+    pub begins: Option<String>,
+    /// What the worlds are called that begin at a month of this one, and those that begin at one of
+    /// theirs: none of them opens without it.
+    pub starts: Vec<String>,
+    /// What its file calls it.
+    pub title: Option<String>,
 }
 
 struct Entry {
@@ -244,6 +260,12 @@ struct Listed {
     world: PathBuf,
     home: bool,
     stamp: crate::lyceum_world::Stamp,
+    /// It is a world of months, and the release it was copied from.
+    months: bool,
+    made_from: Option<String>,
+    content: bool,
+    begins: Option<String>,
+    starts: Vec<String>,
 }
 
 /// How long the list of Lyceum's worlds is reused before it is read again.
@@ -470,14 +492,29 @@ pub fn views(shared: &Shared) -> Vec<View> {
         .is_some_and(|(at, _)| at.elapsed() < LIST_REREAD)
     {
         let opened = opened_worlds(&store.root);
-        let listed = list_worlds(home.as_deref(), &opened)
+        let mut listed: Vec<Listed> = list_worlds(home.as_deref(), &opened)
             .into_iter()
+            // A kept release is the official Dereth's row.
+            .filter(|(world, _)| !crate::world_repos::is_kept(world))
             .map(|(world, home)| Listed {
                 stamp: crate::lyceum_world::stamp(&world),
+                months: crate::lyceum_world::has_months(&world),
+                made_from: world
+                    .parent()
+                    .and_then(crate::world_repos::made_from)
+                    .map(|m| m.version),
+                content: crate::lyceum_world::has_content(&world),
+                begins: crate::lyceum_world::begun(&world)
+                    .map(|b| format!("{}, {}", b.title, crate::host_months::called(&b.month))),
+                starts: Vec::new(),
                 world,
                 home,
             })
             .collect();
+        let starts = started(listed.iter().map(|l| l.world.as_path()));
+        for l in &mut listed {
+            l.starts = starts_from(&l.world, &starts);
+        }
         store.listed = Some((Instant::now(), listed));
     }
     let listed = store
@@ -494,11 +531,25 @@ pub fn views(shared: &Shared) -> Vec<View> {
         facts,
         versions,
         bundled,
+        root,
         ..
     } = &mut *store;
     for e in entries.iter_mut() {
-        e.children
-            .retain_mut(|child| !matches!(child.try_wait(), Ok(Some(_))));
+        let mut ended = None;
+        e.children.retain_mut(|child| match child.try_wait() {
+            Ok(Some(status)) => {
+                ended = ended.or(status.code().filter(|c| *c != 0));
+                false
+            }
+            _ => true,
+        });
+        if e.view.product == Product::Lyceum && ended.is_some() && !e.view.busy {
+            let said = std::fs::read_to_string(root.join(LYCEUM_SAID)).unwrap_or_default();
+            if let Some(why) = lyceum_ended(ended, &said) {
+                e.view.message = Some(why);
+                e.view.error = true;
+            }
+        }
         e.view.running = !e.children.is_empty();
         e.view.checkout = newest_build(&builds, e.view.product.program());
         e.view.checkout_version = e.view.checkout.as_ref().and_then(|program| {
@@ -538,12 +589,14 @@ pub fn views(shared: &Shared) -> Vec<View> {
             )
         };
         if e.view.product == Product::Lyceum {
-            let paths: Vec<PathBuf> = listed.iter().map(|l| l.world.clone()).collect();
+            // A world of months has no format of Lyceum's to bring up, nor facts to count.
+            let counted: Vec<Listed> = listed.iter().filter(|l| !l.months).cloned().collect();
+            let paths: Vec<PathBuf> = counted.iter().map(|l| l.world.clone()).collect();
             let stamp = |w: &Path| lyceum.as_deref().map(|l| format_stamp(l, w));
             let (outdated, stale) = sort_formats(&paths, &formats.said, stamp);
             ask = stale;
             let command = lyceum.as_deref().map(modified);
-            let (known, stale) = sort_facts(&listed, &facts.said, command);
+            let (known, stale) = sort_facts(&counted, &facts.said, command);
             ask_facts = stale;
             e.view.worlds = listed
                 .iter()
@@ -554,7 +607,9 @@ pub fn views(shared: &Shared) -> Vec<View> {
                         home: l.home,
                         key: header.key,
                         era: header.era,
-                        saved: crate::lyceum_world::saved(&l.stamp),
+                        saved: (!l.months)
+                            .then(|| crate::lyceum_world::saved(&l.stamp))
+                            .flatten(),
                         outdated: outdated.contains(&l.world),
                         facts: known.get(&l.world).cloned().flatten(),
                         fetched: l
@@ -562,6 +617,13 @@ pub fn views(shared: &Shared) -> Vec<View> {
                             .parent()
                             .and_then(crate::world_repos::fetched)
                             .map(|f| f.version()),
+                        months: l.months,
+                        content: l.content,
+                        land: !l.months,
+                        made_from: l.made_from.clone(),
+                        begins: l.begins.clone(),
+                        starts: l.starts.clone(),
+                        title: header.title,
                     }
                 })
                 .collect();
@@ -782,6 +844,54 @@ pub(crate) fn list_worlds(home: Option<&Path>, opened: &[PathBuf]) -> Vec<(PathB
         .map(|w| (w, true))
         .chain(elsewhere.into_iter().map(|w| (w, false)))
         .collect()
+}
+
+/// A world that begins at a month of another one ([`crate::lyceum_world::begun`]).
+struct Started {
+    /// What it is called, and what it and the other one are ([`identity`]).
+    called: String,
+    world: PathBuf,
+    from: PathBuf,
+}
+
+/// Those of `worlds` that begin at a month of another one.
+fn started<'a>(worlds: impl Iterator<Item = &'a Path>) -> Vec<Started> {
+    let one = |world: &Path| {
+        let from = crate::lyceum_world::begun(world)?.world;
+        let folder = || Some(world.parent()?.file_name()?.to_string_lossy().into_owned());
+        Some(Started {
+            called: crate::lyceum_world::header(world).title.or_else(folder)?,
+            world: identity(world),
+            from: identity(&from),
+        })
+    };
+    worlds.filter_map(one).collect()
+}
+
+/// What those of `all` are called that begin at a month of `world`, and those that begin at a month
+/// of theirs: none of them opens once it is gone.
+fn starts_from(world: &Path, all: &[Started]) -> Vec<String> {
+    let mut gone = vec![identity(world)];
+    let mut called = Vec::new();
+    let mut next = 0;
+    while let Some(from) = gone.get(next).cloned() {
+        next += 1;
+        for s in all.iter().filter(|s| s.from == from) {
+            if !gone.contains(&s.world) {
+                gone.push(s.world.clone());
+                called.push(s.called.clone());
+            }
+        }
+    }
+    called
+}
+
+/// `names` in a sentence: `A`, `A and B`, `A, B and C`.
+fn listed_out(names: &[String]) -> String {
+    match names {
+        [first @ .., last] if !first.is_empty() => format!("{} and {last}", first.join(", ")),
+        _ => names.concat(),
+    }
 }
 
 /// The worlds Lyceum and the launcher opened, newest first: Lyceum's own recent worlds, then any
@@ -1896,8 +2006,69 @@ fn lyceum_command(store: &Store) -> Result<PathBuf, String> {
     Ok(command)
 }
 
-/// Open Lyceum on `world` (its `world.toml`, or the folder that holds it), drawn over the game's
-/// data files: the ones Lyceum used last, else `dats` (the launcher's own), with the Classic data
+/// The `lyceum` command of the Lyceum in use, which says what a month of a world has.
+///
+/// # Errors
+/// There is no Lyceum here, or an older one that knows no months.
+pub(crate) fn lyceum_for_months(shared: &Shared) -> Result<PathBuf, String> {
+    let store = lock(shared);
+    let command = lyceum_command(&store)?;
+    if !opens_months(lyceum_version(&store).as_deref()) {
+        return Err(MONTHS_NEED_LYCEUM.into());
+    }
+    Ok(command)
+}
+
+/// Whether the world whose file is `world` may be opened while `work` is done to one: not while
+/// that is itself updated.
+///
+/// # Errors
+/// Why it may not, for a person.
+fn may_open(world: &Path, work: Option<&WorldWork>) -> Result<(), String> {
+    match work {
+        Some(work) if Path::new(&work.world) == world => Err("This world is being updated.".into()),
+        _ => Ok(()),
+    }
+}
+
+/// What of a world is edited: each is a window of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Edit {
+    /// Its creatures, items, quests and placements, month by month or update by update.
+    Content,
+    /// Its land, buildings and dungeons.
+    Land,
+}
+
+impl Edit {
+    /// What is edited of `world` when nobody says: a world of months has its content alone.
+    fn usual(world: &Path) -> Self {
+        match crate::lyceum_world::has_months(world) {
+            true => Self::Content,
+            false => Self::Land,
+        }
+    }
+
+    /// Whether this may be edited of `world`.
+    ///
+    /// # Errors
+    /// Why it may not, for a person.
+    fn may(self, world: &Path) -> Result<(), String> {
+        match self {
+            Self::Content if !crate::lyceum_world::has_content(world) => {
+                Err("This world has no content to edit: open its land and dungeons.".into())
+            }
+            Self::Land if !crate::lyceum_world::has_land(world) => {
+                Err("This world's land and dungeons can't be changed.".into())
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Open Lyceum on `world` (its `world.toml`, or the folder that holds it) to edit what `edit` says
+/// of it, drawn over the game's data files: the ones Lyceum used last, else `dats` (the launcher's own), with the Classic data
 /// files `classic` beside them, which a world built on Infiltration's files is drawn from. With no
 /// world, Lyceum's start screen. A world repository built on a converted land is opened over the
 /// Library's New Dereth data set when that holds the land it pins, else the land Lyceum remembers
@@ -1908,15 +2079,73 @@ pub async fn open_lyceum(
     shared: State<'_, Shared>,
     backend: State<'_, crate::backend::Shared>,
     world: Option<PathBuf>,
+    edit: Option<Edit>,
     dats: Option<PathBuf>,
     classic: Option<PathBuf>,
 ) -> Result<(), String> {
+    if let Some(world) = &world {
+        let file = world_file(world);
+        let work = entry(&mut lock(&shared), Product::Lyceum)
+            .view
+            .world_work
+            .clone();
+        may_open(&file, work.as_ref())?;
+        if let Some(dir) = file.parent() {
+            crate::world_repos::settle(dir)?;
+        }
+    }
     let built = |w: &Path| crate::backend::lock(&backend).newdereth_land(w);
-    let Some(land) = land_for(&app, world.as_deref(), &built) else {
+    // Only the land's own editor is given the land it is built over.
+    let over = world.as_deref().filter(|_| edit != Some(Edit::Content));
+    let Some(land) = land_for(&app, over, &built) else {
         return Ok(());
     };
     let ac2 = lyceum_ac2(&shared, &backend);
-    open_editor(&shared, world, dats, classic, land, ac2)
+    let library = crate::backend::lock(&backend).library_folder();
+    let open = world.map(|w| (w, edit));
+    open_editor(&shared, open, dats, classic, land, ac2, &library)
+}
+
+/// Fetch the newest Dereth into the Library, unless it is there: the one that is opened, and that
+/// worlds of the player's own begin at. An older one is kept for the worlds that begin at it. What
+/// was done, for a person.
+///
+/// # Errors
+/// One is being fetched, and the fetch's errors.
+#[tauri::command]
+pub async fn fetch_dereth(
+    shared: State<'_, Shared>,
+    backend: State<'_, crate::backend::Shared>,
+) -> Result<String, String> {
+    use crate::world_repos::{self, GitHub, Step, DERETH};
+    {
+        let mut store = lock(&shared);
+        let work = &mut entry(&mut store, Product::Lyceum).view.world_work;
+        if work.is_some() {
+            return Err("Another world is being downloaded. Try again when it is done.".into());
+        }
+        *work = Some(WorldWork::at(DERETH.name, Step::Looking));
+    }
+    let library = crate::backend::lock(&backend).library_folder();
+    let working = shared.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let remote = GitHub {
+            owner: DERETH.owner,
+            repo: DERETH.repo,
+        };
+        let before = crate::host_months::kept_dereth(&library);
+        let home = crate::host_months::releases_in(&library);
+        let mut said = |step| world_at(&working, DERETH.name, step);
+        let made = world_repos::keep(&remote, &DERETH, &home, &mut said);
+        world_done(&working);
+        made.map(|now| match before {
+            Some(b) if b == now => format!("{} is up to date.", DERETH.name),
+            Some(_) => format!("{} is updated to {}.", DERETH.name, now.version),
+            None => format!("{} {} is downloaded.", DERETH.name, now.version),
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Fetch the world repository the page offers by `name` into Lyceum's folder for worlds
@@ -1939,7 +2168,9 @@ pub async fn fetch_world_repository(
             view.home.clone(),
         )
     };
-    let offered = offered.ok_or_else(|| format!("{name} is not a world the launcher fetches."))?;
+    let offered = offered
+        .filter(|o| !o.copied)
+        .ok_or_else(|| format!("{name} is not a world the launcher fetches."))?;
     let home = home.ok_or("Lyceum has no folder for worlds on this computer.")?;
     let working = shared.inner().clone();
     let world = tauri::async_runtime::spawn_blocking(move || {
@@ -2137,14 +2368,16 @@ fn repository_land_in(text: &str, world: &Path) -> Option<PathBuf> {
 }
 
 /// The editor's arguments for world file `world` (none: its start screen): the data files it is
-/// drawn over, the Classic ones beside them, the land a world repository is built over, and the
-/// Asheron's Call 2 files AC2's dungeon kits are made from.
+/// drawn over, the Classic ones beside them, the land a world repository is built over, the
+/// Asheron's Call 2 files AC2's dungeon kits are made from, and where the editor of its content,
+/// opened from there, keeps what it downloads.
 fn editor_args(
     world: Option<&Path>,
     dats: Option<&Path>,
     classic: Option<&Path>,
     land: Option<&Path>,
     ac2: Option<&Path>,
+    keep: Option<&Path>,
 ) -> Vec<std::ffi::OsString> {
     let mut args: Vec<std::ffi::OsString> = world
         .map(|w| w.as_os_str().to_owned())
@@ -2155,6 +2388,7 @@ fn editor_args(
         ("--classic-dats", classic),
         ("--on", land),
         ("--ac2-dats", ac2),
+        ("--keep", keep),
     ] {
         if let Some(folder) = folder {
             args.push(switch.into());
@@ -2163,6 +2397,39 @@ fn editor_args(
     }
     args
 }
+
+/// The editor's arguments for a world of months, opened at them, with the folders of the game's data
+/// files its map is drawn from. The Library's own folder is one: what is downloaded to play a month
+/// stays there, where a month that is hosted finds it.
+fn months_args(world: &Path, dats: &[Option<PathBuf>], library: &Path) -> Vec<std::ffi::OsString> {
+    let mut args = vec!["--months".into(), world.as_os_str().to_owned()];
+    let library = library.to_owned();
+    for folder in dats.iter().flatten().chain([&library]) {
+        if folder.is_dir() {
+            args.extend(["--dats".into(), folder.as_os_str().to_owned()]);
+        }
+    }
+    args.extend(["--keep".into(), library.into()]);
+    args
+}
+
+/// The first Lyceum that opens a world at its months.
+const LYCEUM_HAS_MONTHS: releases::Version = releases::Version {
+    major: 0,
+    minor: 3,
+    patch: 11,
+    rc: None,
+};
+
+/// Whether a Lyceum of version `version` opens a world at its months: this checkout's build (`None`)
+/// always.
+fn opens_months(version: Option<&str>) -> bool {
+    version.is_none_or(|v| releases::Version::parse(v).is_some_and(|v| v >= LYCEUM_HAS_MONTHS))
+}
+
+/// What is said to somebody whose Lyceum can't open a world at its months.
+pub(crate) const MONTHS_NEED_LYCEUM: &str =
+    "Update Lyceum first: this one can't open the months of a world.";
 
 /// The first Lyceum whose editor and `lyceum build` take `--ac2-dats`.
 const LYCEUM_TAKES_AC2: releases::Version = releases::Version {
@@ -2200,13 +2467,16 @@ pub fn lyceum_ac2(shared: &Shared, backend: &crate::backend::Shared) -> Option<P
     crate::backend::lock(backend).ac2_files()
 }
 
+/// Open the editor on a world, to edit what is said of it (its usual when nothing is), or on its
+/// start screen.
 fn open_editor(
     shared: &Shared,
-    world: Option<PathBuf>,
+    world: Option<(PathBuf, Option<Edit>)>,
     dats: Option<PathBuf>,
     classic: Option<PathBuf>,
     land: Option<PathBuf>,
     ac2: Option<PathBuf>,
+    library: &Path,
 ) -> Result<(), String> {
     let mut store = lock(shared);
     let editor = program(&store, Product::Lyceum).ok_or("Download Lyceum first.")?;
@@ -2215,25 +2485,45 @@ fn open_editor(
     }
     let mut cmd = command(&editor);
     cmd.env(LYCEUM_SHOWS_ERRORS, "1");
-    if let Some(world) = world {
+    if let Some((world, edit)) = world {
         let world = world_file(&world);
         if !world.is_file() {
             return Err("That folder holds no Lyceum world (no world.toml).".into());
         }
+        let edit = edit.unwrap_or_else(|| Edit::usual(&world));
+        edit.may(&world)?;
+        let months = edit == Edit::Content;
+        let opens_content = opens_months(lyceum_version(&store).as_deref());
+        if months && !opens_content {
+            return Err(MONTHS_NEED_LYCEUM.into());
+        }
         // Listed at once, whatever Lyceum itself remembers of it.
-        remember_opened(&store.root, &world);
+        if !crate::world_repos::is_kept(&world) {
+            remember_opened(&store.root, &world);
+        }
         store.listed = None;
-        cmd.args(editor_args(
-            Some(&world),
-            recent_dats().or(dats).filter(|d| d.is_dir()).as_deref(),
-            classic.filter(|d| d.is_dir()).as_deref(),
-            land.as_deref(),
-            ac2.as_deref(),
-        ));
+        cmd.args(if months {
+            // What is still downloaded is found there once it is whole.
+            let _ = std::fs::create_dir_all(library);
+            months_args(&world, &[classic, dats], library)
+        } else {
+            let dats = land_dats(recent_dats(), dats).ok_or(LAND_NEEDS_DATS)?;
+            editor_args(
+                Some(&world),
+                Some(&dats),
+                classic.filter(|d| d.is_dir()).as_deref(),
+                land.as_deref(),
+                ac2.as_deref(),
+                opens_content.then_some(library),
+            )
+        });
     } else {
-        cmd.args(editor_args(None, None, None, None, ac2.as_deref()));
+        cmd.args(editor_args(None, None, None, None, ac2.as_deref(), None));
     }
     cmd.current_dir(editor.parent().ok_or("Invalid editor path")?);
+    if let Ok(said) = std::fs::File::create(store.root.join(LYCEUM_SAID)) {
+        cmd.stderr(said);
+    }
     let e = entry(&mut store, Product::Lyceum);
     e.children.push(
         cmd.spawn()
@@ -2245,7 +2535,7 @@ fn open_editor(
 
 /// The editor's settings folder, where it keeps its recent worlds: `DERETH_SETTINGS_DIR` when
 /// set, else `lyceum` beside the launcher's own settings folder.
-fn lyceum_settings() -> Option<PathBuf> {
+pub(crate) fn lyceum_settings() -> Option<PathBuf> {
     let override_dir = std::env::var_os("DERETH_SETTINGS_DIR")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from);
@@ -2272,6 +2562,34 @@ fn recent_worlds() -> Vec<PathBuf> {
 }
 
 /// The game data folder Lyceum drew its worlds over last.
+/// Said of a world's land while no folder of data files is known.
+const LAND_NEEDS_DATS: &str = "Download the End of Retail data files in the Library first.";
+
+/// The data files a world's land is opened over: those Lyceum used last, or `own`, the launcher's,
+/// when there are none or they were moved since.
+fn land_dats(last: Option<PathBuf>, own: Option<PathBuf>) -> Option<PathBuf> {
+    last.into_iter().chain(own).find(|d| d.is_dir())
+}
+
+/// Where what Lyceum says as it ends is kept, of the last one opened.
+const LYCEUM_SAID: &str = "lyceum-said.txt";
+
+/// What a person is told of a Lyceum that ended by itself with an error, `said` being what it
+/// wrote; `None` of one that was closed. On Windows it has shown that in a box of its own.
+fn lyceum_ended(code: Option<i32>, said: &str) -> Option<String> {
+    if cfg!(windows) || code.is_none_or(|c| c == 0) {
+        return None;
+    }
+    let last = said
+        .lines()
+        .rev()
+        .find_map(|l| l.strip_prefix("lyceum-editor: "));
+    Some(last.map_or_else(
+        || "Lyceum stopped with an error.".to_owned(),
+        |why| format!("Lyceum stopped: {why}"),
+    ))
+}
+
 fn recent_dats() -> Option<PathBuf> {
     let text = std::fs::read_to_string(lyceum_settings()?.join("recent-worlds.toml")).ok()?;
     dats_from(&text)
@@ -2327,13 +2645,55 @@ fn new_world_args(
     Ok(args)
 }
 
+/// The `lyceum` arguments that make a world called `title` in `dir`, which begins at `month` (its
+/// layer's id) of the world whose file is `from`.
+fn begin_args(dir: &Path, from: &Path, month: &str, title: &str) -> Vec<std::ffi::OsString> {
+    vec![
+        "new".into(),
+        dir.into(),
+        "--from".into(),
+        from.into(),
+        "--month".into(),
+        month.into(),
+        "--title".into(),
+        title.into(),
+    ]
+}
+
+/// The world file that `lyceum new --from` made, from what it said.
+///
+/// # Errors
+/// Why it made none, for a person.
+fn begun_world(made: bool, said: &str, why: &str) -> Result<PathBuf, String> {
+    let line = |text: &str| {
+        text.lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .map(str::to_owned)
+    };
+    match (made, line(said)) {
+        (true, Some(world)) => Ok(PathBuf::from(world)),
+        // One from before it could says how it is used.
+        _ if why.contains("new takes a folder") || why.contains("new is not a command") => {
+            Err("Update Lyceum first: this one can't start a world from a month.".into())
+        }
+        _ => Err(line(why).map_or_else(
+            || "Could not make the world.".into(),
+            |l| l.trim_start_matches("lyceum: ").to_owned(),
+        )),
+    }
+}
+
 /// Make a new Lyceum world called `name` in `parent` (Lyceum's folder in Documents unless the
 /// person chose another), from the sample or `empty`, built on the files of `era` (`eor`, the
 /// default, or `infiltration`), and open the editor on it. A Lyceum whose `lyceum` command cannot
 /// make worlds yet opens its own start screen instead, which can. A New Dereth world
 /// (`newdereth`) is a fork of the official New Dereth world's newest release, every row of it
 /// with a layer of the player's own on top ([`crate::world_repos::fork`]), opened over its land
-/// as a fetched world is.
+/// as a fetched world is. Dereth, month by month (`months`), is a copy of its newest release under
+/// the player's name ([`crate::world_repos::own_copy`]), opened at its months. With a `month`, the
+/// world begins at that month of the Dereth kept in the Library, whose files it reads
+/// ([`begin_args`]).
 // A command is given each piece of the launcher's state it reads, one argument each.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
@@ -2345,6 +2705,7 @@ pub async fn new_lyceum_world(
     parent: Option<PathBuf>,
     empty: bool,
     era: Option<String>,
+    month: Option<String>,
     dats: Option<PathBuf>,
     classic: Option<PathBuf>,
 ) -> Result<(), String> {
@@ -2352,25 +2713,74 @@ pub async fn new_lyceum_world(
     if fork && !crate::backend::lock(&backend).offers_new_dereth() {
         return Err(crate::backend::NEW_DERETH_HIDDEN.into());
     }
+    let copy = era.as_deref() == Some("months");
     let folder = world_folder_name(&name).ok_or("Give the world a name with letters or digits.")?;
     // Refused before anything is made.
-    if !fork {
+    if !fork && !copy && month.is_none() {
         new_world_args(Path::new(&folder), empty, era.as_deref())?;
     }
     let (lyceum, parent) = {
         let mut store = lock(&shared);
         let lyceum = lyceum_command(&store)?;
+        if (copy || month.is_some()) && !opens_months(lyceum_version(&store).as_deref()) {
+            return Err(MONTHS_NEED_LYCEUM.into());
+        }
         let e = entry(&mut store, Product::Lyceum);
         let parent = parent
             .or_else(|| e.view.home.clone())
             .ok_or("Choose where the world goes.")?;
         (lyceum, parent)
     };
+    let library = crate::backend::lock(&backend).library_folder();
     let dir = parent.join(&folder);
     if dir.exists() {
         return Err(format!(
             "There is already a {folder} folder there. Choose another name."
         ));
+    }
+    if copy {
+        let kept = library
+            .join(crate::host_months::WORLDS)
+            .join(crate::world_repos::RELEASES);
+        let working = shared.inner().clone();
+        let world = tauri::async_runtime::spawn_blocking(move || {
+            use crate::world_repos::{self, GitHub, DERETH};
+            std::fs::create_dir_all(&parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+            let remote = GitHub {
+                owner: DERETH.owner,
+                repo: DERETH.repo,
+            };
+            let mut said = |step| world_at(&working, DERETH.name, step);
+            let made = world_repos::own_copy(&remote, &DERETH, &kept, &dir, name.trim(), &mut said);
+            world_done(&working);
+            made
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        list_fetched(&shared, &world);
+        let open = Some((world, Some(Edit::Content)));
+        return open_editor(&shared, open, dats, classic, None, None, &library);
+    }
+    if let Some(month) = month {
+        let kept = crate::host_months::kept_dereth(&library);
+        let kept = kept.ok_or(crate::host_months::NO_DERETH)?;
+        let title = name.trim().to_owned();
+        let world = tauri::async_runtime::spawn_blocking(move || {
+            std::fs::create_dir_all(&parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+            let mut cmd = command(&lyceum);
+            cmd.args(begin_args(&dir, &kept.world, &month, &title));
+            let ran = cmd.output().map_err(|e| e.to_string())?;
+            begun_world(
+                ran.status.success(),
+                &String::from_utf8_lossy(&ran.stdout),
+                &String::from_utf8_lossy(&ran.stderr),
+            )
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        list_fetched(&shared, &world);
+        let open = Some((world, Some(Edit::Content)));
+        return open_editor(&shared, open, dats, classic, None, None, &library);
     }
     if fork {
         let world = tauri::async_runtime::spawn_blocking(move || {
@@ -2390,7 +2800,8 @@ pub async fn new_lyceum_world(
             return Ok(());
         };
         let ac2 = lyceum_ac2(&shared, &backend);
-        return open_editor(&shared, Some(world), dats, classic, land, ac2);
+        let open = Some((world, None));
+        return open_editor(&shared, open, dats, classic, land, ac2, &library);
     }
     let output = tauri::async_runtime::spawn_blocking(move || {
         std::fs::create_dir_all(&parent).map_err(|e| format!("{}: {e}", parent.display()))?;
@@ -2404,11 +2815,12 @@ pub async fn new_lyceum_world(
     let ac2 = lyceum_ac2(shared, &backend);
     if output.status.success() {
         let world = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
-        return open_editor(shared, Some(world), dats, classic, None, ac2);
+        let open = Some((world, None));
+        return open_editor(shared, open, dats, classic, None, ac2, &library);
     }
     let error = String::from_utf8_lossy(&output.stderr);
     if error.contains("new is not a command") {
-        open_editor(shared, None, None, None, None, ac2)?;
+        open_editor(shared, None, None, None, None, ac2, &library)?;
         return Err("This Lyceum makes new worlds on its own start screen, which is open now. Update Lyceum to make them here.".into());
     }
     Err(error
@@ -2520,7 +2932,9 @@ pub async fn choose_lyceum_world(
         return Ok(());
     };
     let ac2 = lyceum_ac2(&shared, &backend);
-    open_editor(&shared, Some(world), dats, classic, land, ac2)
+    let library = crate::backend::lock(&backend).library_folder();
+    let open = Some((world, None));
+    open_editor(&shared, open, dats, classic, land, ac2, &library)
 }
 
 /// Open Lyceum's folder for new worlds in the system's file manager, making it first.
@@ -2641,10 +3055,15 @@ pub async fn upgrade_lyceum_world(shared: State<'_, Shared>, world: PathBuf) -> 
 }
 
 /// Delete the Lyceum world `world` (its `world.toml`, or the folder that holds it) and everything
-/// in its folder, while Lyceum is closed. The page has the person confirm it in place first. The
-/// worlds it was published to keep playing it: a publish is a copy in the hosted world's folder.
+/// in its folder, while Lyceum is closed. The page has the person confirm it in place first, and
+/// `told` names the worlds it said can't be opened afterwards. The worlds it was published to keep
+/// playing it: a publish is a copy in the hosted world's folder.
 #[tauri::command]
-pub async fn delete_lyceum_world(shared: State<'_, Shared>, world: PathBuf) -> Result<(), String> {
+pub async fn delete_lyceum_world(
+    shared: State<'_, Shared>,
+    world: PathBuf,
+    told: Vec<String>,
+) -> Result<(), String> {
     let shared = shared.inner().clone();
     let (root, home) = {
         let mut store = lock(&shared);
@@ -2662,7 +3081,7 @@ pub async fn delete_lyceum_world(shared: State<'_, Shared>, world: PathBuf) -> R
     };
     let result = tauri::async_runtime::spawn_blocking(move || {
         let recent = lyceum_settings().map(|d| d.join("recent-worlds.toml"));
-        delete_world(&world, home.as_deref(), &root, recent.as_deref())
+        delete_world(&world, &told, home.as_deref(), &root, recent.as_deref())
     })
     .await
     .map_err(|e| e.to_string())
@@ -2677,9 +3096,11 @@ pub async fn delete_lyceum_world(shared: State<'_, Shared>, world: PathBuf) -> R
 
 /// Delete the world `world` ([`crate::lyceum_world::deletable`] says which folder, and refuses
 /// any other), then forget it in the launcher's own list in its data folder `root` and in
-/// Lyceum's recent worlds file `recent` ([`delete_folder`]).
+/// Lyceum's recent worlds file `recent` ([`delete_folder`]). Refused while a world begins at a month
+/// of it, a release kept in the Library among them, that the person wasn't `told` of.
 fn delete_world(
     world: &Path,
+    told: &[String],
     home: Option<&Path>,
     root: &Path,
     recent: Option<&Path>,
@@ -2696,11 +3117,21 @@ fn delete_world(
         w.canonicalize().is_ok_and(|w| w == file)
     };
     let mut opened = launcher_opened(root);
+    let recent_text = recent.and_then(|r| std::fs::read_to_string(r).ok());
+    let mut known = recent_text.as_deref().map(recent_from).unwrap_or_default();
+    known.extend(opened.iter().cloned());
+    let known = list_worlds(home, &known);
+    let starts = starts_from(&file, &started(known.iter().map(|(w, _)| w.as_path())));
+    if starts.iter().any(|s| !told.contains(s)) {
+        let start = if starts.len() == 1 { "starts" } else { "start" };
+        return Err(format!(
+            "{} {start} from this world and can't be opened without it.",
+            listed_out(&starts)
+        ));
+    }
     let opened_before = opened.len();
     opened.retain(|w| !names(w));
-    let recent_text = recent
-        .and_then(|r| std::fs::read_to_string(r).ok())
-        .and_then(|t| without_recent(&t, &names));
+    let recent_text = recent_text.and_then(|t| without_recent(&t, &names));
     delete_folder(&folder, "Lyceum", || {
         if opened.len() != opened_before {
             if let Ok(bytes) = serde_json::to_vec_pretty(&opened) {
@@ -2943,6 +3374,10 @@ mod tests {
     fn a_world_repositorys_row_says_its_step_and_how_far_it_has_got() {
         use crate::world_repos::Step;
         let at = |step| WorldWork::at("C:/worlds/New Dereth/world.toml", step);
+        let looks = at(Step::Looking);
+        assert!(may_open(Path::new("C:/worlds/New Dereth/world.toml"), Some(&looks)).is_err());
+        assert!(may_open(Path::new("C:/worlds/Mine/world.toml"), Some(&looks)).is_ok());
+        assert!(may_open(Path::new("C:/worlds/New Dereth/world.toml"), None).is_ok());
         let checking = at(Step::Checking {
             done: 12,
             total: 40,
@@ -3268,7 +3703,7 @@ mod tests {
         assert_eq!(repository_land_in("not toml [", &world), None);
 
         let dats = temp.path().join("dats");
-        let args = editor_args(Some(&world), Some(&dats), None, Some(&land), None);
+        let args = editor_args(Some(&world), Some(&dats), None, Some(&land), None, None);
         assert_eq!(
             args,
             [
@@ -3279,8 +3714,150 @@ mod tests {
                 land.as_os_str()
             ]
         );
-        assert!(!editor_args(Some(&plain), Some(&dats), None, None, None).contains(&"--on".into()));
+        assert!(
+            !editor_args(Some(&plain), Some(&dats), None, None, None, None)
+                .contains(&"--on".into())
+        );
         assert_eq!(LYCEUM_SHOWS_ERRORS, "LYCEUM_STARTED_BY_SCREEN");
+    }
+
+    /// A world of months is opened at them, over the folders of data files that are there; a Lyceum
+    /// from before it could is not started on one.
+    #[test]
+    fn a_world_of_months_is_opened_at_them() {
+        let here = std::env::temp_dir();
+        let world = here.join("my-dereth").join("world.toml");
+        let args = months_args(&world, &[None, Some(here.join("not there"))], &here);
+        let expected: [&std::ffi::OsStr; 6] = [
+            "--months".as_ref(),
+            world.as_ref(),
+            "--dats".as_ref(),
+            here.as_ref(),
+            "--keep".as_ref(),
+            here.as_ref(),
+        ];
+        assert_eq!(args, expected);
+        assert!(opens_months(None), "this checkout's");
+        assert!(opens_months(Some("0.3.11")));
+        assert!(!opens_months(Some("0.3.10")));
+        assert!(!opens_months(Some("")));
+    }
+
+    /// A world of months has its content edited and never its land; a world of Lyceum's own has its
+    /// land and no content apart; a world repository on a land of its own has both.
+    #[test]
+    fn each_world_is_edited_for_what_it_has() {
+        let temp = tempfile::tempdir().unwrap();
+        let world = |name: &str, text: &str| {
+            let path = temp.path().join(name).join("world.toml");
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        let months = world("months", "key = \"a\"\nlineage = [\"1999-12-snow\"]\n");
+        let begun = world(
+            "begun",
+            "key = \"b\"\nlineage = [\"2003-07-first-update\"]\n[from]\nworld = \"/x/world.toml\"\nkey = \"a\"\ntitle = \"Dereth\"\nrelease = \"v0.3.0\"\nmonth = \"2003-06-heart-of-woe\"\n",
+        );
+        let pack = world("pack", "key = \"c\"\npacks = []\n");
+        let own_land = world(
+            "land",
+            "key = \"d\"\nlineage = []\n[land]\ncell_overlay_sha256 = \"00\"\n",
+        );
+        let offers = |w: &Path| {
+            (
+                Edit::Content.may(w).is_ok(),
+                Edit::Land.may(w).is_ok(),
+                Edit::usual(w),
+            )
+        };
+        assert_eq!(offers(&months), (true, false, Edit::Content));
+        assert_eq!(offers(&begun), (true, false, Edit::Content));
+        assert_eq!(offers(&pack), (false, true, Edit::Land));
+        assert_eq!(offers(&own_land), (true, true, Edit::Land));
+
+        let from = crate::lyceum_world::begun(&begun).expect("it begins at a month");
+        assert_eq!(
+            (&*from.title, &*from.month),
+            ("Dereth", "2003-06-heart-of-woe")
+        );
+        assert!(from.world.ends_with("x/world.toml"));
+        assert_eq!(crate::lyceum_world::begun(&months), None);
+    }
+
+    /// A world that begins at a month is asked of the `lyceum` command, whose answer is the world,
+    /// or why there is none; one from before it could do that is to be updated.
+    #[test]
+    fn a_world_begins_at_a_month_by_the_lyceum_command() {
+        let args = begin_args(
+            Path::new("mine"),
+            Path::new("kept/world.toml"),
+            "2003-06-heart-of-woe",
+            "My \"Winter\"",
+        );
+        let expected =
+            "new|mine|--from|kept/world.toml|--month|2003-06-heart-of-woe|--title|My \"Winter\"";
+        let args: Vec<_> = args.iter().map(|a| a.to_string_lossy()).collect();
+        assert_eq!(args.join("|"), expected);
+
+        let made = begun_world(true, "C:\\Worlds\\mine\\world.toml\r\n", "");
+        assert_eq!(made.unwrap(), Path::new("C:\\Worlds\\mine\\world.toml"));
+        let refused = begun_world(false, "", "lyceum: there is no month 2003-13\n");
+        assert_eq!(refused.unwrap_err(), "there is no month 2003-13");
+        let older = "lyceum: new takes a folder, optional --empty, --era and --spacing or --on";
+        assert!(begun_world(false, "", older)
+            .unwrap_err()
+            .starts_with("Update Lyceum"));
+        assert!(begun_world(true, "", "").is_err());
+    }
+
+    /// The same with a real `lyceum` command and the real Dereth: every month offered is one it takes,
+    /// the first and the last tried, and what it makes is listed as what it is.
+    #[test]
+    #[ignore = "DERETH_TEST_LYCEUM names a lyceum command, and DERETH_TEST_WORLD Dereth's world.toml"]
+    fn a_real_month_of_dereth_begins_a_world() {
+        let named = |var: &str| PathBuf::from(std::env::var_os(var).expect("it is named"));
+        let (lyceum, dereth) = (named("DERETH_TEST_LYCEUM"), named("DERETH_TEST_WORLD"));
+        let months = crate::host_months::Months::in_files(&dereth).unwrap();
+        let offered: Vec<&String> = months.eras.iter().flat_map(|e| &e.months).collect();
+        println!(
+            "{} months offered of {}",
+            offered.len(),
+            months.months.len()
+        );
+        let june = "2003-06-heart-of-woe".to_owned();
+        assert!(offered.contains(&&june));
+        let temp = tempfile::tempdir().unwrap();
+        for (n, month) in [offered[0], &june, offered[offered.len() - 1]]
+            .into_iter()
+            .enumerate()
+        {
+            let begin = |month: &str| {
+                let dir = temp.path().join(format!("winter-{n}"));
+                let title = "Winter \"Event\" & Co";
+                let ran = command(&lyceum)
+                    .args(begin_args(&dir, &dereth, month, title))
+                    .output()
+                    .unwrap();
+                begun_world(
+                    ran.status.success(),
+                    &String::from_utf8_lossy(&ran.stdout),
+                    &String::from_utf8_lossy(&ran.stderr),
+                )
+            };
+            println!("refused: {}", begin("1998-01").unwrap_err());
+            let world = begin(month).unwrap();
+            assert!(world.is_file(), "{}", world.display());
+            let from = crate::lyceum_world::begun(&world).expect("it begins at a month");
+            assert_eq!(&from.month, month);
+            assert_eq!(from.title, "Dereth");
+            let header = crate::lyceum_world::header(&world);
+            assert_eq!(header.title.as_deref(), Some("Winter \"Event\" & Co"));
+            assert_eq!(Edit::usual(&world), Edit::Content);
+            assert!(Edit::Land.may(&world).is_err());
+            println!("{}: {}", month, crate::host_months::called(&from.month));
+            println!("again: {}", begin(month).unwrap_err());
+        }
     }
 
     /// With the Library's Asheron's Call 2 files, Lyceum is opened on them, a world or its start
@@ -3294,7 +3871,7 @@ mod tests {
             Path::new("ac2"),
         );
         assert_eq!(
-            editor_args(Some(world), Some(dats), None, None, Some(ac2)),
+            editor_args(Some(world), Some(dats), None, None, Some(ac2), None),
             [
                 world.as_os_str(),
                 "--dats".as_ref(),
@@ -3304,13 +3881,16 @@ mod tests {
             ]
         );
         assert_eq!(
-            editor_args(None, None, None, None, Some(ac2)),
+            editor_args(None, None, None, None, Some(ac2), None),
             ["--ac2-dats", "ac2"]
         );
         assert!(
-            !editor_args(Some(world), Some(dats), None, None, None).contains(&"--ac2-dats".into())
+            !editor_args(Some(world), Some(dats), None, None, None, None)
+                .contains(&"--ac2-dats".into())
         );
-        assert!(editor_args(None, None, None, None, None).is_empty());
+        assert!(editor_args(None, None, None, None, None, None).is_empty());
+        let keep = editor_args(Some(world), None, None, None, None, Some(dats));
+        assert_eq!(keep[1..], [std::ffi::OsString::from("--keep"), dats.into()]);
         // This checkout's build, and a release from 0.2.9 on, take it; 0.2.8 and before refuse
         // a switch they do not know, and an unknown version is not given it.
         assert!(takes_ac2(None));
@@ -3524,7 +4104,7 @@ mod tests {
         )
         .unwrap();
 
-        delete_world(&doomed, Some(&home), &root, Some(&recent)).unwrap();
+        delete_world(&doomed, &[], Some(&home), &root, Some(&recent)).unwrap();
         assert!(!home.join("doomed").exists());
         assert!(kept.is_file());
         assert_eq!(launcher_opened(&root), [plain_path(&kept)]);
@@ -3537,7 +4117,7 @@ mod tests {
         );
 
         // A world named by its folder is deleted the same.
-        delete_world(kept.parent().unwrap(), Some(&home), &root, None).unwrap();
+        delete_world(kept.parent().unwrap(), &[], Some(&home), &root, None).unwrap();
         assert!(!home.join("kept").exists());
         assert!(home.is_dir(), "Lyceum's folder for worlds stays");
         assert_eq!(
@@ -3549,6 +4129,64 @@ mod tests {
         // A folder left part deleted is never listed as a world.
         made_world(&home, ".deleting-gone-0");
         assert!(list_worlds(Some(&home), &[]).is_empty());
+    }
+
+    /// A world that others begin at a month of is deleted only once the person was told of every one,
+    /// those among them that begin at one of the others; a release kept in the Library likewise,
+    /// which is on no list of worlds.
+    #[test]
+    fn a_world_that_others_start_from_is_deleted_only_once_they_were_named() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("data");
+        let home = temp.path().join("Documents/Lyceum");
+        let begin = |world: PathBuf, title: &str, from: &str| {
+            let text = format!(
+                "key = \"k\"\n{title}lineage = [\"2003-07-own\"]\n[from]\nworld = '{from}'\n\
+                 key = \"k\"\nmonth = \"base\"\n"
+            );
+            std::fs::write(&world, text).unwrap();
+            world
+        };
+        let doomed = made_world(&home, "doomed");
+        let first = made_world(&home, "first");
+        let first = begin(first, "title = \"Summer\"\n", "../doomed/world.toml");
+        // Elsewhere, and known only as Lyceum opened it; it names the other by its whole path.
+        let second = made_world(&temp.path().join("else"), "second");
+        begin(second.clone(), "", &first.display().to_string());
+        let other = made_world(&home, "other");
+        let recent = temp.path().join("recent-worlds.toml");
+        let entry = toml::Value::from(second.display().to_string());
+        std::fs::write(&recent, format!("worlds = [{entry}]\n")).unwrap();
+        let all = [&first, &second, &other, &doomed].map(|w| w.as_path());
+        let of = |w: &Path| starts_from(w, &started(all.into_iter()));
+        assert_eq!(of(&doomed), ["Summer", "second"]);
+        assert_eq!(of(&first), ["second"]);
+        assert!(of(&other).is_empty());
+
+        let delete = |w: &Path, told: &[&str]| {
+            let told: Vec<String> = told.iter().map(|t| (*t).to_owned()).collect();
+            delete_world(w, &told, Some(&home), &root, Some(&recent))
+        };
+        for told in [&[][..], &["Summer"]] {
+            assert_eq!(
+                delete(&doomed, told).unwrap_err(),
+                "Summer and second start from this world and can't be opened without it."
+            );
+            assert!(doomed.is_file());
+        }
+        delete(&doomed, &["Summer", "second"]).unwrap();
+        assert!(!doomed.exists() && first.is_file() && second.is_file());
+
+        // The release a month was taken from.
+        let releases = temp.path().join("library/worlds/releases");
+        let kept = made_world(&releases, "empyrean-world-v0.3.0-0123456789");
+        assert!(crate::world_repos::is_kept(&kept));
+        begin(other, "title = \"Winter\"\n", &kept.display().to_string());
+        assert_eq!(
+            delete(&kept, &[]).unwrap_err(),
+            "Winter starts from this world and can't be opened without it."
+        );
+        assert!(kept.is_file());
     }
 
     /// A world one of whose files a program holds is left whole: its folder, the launcher's list
@@ -3578,7 +4216,7 @@ mod tests {
             .open(home.join("held/sample/pack.toml"))
             .unwrap();
         assert_eq!(
-            delete_world(&world, Some(&home), &root, Some(&recent)).unwrap_err(),
+            delete_world(&world, &[], Some(&home), &root, Some(&recent)).unwrap_err(),
             "Cannot delete while Lyceum is open"
         );
         assert!(world.is_file());
@@ -3597,7 +4235,7 @@ mod tests {
         let root = temp.path().join("data");
         let documents = temp.path().join("Documents");
         let home = documents.join("Lyceum");
-        let delete = |w: &Path| delete_world(w, Some(&home), &root, None);
+        let delete = |w: &Path| delete_world(w, &[], Some(&home), &root, None);
 
         let plain = home.join("plain");
         std::fs::create_dir_all(&plain).unwrap();
@@ -3647,6 +4285,11 @@ mod tests {
             world: PathBuf::from(world),
             home: true,
             stamp: vec![(PathBuf::from(world), at, 10)],
+            months: false,
+            made_from: None,
+            content: false,
+            begins: None,
+            starts: Vec::new(),
         };
         let facts = serde_json::json!({ "terrain": 3 });
         let said = HashMap::from([
@@ -3811,6 +4454,31 @@ mod tests {
             "an upgrade, not a check"
         );
         assert_eq!(needs_upgrade(""), None);
+    }
+
+    /// The launcher's own data files are used when the ones Lyceum used last were moved.
+    #[test]
+    fn a_worlds_land_is_opened_over_data_files_that_are_still_there() {
+        let here = std::env::temp_dir();
+        let gone = here.join("lyceum-no-such-folder");
+        let own = || Some(here.clone());
+        assert_eq!(land_dats(Some(gone.clone()), own()), own());
+        assert_eq!(land_dats(None, own()), own());
+        assert_eq!(land_dats(own(), Some(gone.clone())), own());
+        assert_eq!(land_dats(Some(gone), None), None);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_lyceum_that_stops_with_an_error_says_which() {
+        let said = "some library: a warning\nlyceum-editor: No graphics card.\n\n";
+        let why = lyceum_ended(Some(1), said);
+        assert_eq!(why.as_deref(), Some("Lyceum stopped: No graphics card."));
+        let why = lyceum_ended(Some(101), "");
+        assert_eq!(why.as_deref(), Some("Lyceum stopped with an error."));
+        // Closed, or ended from outside.
+        assert_eq!(lyceum_ended(Some(0), said), None);
+        assert_eq!(lyceum_ended(None, said), None);
     }
 
     #[test]

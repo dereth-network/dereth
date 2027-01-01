@@ -11,6 +11,7 @@ use crate::meaning::{fold, Enum, Naming, Saying, What};
 use crate::run::Read;
 use crate::schema::{Schema, Type};
 use crate::store::ItemId;
+use crate::tell::commas;
 use crate::value::{encode, List, Table, Val};
 use crate::words::{Spot, Word, Words};
 
@@ -117,7 +118,7 @@ impl Words {
     }
 
     /// What a person reads for `value` in the field `name` of `item` as that stands at layer `at`:
-    /// `nothing` for none.
+    /// `none` for no value.
     #[must_use]
     pub fn reads<R: Read>(
         &self,
@@ -128,7 +129,7 @@ impl Words {
         value: Option<&toml::Value>,
     ) -> String {
         let Some(value) = value else {
-            return "nothing".to_owned();
+            return "none".to_owned();
         };
         let mut kept = Vec::new();
         encode(value, &mut kept);
@@ -151,7 +152,7 @@ impl Words {
             Val::Table(t) => self.entry(read, spot, t, row, at),
             _ => self.shown(read, spot, e, row, at).text,
         });
-        let mut out = all.collect::<Vec<String>>().join(", ");
+        let mut out = commas(&all.collect::<Vec<String>>());
         if let Some(more @ 1..) = l.len().checked_sub(ENTRIES) {
             out.push_str(&format!(" and {more} more"));
         }
@@ -225,9 +226,43 @@ impl Words {
             out.push_str(&format!("{called} {word}"));
         }
         if out.is_empty() {
-            out.push_str("nothing");
+            out.push_str("none");
         }
         out
+    }
+
+    /// Whether a value there names something in text, and may be any: what it names need not be
+    /// there.
+    pub(crate) fn takes_any<'v, R: Read>(
+        &self,
+        read: &R,
+        spot: Spot<'_>,
+        row: Row<'_, 'v>,
+    ) -> bool {
+        let of = read
+            .annals()
+            .schema
+            .type_of(spot.kind, spot.name, spot.path);
+        of == Some(Type::Text) && matches!(self.sort(read, spot, row), Sort::Thing)
+    }
+
+    /// Whether the world has something that `text` there names.
+    pub(crate) fn is_there<'v, R: Read>(
+        &self,
+        read: &R,
+        spot: Spot<'_>,
+        text: &str,
+        row: Row<'_, 'v>,
+    ) -> bool {
+        let typing = Typing::new(self, read, spot, row, 0);
+        let mut name = String::new();
+        let mut names = typing.sayings().into_iter().filter_map(Saying::naming);
+        names.any(|n| {
+            let mut kinds = n.kinds();
+            kinds.any(|(form, kind)| {
+                n.name(form, Val::Text(text), &mut name) && read.find_item(kind, &name).is_some()
+            })
+        })
     }
 
     /// What a value there says, as the rest of its row stands.
@@ -335,10 +370,10 @@ impl Words {
             let least = score.least(row);
             return match score.from() {
                 Some(from) if n < least => Err(format!(
-                    "it can't be less than {least}, which its {} gives it",
+                    "must be at least {least}, which its {} already gives",
                     schema.word(from)
                 )),
-                _ if n < least => Err(format!("it can't be less than {least}")),
+                _ if n < least => Err(format!("must be at least {least}")),
                 _ => Ok(Some(n.into())),
             };
         }
@@ -486,13 +521,30 @@ impl<'a, 'v, R: Read> Typing<'a, 'v, R> {
     fn enums(&self) -> Vec<&'a Enum> {
         let schema = &self.read.annals().schema;
         let all = self.sayings();
-        let mut out: Vec<&Enum> = all.into_iter().filter_map(|s| self.enum_of(s)).collect();
+        let word = |s| self.enum_of(s).or_else(|| self.own_of(s));
+        let mut out: Vec<&Enum> = all.into_iter().filter_map(word).collect();
         let of = schema.type_of(self.spot.kind, self.spot.name, self.spot.path);
         let of = of.map(|t| t.each().unwrap_or(t));
         if let Some(Type::Name(e)) = of {
             out.extend(schema.meaning.named(e));
         }
         out
+    }
+
+    /// The words for what the server has of its own, where `said` names an item and the world has
+    /// none of its kind.
+    fn own_of(&self, said: &Saying) -> Option<&'a Enum> {
+        let naming = said.naming()?;
+        let own = naming.own.as_ref()?;
+        let annals = self.read.annals();
+        let made = self.words.columns.made();
+        let any = |(_, kind): (usize, u8)| {
+            !annals.of_kind(kind).is_empty() || made.iter().any(|i| self.read.kind_of(*i) == kind)
+        };
+        if naming.kinds().any(any) {
+            return None;
+        }
+        annals.schema.meaning.named(own)
     }
 
     /// What a person calls what the value is of: the field, or that part of it.
@@ -505,7 +557,7 @@ impl<'a, 'v, R: Read> Typing<'a, 'v, R> {
             let whole = schema.type_of(kind, name, before)?;
             Some(whole.part(last)?.0)
         });
-        part.map_or_else(|| schema.called(name), |part| schema.word(part))
+        part.map_or_else(|| schema.word_in(kind, name), |part| schema.word(part))
     }
 
     /// `text` as a value of the type `of`; of one the schema doesn't say, as it looks.
@@ -516,7 +568,7 @@ impl<'a, 'v, R: Read> Typing<'a, 'v, R> {
             let all = self.enums();
             let of = all.iter().find(|e| !e.near(t).is_empty()).or(all.first());
             let said = of.map(|e| e.never(&field, t));
-            said.unwrap_or_else(|| format!("{field} is never called {t}"))
+            said.unwrap_or_else(|| format!("{t} isn't a valid {field}"))
         };
         match of {
             Some(Type::Text) => Ok(match t {
@@ -525,10 +577,10 @@ impl<'a, 'v, R: Read> Typing<'a, 'v, R> {
             }),
             Some(Type::YesNo) => yes(t)
                 .map(Into::into)
-                .ok_or_else(|| format!("{t} is neither yes nor no")),
+                .ok_or_else(|| format!("{t} isn't yes or no")),
             Some(time @ Type::Time) => time
                 .takes(t.into())
-                .map_err(|_| format!("{t} isn't a time")),
+                .map_err(|_| format!("{t} isn't a valid time")),
             Some(Type::Name(e)) => {
                 let named = self.read.annals().schema.meaning.named(e);
                 let name = named.and_then(|e| e.name(e.value(t)?));
@@ -560,7 +612,7 @@ impl<'a, 'v, R: Read> Typing<'a, 'v, R> {
             }
             Some(list @ Type::List(..)) if !t.starts_with('[') => {
                 let each = t.split(',').map(|t| match t.trim() {
-                    "" => Err("there is nothing between two commas".to_owned()),
+                    "" => Err("a value is missing between two commas".to_owned()),
                     t => self.read_as(list.each(), t),
                 });
                 list.takes(each.collect::<Result<Vec<_>, _>>()?.into())
@@ -603,40 +655,42 @@ impl<'a, 'v, R: Read> Typing<'a, 'v, R> {
             }
         }
         match found[..] {
-            [] => Err(format!("nothing is called {text}")),
+            [] => Err(format!("there's nothing called {text}")),
             [n] => Ok(n),
             [a, b, ..] => Err(format!(
-                "{} things are called {text}: give the number, such as {a} or {b}",
+                "{} entries are called {text}. Enter an ID, such as {a} or {b}.",
                 found.len()
             )),
         }
     }
 
-    /// The things `text` may mean of those `naming` names.
+    /// The things `text` may mean of those `naming` names, those of the month first.
     fn things(&self, naming: &Naming, text: &str, most: usize) -> Vec<Offer> {
-        let mut out = Vec::new();
-        for (form, kind) in naming.kinds() {
-            for item in self.words.find(self.read, kind, text, self.at, most) {
-                let title = self.words.title(self.read, item, self.at);
-                let name = self.read.item_name(item);
-                let mut again = String::new();
-                let plain = match naming.number(form, name) {
-                    Some(n) => (self.words).plain(self.read, self.spot, Val::Int(n), self.row),
-                    // One named by text: its title, where that is its name.
-                    None if naming.name(form, Val::Text(&title), &mut again) && again == name => {
-                        title.clone()
-                    }
-                    None => continue,
-                };
-                out.push(Offer {
-                    text: title,
-                    plain,
-                    item: Some(item),
-                    many: None,
-                });
-            }
-        }
-        out
+        let kinds: Vec<(usize, u8)> = naming.kinds().collect();
+        let all: Vec<u8> = kinds.iter().map(|k| k.1).collect();
+        let found = self.words.find(self.read, &all, text, self.at, most);
+        let one = |item: ItemId| {
+            let kind = self.read.kind_of(item);
+            let form = kinds.iter().find(|k| k.1 == kind)?.0;
+            let title = self.words.title(self.read, item, self.at);
+            let name = self.read.item_name(item);
+            let mut again = String::new();
+            let plain = match naming.number(form, name) {
+                Some(n) => (self.words).plain(self.read, self.spot, Val::Int(n), self.row),
+                // One named by text: its title, where that is its name.
+                None if naming.name(form, Val::Text(&title), &mut again) && again == name => {
+                    title.clone()
+                }
+                None => return None,
+            };
+            Some(Offer {
+                text: title,
+                plain,
+                item: Some(item),
+                many: None,
+            })
+        };
+        found.into_iter().filter_map(one).collect()
     }
 }
 
@@ -658,6 +712,7 @@ pub(crate) fn words(e: &Enum, text: &str, many: &dyn Fn(i64) -> Option<u32>) -> 
             Some(0) => 1,
             Some(_) if word.to_lowercase().contains(&format!(" {own}")) => 2,
             Some(_) => 3,
+            None if e.also(v).is_some_and(|a| fold(a).contains(&typed)) => 4,
             None => continue,
         };
         if said.contains(&folded) {
@@ -691,13 +746,15 @@ pub(crate) fn words(e: &Enum, text: &str, many: &dyn Fn(i64) -> Option<u32>) -> 
 
 /// `text` as a file would write a value.
 fn written(text: &str) -> Result<toml::Value, String> {
-    let t: toml::Table = format!("v = {text}")
-        .parse()
-        .map_err(|_| "it doesn't read as a value of a file".to_owned())?;
+    let t: toml::Table = format!("v = {text}").parse().map_err(|_| {
+        "that isn't a valid list or table. Check its brackets, quotes and commas.".to_owned()
+    })?;
     let mut all = t.into_iter();
     match (all.next(), all.next()) {
         (Some((_, v)), None) => Ok(v),
-        _ => Err("it doesn't read as a value of a file".to_owned()),
+        _ => Err(
+            "that isn't a valid list or table. Check its brackets, quotes and commas.".to_owned(),
+        ),
     }
 }
 
@@ -743,6 +800,21 @@ pub fn reads_alike(a: Val<'_>, b: Val<'_>) -> bool {
             a.len() == b.len() && both.all(|((k, a), (l, b))| k == l && reads_alike(*a, *b))
         }
         (Val::Int(_), Val::Float(_)) | (Val::Float(_), Val::Int(_)) => a.number() == b.number(),
+        _ => a.same(b),
+    }
+}
+
+/// Whether two tables, or lists of them, are the same but for what the game notes there for itself.
+pub(crate) fn but_noted(schema: &Schema, a: Val<'_>, b: Val<'_>) -> bool {
+    match (a, b) {
+        (Val::List(a), Val::List(b)) => {
+            a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| but_noted(schema, a, b))
+        }
+        (Val::Table(a), Val::Table(b)) => {
+            let own = |t: Table<'_>| t.iter().filter(|(k, _)| !schema.is_noted(k)).count();
+            let mut all = a.iter().filter(|(k, _)| !schema.is_noted(k));
+            own(a) == own(b) && all.all(|(k, a)| b.get(k).is_some_and(|b| but_noted(schema, a, b)))
+        }
         _ => a.same(b),
     }
 }

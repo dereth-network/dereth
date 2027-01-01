@@ -595,6 +595,9 @@ table.worlds tr.detail td { white-space: normal; padding-top: 0; }
 .era-cards button:hover { border-color: var(--line-strong); }
 .era-cards button.on { border-color: var(--realm-bright); background: rgba(23, 169, 191, 0.2); }
 .era-cards button:disabled { opacity: 0.45; border-color: var(--line); cursor: default; }
+/* What a new Lyceum world starts from: as many cards as there are ways. */
+.era-cards.start-cards { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.start-cards button { display: flex; flex-direction: column; gap: 3px; }
 .month-step { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
 .month-step .said { width: 250px; flex: none; min-height: 40px; text-align: center; line-height: 1.15; }
 .month-step .said b { display: block; font-size: 19px; font-weight: 500; }
@@ -698,6 +701,7 @@ table.worlds tr.detail td { white-space: normal; padding-top: 0; }
 .status .line { display: flex; align-items: center; gap: 8px; font-size: 15px; color: var(--text); }
 /* What a row says of a failure wraps within the row, a long path broken where it must be. */
 .row .sub.said { overflow-wrap: anywhere; }
+.row .sub.about { white-space: normal; }
 /* A line's words wrap within the box, a long name or number broken where it must be. */
 .status .line span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .status .line.error { color: #ef8a7c; }

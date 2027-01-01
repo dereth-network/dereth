@@ -6,15 +6,11 @@
 //! clothing its create list always wields. The description they give is the one the client draws,
 //! so the preview applies it exactly as the client applies a server's.
 
-use std::collections::BTreeMap;
-
-use dereth_assets::motion::ClothingTable;
-use dereth_assets::Decode;
-use dereth_dat::{DbType, RetailDatStore};
-use dereth_rules::appearance::{self, Look, LookFiles, OwnChanges, Properties, Wield};
+use dereth_rules::appearance::{Look, OwnChanges, Properties, Wield};
 use lyceum_foundry::content::{self, PropertyKind, SqlDoc};
 pub use lyceum_foundry::looks::DatFiles;
 use lyceum_foundry::sql_ids::number;
+pub use lyceum_looks::dress::{scheme_colors, ClothingIndex};
 
 /// The create list's table.
 const CREATE_LIST: &str = "weenie_properties_create_list";
@@ -167,89 +163,6 @@ pub fn wields_of(
         out.push(Wield::of(weenie_type(&item), &SqlProps(&item)).made(palette, shade, treasure));
     }
     (out, unknown)
-}
-
-/// The colors color scheme `key` of clothing table `table` gives at `shade`: one for each of its
-/// palette changes, `[r, g, b]`. A range holds a ramp from dark to light, of which the cloth
-/// mostly shows the lighter part, so each is the mean of the lighter half of its ranges' colors.
-#[must_use]
-pub fn scheme_colors(files: &DatFiles, table: u32, key: u32, shade: f64) -> Vec<[u8; 3]> {
-    let Some(t) = files.clothing(table) else {
-        return Vec::new();
-    };
-    let Some(scheme) = t.palette_templates.get(&key) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for effect in &scheme.subpalette_effects {
-        let id = appearance::palette_at(&files.palette_set(effect.palette_set.0), shade);
-        let Some(colors) = files.palette(id) else {
-            continue;
-        };
-        let rgb = |c: u32| [(c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF];
-        // The ranges count a later palette's 2,048 entries; a palette of the files from before
-        // Throne of Destiny holds 256, each eight of those.
-        let unit = if colors.len() <= 256 { 8 } else { 1 };
-        let mut all: Vec<[u32; 3]> = Vec::new();
-        for r in &effect.ranges {
-            let from = usize::try_from(r.offset / unit).unwrap_or(usize::MAX);
-            let to = from.saturating_add(usize::try_from(r.length / unit).unwrap_or(0));
-            all.extend(
-                colors
-                    .get(from..to.min(colors.len()))
-                    .unwrap_or(&[])
-                    .iter()
-                    .map(|c| rgb(*c)),
-            );
-        }
-        if all.is_empty() {
-            continue;
-        }
-        all.sort_by_key(|[r, g, b]| r * 3 + g * 6 + b);
-        let light = &all[all.len() / 2..];
-        let n = u32::try_from(light.len()).unwrap_or(1).max(1);
-        let mut sum = [0u32; 3];
-        for c in light {
-            for (s, v) in sum.iter_mut().zip(c) {
-                *s += v;
-            }
-        }
-        out.push(sum.map(|v| u8::try_from(v / n).unwrap_or(u8::MAX)));
-    }
-    out
-}
-
-/// Which clothing tables dress each setup: every clothing table of the files, read once.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ClothingIndex {
-    pub by_setup: BTreeMap<u32, Vec<u32>>,
-}
-
-impl ClothingIndex {
-    /// The index of `store`'s clothing tables.
-    #[must_use]
-    pub fn read(store: &RetailDatStore) -> Self {
-        let mut by_setup: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-        for id in store.ids_of(DbType::Clothing) {
-            let Some(t) = store
-                .read_typed(DbType::Clothing, id)
-                .ok()
-                .and_then(|b| ClothingTable::decode_payload_in(store.era_of(id), id, &b).ok())
-            else {
-                continue;
-            };
-            for setup in t.clothing_bases.keys() {
-                by_setup.entry(setup.0).or_default().push(id.0);
-            }
-        }
-        Self { by_setup }
-    }
-
-    /// The clothing tables that dress `setup`, in id order.
-    #[must_use]
-    pub fn dressing(&self, setup: u32) -> &[u32] {
-        self.by_setup.get(&setup).map_or(&[], Vec::as_slice)
-    }
 }
 
 #[cfg(test)]

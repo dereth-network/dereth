@@ -17,18 +17,26 @@
 //! The first acts of a piece of work can be someone else's ([`Work::receive`]): what they sent, to
 //! whoever keeps the world. Those stay as they came, each with what is said of it
 //! ([`Work::judge`]), and what is left or asked of them isn't done.
+//!
+//! What a world has by itself as an act makes it, because the change was taken in before, is done
+//! already: an act done again leaves that alone, and does the rest ([`Work::there`]).
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use dereth_pack::lineage::Take;
 use rayon::prelude::*;
 
+use crate::already;
+use crate::brought::{is_digest, Brought, Numbers, Place, Says};
+use crate::change::Came;
 use crate::compile::kind_of;
 use crate::draft::{Draft, Hand, How, Question, Reason, Refused, View, Why};
 use crate::intern::small;
 use crate::lists::{carry, Entry};
+use crate::outcome::Outcome;
 use crate::rule::{Deed, Fate, Rule};
 use crate::run::{Read, State};
 use crate::scores::settle;
@@ -117,6 +125,15 @@ pub enum What {
         item: String,
         field: Option<String>,
     },
+    /// The file `path` that a pack brings besides its rows reads `now` from here on; `None`, there
+    /// is none. What is in it has the `numbers`.
+    File {
+        path: String,
+        /// What it was when the act was done.
+        was: Option<Says>,
+        now: Option<Says>,
+        numbers: Numbers,
+    },
     Rule(Rule),
     /// Several things done as one.
     Several(Vec<What>),
@@ -198,12 +215,16 @@ pub struct Work {
     /// How many of the first acts someone else sent, and what is said back to all of it.
     received: usize,
     reply: String,
+    /// What came of the first acts, so many of them, for whoever sent them.
+    came: Arc<Outcome>,
+    sent: usize,
     moves: Vec<Move>,
     back: Vec<Move>,
 }
 
-/// Told of each field an act sets: its thing, the field, and what it reads before the act.
-type Looks<'a> = &'a mut dyn FnMut(&str, &mut Turn, Option<&toml::Value>);
+/// Told of each field an act sets: its thing, the field, and what it reads before the act; and
+/// whether the thing is one the act was to make, and the world has it by itself.
+type Looks<'a> = &'a mut dyn FnMut(&str, &mut Turn, Option<&toml::Value>, bool);
 
 /// The place of act `n`'s reason in the draft: after the whole work's own.
 fn why_of(n: usize) -> Result<Why, Refused> {
@@ -211,17 +232,32 @@ fn why_of(n: usize) -> Result<Why, Refused> {
         .ok()
         .filter(|w| *w < u16::MAX)
         .map(Why)
-        .ok_or_else(|| "there are too many changes for one piece of work".to_owned())
+        .ok_or_else(|| "there are too many changes for one change set".to_owned())
 }
 
-/// The layer called `id`.
+/// The layer called `id`, which a change is made in.
 fn month(annals: &Annals, id: &str) -> Result<usize, Refused> {
-    annals
+    let at = annals
         .layer(id)
-        .ok_or_else(|| format!("the world has no month called {id}"))
+        .ok_or_else(|| format!("the world has no month {id}"))?;
+    let of = |n: usize| {
+        let l = &annals.layers[n];
+        let when = crate::words::month(l);
+        match l.title.as_str() {
+            "" => when,
+            title => format!("{title} ({when})"),
+        }
+    };
+    let Some(begun) = annals.begun.as_ref().filter(|_| annals.layers[at].others) else {
+        return Ok(at);
+    };
+    let own = annals.layers.iter().position(|l| !l.others);
+    let instead = own.map_or_else(String::new, |n| format!(". Make the change in {}", of(n)));
+    Err(format!("{} belongs to {}{instead}", of(at), begun.title))
 }
 
-fn alike(a: Option<&toml::Value>, b: Option<&toml::Value>) -> bool {
+/// Whether two values, or none, are the same.
+pub(crate) fn alike(a: Option<&toml::Value>, b: Option<&toml::Value>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => {
             let (mut x, mut y) = (Vec::new(), Vec::new());
@@ -245,7 +281,60 @@ impl What {
             | Self::Bring { item }
             | Self::Hold { item, .. }
             | Self::Yield { item, .. } => Some(item),
-            Self::Rule(_) | Self::Several(_) => None,
+            Self::File { .. } | Self::Rule(_) | Self::Several(_) => None,
+        }
+    }
+
+    /// Whether it changes a file that a pack brings besides its rows, `path` or, for `None`, any.
+    #[must_use]
+    pub fn files(&self, path: Option<&str>) -> bool {
+        match self {
+            Self::File { path: p, .. } => path.is_none_or(|path| path == p),
+            Self::Several(all) => all.iter().any(|w| w.files(path)),
+            _ => false,
+        }
+    }
+
+    /// It with the file that `next` changes as that leaves it, when it changes that itself;
+    /// `Some(None)` when nothing is left of it.
+    #[allow(clippy::option_option)] // not one with it, nothing any more, or this
+    fn with_file(&self, next: &Self) -> Option<Option<Self>> {
+        match (self, next) {
+            (
+                Self::File {
+                    path,
+                    was,
+                    numbers: had,
+                    ..
+                },
+                Self::File {
+                    path: p,
+                    now,
+                    numbers,
+                    ..
+                },
+            ) if path == p => {
+                let mut all = had.clone();
+                for (kind, more) in numbers {
+                    all.entry(kind.clone()).or_default().extend(more.clone());
+                }
+                Some((was != now).then(|| Self::File {
+                    path: path.clone(),
+                    was: was.clone(),
+                    now: now.clone(),
+                    numbers: all,
+                }))
+            }
+            (Self::Several(all), Self::File { .. }) => {
+                let k = all.iter().rposition(|w| w.with_file(next).is_some())?;
+                let mut all = all.clone();
+                match all[k].with_file(next)? {
+                    Some(w) => all[k] = w,
+                    None => drop(all.remove(k)),
+                }
+                Some((!all.is_empty()).then_some(Self::Several(all)))
+            }
+            _ => None,
         }
     }
 
@@ -258,7 +347,7 @@ impl What {
             fields: more,
         } = next
         else {
-            return None;
+            return self.with_file(next);
         };
         let turned = |fields: &[Turn]| {
             let mut out = fields.to_vec();
@@ -287,6 +376,15 @@ impl What {
                 fields: turned(fields),
             })),
             _ => None,
+        }
+    }
+
+    /// The things it makes, by name.
+    fn makes(&self) -> Box<dyn Iterator<Item = &str> + '_> {
+        match self {
+            Self::Make { item, .. } => Box::new(std::iter::once(item.as_str())),
+            Self::Several(all) => Box::new(all.iter().flat_map(Self::makes)),
+            _ => Box::new(std::iter::empty()),
         }
     }
 
@@ -332,13 +430,35 @@ impl Act {
     }
 
     /// Whether it does what `other` does, wherever each of them found the world.
-    fn does_as(&self, other: &Self) -> bool {
+    pub(crate) fn does_as(&self, other: &Self) -> bool {
+        fn turns(a: &[Turn], b: &[Turn]) -> bool {
+            let same = |(a, b): (&Turn, &Turn)| (&a.field, &a.now) == (&b.field, &b.now);
+            a.len() == b.len() && a.iter().zip(b).all(same)
+        }
         fn alike(a: &What, b: &What) -> bool {
             match (a, b) {
                 (What::Set { item, fields }, What::Set { item: i, fields: f }) => {
-                    let same = |(a, b): (&Turn, &Turn)| (&a.field, &a.now) == (&b.field, &b.now);
-                    item == i && fields.len() == f.len() && fields.iter().zip(f).all(same)
+                    item == i && turns(fields, f)
                 }
+                (
+                    What::Make { item, like, fields },
+                    What::Make {
+                        item: i,
+                        like: l,
+                        fields: f,
+                    },
+                ) => (item, like) == (i, l) && turns(fields, f),
+                (
+                    What::File {
+                        path, now, numbers, ..
+                    },
+                    What::File {
+                        path: p,
+                        now: n,
+                        numbers: m,
+                        ..
+                    },
+                ) => (path, now, numbers) == (p, n, m),
                 (What::Several(all), What::Several(a)) => {
                     all.len() == a.len() && all.iter().zip(a).all(|(a, b)| alike(a, b))
                 }
@@ -357,16 +477,28 @@ impl Act {
     #[must_use]
     pub fn settled(&self, item: &str, field: &str, mine: bool) -> Option<Self> {
         fn walk(what: &What, item: &str, field: &str, mine: bool) -> Option<What> {
+            let settled = |fields: &[Turn]| -> Vec<Turn> {
+                let is = |t: &&Turn| t.field != field || mine;
+                let mut fields: Vec<Turn> = fields.iter().filter(is).cloned().collect();
+                for t in fields.iter_mut().filter(|t| t.field == field) {
+                    t.since = None;
+                }
+                fields
+            };
             match what {
                 What::Set { item: i, fields } if i == item => {
-                    let is = |t: &&Turn| t.field != field || mine;
-                    let mut fields: Vec<Turn> = fields.iter().filter(is).cloned().collect();
-                    for t in fields.iter_mut().filter(|t| t.field == field) {
-                        t.since = None;
-                    }
-                    let item = i.clone();
+                    let (item, fields) = (i.clone(), settled(fields));
                     (!fields.is_empty()).then_some(What::Set { item, fields })
                 }
+                What::Make {
+                    item: i,
+                    like,
+                    fields,
+                } if i == item => Some(What::Make {
+                    item: i.clone(),
+                    like: like.clone(),
+                    fields: settled(fields),
+                }),
                 What::Several(all) => {
                     let left = all.iter().filter_map(|w| walk(w, item, field, mine));
                     let left: Vec<What> = left.collect();
@@ -410,6 +542,13 @@ impl Work {
             annals,
             draft: &self.draft,
         }
+    }
+
+    /// Its acts that did something, each by its place, with the layer they did it at.
+    pub(crate) fn steps(&self, annals: &Annals) -> Vec<(usize, usize)> {
+        let acts = self.acts.iter().enumerate().filter(|(_, d)| d.step);
+        acts.filter_map(|(n, d)| Some((n, annals.layer(&d.act.month)?)))
+            .collect()
     }
 
     /// The reason of every act that gives none of its own.
@@ -523,6 +662,23 @@ impl Work {
         acts.filter(|(_, d)| d.step).nth(step).map(|(n, _)| n)
     }
 
+    /// The things act `n` was to do something to and that the world has by itself as it makes them:
+    /// it was taken in before, or somebody else has made it.
+    #[must_use]
+    pub fn there(&self, annals: &Annals, n: usize) -> BTreeSet<ItemId> {
+        let Some(act) = self.act(n) else {
+            return BTreeSet::new();
+        };
+        let none = Outcome::default();
+        let came = self.outcome(n).unwrap_or(&none);
+        already::there(&self.over(annals), n, act, came)
+    }
+
+    /// What came of act `n` for whoever sent it, when someone did and says so.
+    fn outcome(&self, n: usize) -> Option<&Outcome> {
+        outcome(&self.came, self.sent, n)
+    }
+
     /// The things act `n` changed.
     #[must_use]
     pub fn items_of(&self, n: usize) -> Vec<ItemId> {
@@ -545,9 +701,21 @@ impl Work {
             id: Id::new(),
             ..act
         };
-        self.look(annals, &mut act, &mut |_, _, _| {})?;
-        let last = self.acts.len().saturating_sub(1);
-        let own = self.acts.get(self.received..).and_then(<[Done]>::last);
+        let n = self.acts.len();
+        self.look(annals, (n, false), &mut act, &mut |_, _, _, _| {})?;
+        // What is done to a file goes on with whatever changed that last: a person makes a look, and
+        // has made one thing when they come back to it after another.
+        let path = match &act.what {
+            What::File { path, .. } => Some(path.as_str()),
+            _ => None,
+        };
+        let own = self.acts.get(self.received..).unwrap_or_default();
+        let last = match path {
+            Some(p) => own.iter().rposition(|d| d.act.what.files(Some(p))),
+            None => None,
+        };
+        let last = last.map_or(n.saturating_sub(1), |k| self.received + k);
+        let own = self.acts.get(last).filter(|_| last >= self.received);
         let before = own.filter(|d| d.refused.is_none());
         if let Some(joined) = before.and_then(|d| d.act.with(&act)) {
             if let What::Set { fields, .. } = &act.what {
@@ -562,7 +730,7 @@ impl Work {
             }
             return Ok(true);
         }
-        if !self.perform(annals, self.acts.len(), &act)? {
+        if !self.perform(annals, (n, false), &act)? {
             return Ok(false);
         }
         self.moves.push(Move::Did(Box::new(act.clone())));
@@ -593,7 +761,9 @@ impl Work {
                 out
             }
             // The last one became a part of the act before it.
-            Some(Move::Again { n, was, now }) if n + now.len() == end && was.len() == 1 => {
+            Some(Move::Again { n, was, now })
+                if n + now.len() == end && (was.len() == 1 || act.what.files(None)) =>
+            {
                 self.moves.pop();
                 self.put_tail(annals, n, &was);
                 let out = self.act_on(annals, act);
@@ -614,7 +784,7 @@ impl Work {
     /// The act itself refused: then nothing is changed.
     pub fn change_act(&mut self, annals: &Annals, n: usize, act: Act) -> Result<(), Refused> {
         if n >= self.acts.len() {
-            return Err("there is no such change".to_owned());
+            return Err("that change doesn't exist".to_owned());
         }
         let was = self.tail(n);
         let mut act = Act {
@@ -622,8 +792,13 @@ impl Work {
             ..act
         };
         self.cut(n);
-        let looked = self.look(annals, &mut act, &mut |_, _, _| {});
-        match looked.and_then(|()| self.perform(annals, n, &act)) {
+        // One that makes the thing it made before is that one, done again.
+        let again = act
+            .what
+            .makes()
+            .all(|i| was[0].what.makes().any(|w| w == i));
+        let looked = self.look(annals, (n, again), &mut act, &mut |_, _, _, _| {});
+        match looked.and_then(|()| self.perform(annals, (n, again), &act)) {
             Ok(step) => self.acts.push(Done {
                 act,
                 step,
@@ -757,18 +932,24 @@ impl Work {
             return Ok(Vec::new());
         }
         if *first < self.received {
-            return Err("what someone sent stays in the changes they sent it in".to_owned());
+            return Err("changes that someone sent you can't be combined".to_owned());
         }
         let chosen: Vec<&Act> = all.iter().map(|n| &self.acts[*n].act).collect();
         let place = |a: &Act| (a.month.clone(), a.until.clone(), a.pack.clone());
         if !chosen.iter().all(|a| place(a) == place(chosen[0])) {
-            return Err("only changes of one month can be one".to_owned());
+            return Err(
+                "only changes with the same month and end month can be combined".to_owned(),
+            );
         }
         if !chosen.iter().all(|a| a.stays == chosen[0].stays) {
-            return Err("one of them stays past the world on file, and another doesn't".to_owned());
+            return Err(
+                "changes can only be combined if “Keep in reference worlds too” is on for all \
+                 of them or none"
+                    .to_owned(),
+            );
         }
         if all.iter().any(|n| self.acts[*n].refused.is_some()) {
-            return Err("one of them can't be done".to_owned());
+            return Err("changes that can't be applied can't be combined".to_owned());
         }
         let last = rest[rest.len() - 1];
         let between = (first + 1..last).filter(|n| !all.contains(n));
@@ -777,7 +958,10 @@ impl Work {
             .iter()
             .any(|n| self.items_of(*n).iter().any(|i| others.contains(i)))
         {
-            return Err("another change between them is about the same things".to_owned());
+            return Err(
+                "can't combine these: another change between them affects the same content"
+                    .to_owned(),
+            );
         }
         let title = chosen.iter().find(|a| !a.title.is_empty());
         let why = chosen.iter().find(|a| a.why != Reason::default());
@@ -808,7 +992,11 @@ impl Work {
         };
         if !touched.par_iter().all(same) {
             *self = was;
-            return Err("another change between them would do something else then".to_owned());
+            return Err(
+                "can't combine these: another change between them would have a different \
+                        result"
+                    .to_owned(),
+            );
         }
         Ok(touched)
     }
@@ -1013,32 +1201,44 @@ impl Work {
         let mut now = act.clone();
         let mut found = Vec::new();
         let others = moved.is_some();
-        let looked = self.look(annals, &mut now, &mut |item, turn, theirs| {
-            let both = rebased(turn, theirs);
-            let is = |v: &Option<toml::Value>| alike(v.as_ref(), theirs);
-            if others && !is(&turn.was) && !is(&turn.now) {
-                found.push(Moved {
-                    act: n,
-                    item: item.to_owned(),
-                    turn: turn.clone(),
-                    theirs: theirs.cloned(),
-                    both: both.is_some(),
-                });
-                if both.is_none() && turn.since.is_none() {
-                    turn.since = Some(Since {
-                        was: turn.was.clone(),
+        let looked = self.look(
+            annals,
+            (n, true),
+            &mut now,
+            &mut |item, turn, theirs, made| {
+                let kind = kind_of(&annals.schema, item);
+                let whole = kind.is_some_and(|k| annals.schema.is_one(k, &turn.field));
+                let both = (!whole).then(|| rebased(turn, theirs)).flatten();
+                // Of a list that came with the thing, an entry somebody has taken out of it since isn't
+                // one that was never in.
+                let both = both.filter(|b| !made || alike(b.as_ref(), theirs));
+                let is = |v: &Option<toml::Value>| alike(v.as_ref(), theirs);
+                let more = made && both.is_some();
+                if others && !is(&turn.was) && !is(&turn.now) && !more {
+                    found.push(Moved {
+                        act: n,
+                        item: item.to_owned(),
+                        turn: turn.clone(),
+                        theirs: theirs.cloned(),
+                        both: both.is_some(),
                     });
+                    if both.is_none() && turn.since.is_none() {
+                        turn.since = Some(Since {
+                            was: turn.was.clone(),
+                        });
+                    }
                 }
-            }
-            // As it was at first again, or as the person has it: there is nothing to settle.
-            if is(&turn.now) || turn.since.as_ref().is_some_and(|s| is(&s.was)) {
-                turn.since = None;
-            }
-            if let Some(list) = both {
-                turn.now = list;
-            }
-        });
-        let (act, step, refused) = match looked.and_then(|()| self.perform(annals, n, &now)) {
+                // As it was at first again, or as the person has it: there is nothing to settle.
+                if is(&turn.now) || turn.since.as_ref().is_some_and(|s| is(&s.was)) {
+                    turn.since = None;
+                }
+                if let Some(list) = both {
+                    turn.now = list;
+                }
+            },
+        );
+        let done = looked.and_then(|()| self.perform(annals, (n, true), &now));
+        let (act, step, refused) = match done {
             Ok(step) => {
                 if let Some(moved) = moved {
                     moved.append(&mut found);
@@ -1051,8 +1251,14 @@ impl Work {
         self.acts.push(Done { act, step, refused });
     }
 
-    /// `act` done to the draft as act `n`; whether it changed anything.
-    fn perform(&mut self, annals: &Annals, n: usize, act: &Act) -> Result<bool, Refused> {
+    /// `act` done to the draft as act `n`, `again` or for the first time; whether it changed
+    /// anything.
+    fn perform(
+        &mut self,
+        annals: &Annals,
+        (n, again): (usize, bool),
+        act: &Act,
+    ) -> Result<bool, Refused> {
         if act.verdicts.leaves_all() {
             return Ok(false);
         }
@@ -1063,7 +1269,11 @@ impl Work {
                 k if k > at => Some(k),
                 k => {
                     let called = |at: usize| crate::words::month(&annals.layers[at]);
-                    return Err(format!("{} isn't after {}", called(k), called(at)));
+                    return Err(format!(
+                        "{} is too early: the change must end after {}",
+                        called(k),
+                        called(at)
+                    ));
                 }
             },
         };
@@ -1077,11 +1287,14 @@ impl Work {
         let hand = Hand { pack, why };
         let doing = Doing {
             annals,
+            n,
             at,
             hand,
             stays: act.stays,
             verdicts: &act.verdicts,
             left: &|item| leaves(&self.acts, item),
+            again,
+            came: outcome(&self.came, self.sent, n),
         };
         self.draft.step(&act.title, |d| {
             perform(d, &doing, &act.what)?;
@@ -1110,11 +1323,17 @@ impl Work {
     /// Each field `act` sets shown to `each`, and what it reads before the act put in it; and the
     /// numbers said for scores made the tables they are there. A part of an act finds what the parts
     /// before it did.
-    fn look(&self, annals: &Annals, act: &mut Act, each: Looks<'_>) -> Result<(), Refused> {
+    fn look(
+        &self,
+        annals: &Annals,
+        (n, again): (usize, bool),
+        act: &mut Act,
+        each: Looks<'_>,
+    ) -> Result<(), Refused> {
         /// Whether something in it is shown.
         fn shows(what: &What) -> bool {
             match what {
-                What::Set { .. } | What::Make { .. } => true,
+                What::Set { .. } | What::Make { .. } | What::File { .. } => true,
                 What::Several(all) => all.iter().any(shows),
                 _ => false,
             }
@@ -1122,6 +1341,28 @@ impl Work {
         fn said(fields: &mut [Turn]) -> Vec<(&str, &mut Option<toml::Value>)> {
             let each = fields.iter_mut();
             each.map(|t| (t.field.as_str(), &mut t.now)).collect()
+        }
+        /// Each of `fields` that is done shown to `each`, as `state` has the thing.
+        fn find(
+            doing: &Doing<'_>,
+            view: &View<'_>,
+            item: &str,
+            fields: &mut [Turn],
+            state: Option<&State>,
+            (each, made): (Looks<'_>, bool),
+        ) {
+            // What isn't done has nothing to find otherwise, and what was done neither.
+            let no_more = view.item(item).map(|i| doing.does_no_more(view, i));
+            let no_more = |f: &str| no_more.as_ref().is_some_and(|done| done(f));
+            let done =
+                |t: &&mut Turn| !doing.verdicts.leaves(item, Some(&t.field)) && !no_more(&t.field);
+            for t in fields.iter_mut().filter(done) {
+                let theirs = state
+                    .and_then(|s| s.get(view.name_id(&t.field)?))
+                    .map(|s| view.value(s.value).to_toml());
+                each(item, t, theirs.as_ref(), made);
+                t.was = theirs;
+            }
         }
         fn walk(
             draft: &mut Cow<'_, Draft>,
@@ -1137,16 +1378,7 @@ impl Work {
                     if let (Some(state), Some(i)) = (&state, view.item(item)) {
                         settle(&view, view.kind_of(i), state, &mut said(fields));
                     }
-                    // What isn't done has nothing to find otherwise.
-                    let done = |t: &&mut Turn| !doing.verdicts.leaves(item, Some(&t.field));
-                    for t in fields.iter_mut().filter(done) {
-                        let theirs = state
-                            .as_ref()
-                            .and_then(|s| s.get(view.name_id(&t.field)?))
-                            .map(|s| view.value(s.value).to_toml());
-                        each(item, t, theirs.as_ref());
-                        t.was = theirs;
-                    }
+                    find(doing, &view, item, fields, state.as_ref(), (each, false));
                 }
                 What::Make { like, fields, item } => {
                     let annals = doing.annals;
@@ -1159,10 +1391,33 @@ impl Work {
                     if let Some(kind) = kind_of(&annals.schema, item) {
                         settle(&view, kind, &state.unwrap_or_default(), &mut said(fields));
                     }
+                    match doing.made(&view, item, fields) {
+                        // The world has it: what of it is as the act makes it, and what isn't?
+                        Some(more) => {
+                            fields.extend(more);
+                            let state = view.item(item).map(|i| view.state(i, doing.at));
+                            find(doing, &view, item, fields, state.as_ref(), (each, true));
+                        }
+                        None => fields.iter_mut().for_each(|t| t.since = None),
+                    }
+                }
+                What::File { path, was, .. } if !doing.again => {
+                    let annals = doing.annals;
+                    let view = View { annals, draft };
+                    let pack = doing.hand.pack.or_else(|| view.last_home(doing.at));
+                    let place = pack.map(|pack| Place {
+                        layer: layer_place(doing.at),
+                        pack,
+                        path: path.clone(),
+                    });
+                    *was = place.map_or(Ok(None), |p| view.brought(&p))?;
                 }
                 What::Several(all) => {
                     let last = all.iter().rposition(shows);
                     for (k, w) in all.iter_mut().enumerate().take(last.map_or(0, |l| l + 1)) {
+                        if goes_without(draft, doing, w) {
+                            continue;
+                        }
                         walk(draft, doing, w, each)?;
                         if Some(k) < last && !matches!(w, What::Several(_)) {
                             draft.to_mut().step("", |d| perform(d, doing, w))?;
@@ -1178,17 +1433,26 @@ impl Work {
         }
         let doing = Doing {
             annals,
+            n,
             at: month(annals, &act.month)?,
             hand: Hand::default(),
             stays: act.stays,
             verdicts: &act.verdicts,
             left: &|item| leaves(&self.acts, item),
+            again,
+            came: self.outcome(n),
         };
         let mut draft = Cow::Borrowed(&self.draft);
         walk(&mut draft, &doing, &mut act.what, each)
     }
 
     // ---- kept ------------------------------------------------------------------------------------
+
+    /// Whether it changes files that packs bring besides their rows.
+    #[must_use]
+    pub fn has_files(&self) -> bool {
+        self.acts().any(|a| a.what.files(None))
+    }
 
     /// The work as text, to be read again ([`Work::read`]).
     #[must_use]
@@ -1200,7 +1464,11 @@ impl Work {
     #[must_use]
     pub fn table(&self) -> toml::Table {
         let mut out = toml::Table::new();
-        out.insert("format".into(), toml::Value::Integer(1));
+        // What an older program can read stays as it writes it itself.
+        out.insert(
+            "format".into(),
+            if self.has_files() { FORMAT } else { 1 }.into(),
+        );
         if !self.draft.by.is_empty() {
             out.insert("by".into(), self.draft.by.as_str().into());
         }
@@ -1234,24 +1502,41 @@ impl Work {
     /// # Errors
     /// A table that isn't a piece of work, or one of a newer kind.
     pub fn of(annals: &Annals, t: &toml::Table) -> Result<(Self, Vec<Moved>), String> {
-        Self::within(annals, t, usize::MAX)
+        Self::of_sent(annals, t, &Arc::default(), 0)
     }
 
-    /// [`Work::of`], refused when its acts change more than `most` things, each counted for every
-    /// act that does.
+    /// [`Work::of`], of a piece of work whose first acts, `sent` of them, are those of a change that
+    /// was sent, of which `came` came then: what of that the world has already isn't done again.
+    ///
+    /// # Errors
+    /// As [`Work::of`].
+    pub fn of_sent(
+        annals: &Annals,
+        t: &toml::Table,
+        came: &Arc<Outcome>,
+        sent: usize,
+    ) -> Result<(Self, Vec<Moved>), String> {
+        Self::within(annals, t, (came, sent), usize::MAX)
+    }
+
+    /// [`Work::of_sent`], refused when its acts change more than `most` things, each counted for
+    /// every act that does, or say more than anybody has room for.
     pub(crate) fn within(
         annals: &Annals,
         t: &toml::Table,
+        (came, sent): (&Arc<Outcome>, usize),
         most: usize,
     ) -> Result<(Self, Vec<Moved>), String> {
         match t.get("format").and_then(toml::Value::as_integer) {
-            Some(1) => {}
-            Some(n) if n > 1 => return Err("it was made by a newer Lyceum".to_owned()),
-            _ => return Err("it isn't a piece of work".to_owned()),
+            Some(1..=FORMAT) => {}
+            Some(n) if n > FORMAT => {
+                return Err("it was made by a newer version of Lyceum".to_owned())
+            }
+            _ => return Err("it isn't a change set".to_owned()),
         }
         only(
             t,
-            "a piece of work",
+            "a change set",
             &[
                 "format", "by", "why", "how", "links", "received", "reply", "act",
             ],
@@ -1263,6 +1548,7 @@ impl Work {
         out.say_back(reply.unwrap_or_default());
         out.draft.theirs = (out.received > 0).then_some(small(out.received));
         out.say(reason_of(t)?);
+        (out.came, out.sent) = (Arc::clone(came), sent);
         let mut moved = Vec::new();
         let mut things = 0;
         let acts = t.get("act").and_then(toml::Value::as_array);
@@ -1283,7 +1569,10 @@ impl Work {
             }
             if things > most {
                 let most = crate::tell::number(most);
-                return Err(format!("it changes more than {most} things here"));
+                return Err(format!("it changes more than {most} entries"));
+            }
+            if most < usize::MAX && out.draft.size() > ROOM {
+                return Err("it's too large".to_owned());
             }
         }
         out.received = out.received.min(out.acts.len());
@@ -1321,6 +1610,11 @@ fn rebased(turn: &Turn, theirs: Option<&toml::Value>) -> Option<Option<toml::Val
     Some(there.then_some(toml::Value::Array(out)))
 }
 
+/// What `came` of act `n` for whoever sent it, when it is one of the first `sent`.
+fn outcome(came: &Arc<Outcome>, sent: usize, n: usize) -> Option<&Outcome> {
+    (n < sent).then_some(&**came)
+}
+
 /// Whether one of `acts` was to do something to the thing called `item`, and that is left.
 fn leaves(acts: &[Done], item: &str) -> bool {
     acts.iter().any(|d| d.act.verdicts.leaves(item, None))
@@ -1329,6 +1623,8 @@ fn leaves(acts: &[Done], item: &str) -> bool {
 /// How an act is done.
 struct Doing<'a> {
     annals: &'a Annals,
+    /// The number of the act.
+    n: usize,
     /// The layer it is done at.
     at: usize,
     hand: Hand,
@@ -1337,6 +1633,70 @@ struct Doing<'a> {
     verdicts: &'a Verdicts,
     /// Whether an act before it was to do something to the thing called this, and that is left.
     left: &'a dyn Fn(&str) -> bool,
+    /// Whether it was done before, here or by whoever sent it: then what the world has by itself
+    /// as the act makes it is done.
+    again: bool,
+    /// What came of it for whoever sent it.
+    came: Option<&'a Outcome>,
+}
+
+impl Doing<'_> {
+    /// What came of the thing called `item` for whoever sent the act.
+    fn came(&self, item: &str) -> Option<&Came> {
+        self.came?.came(self.annals, item, self.at)
+    }
+
+    /// What the world of `view` has otherwise of the thing `item` the act is to make, when it has
+    /// that by itself ([`already::made`]).
+    fn made(&self, view: &View<'_>, item: &str, fields: &[Turn]) -> Option<Vec<Turn>> {
+        self.again
+            .then(|| already::made(view, (self.n, self.at), item, fields, self.came))?
+    }
+
+    /// Whether a field of `item` is as the act left it in the world by itself, or as one after it
+    /// did, and none before it in `view` has made something else of that: there is nothing to do.
+    fn does_no_more<'v>(
+        &self,
+        view: &View<'v>,
+        item: ItemId,
+    ) -> impl Fn(&str) -> bool + use<'_, 'v> {
+        let (place, view) = ((item, self.at), *view);
+        let name = view.item_name(item).to_owned();
+        let knows = |c: &&Outcome| self.again && view.annals.knows(item) && c.knows(place, &name);
+        let came = self.came.filter(knows);
+        let states = came.map(|c| {
+            (
+                c,
+                view.annals.state(item, self.at),
+                view.state(item, self.at),
+            )
+        });
+        move |field| {
+            states.as_ref().is_some_and(|(came, own, now)| {
+                let value = |s: &State| Some(s.get(view.name_id(field)?)?.value);
+                let has = || came.has(view.annals, place, self.n, field, own);
+                let settled = || came.is_settled(self.n, &name, Some(field));
+                now.present && value(own) == value(now) && (settled() || has())
+            })
+        }
+    }
+
+    /// Whether the act is to do nothing to the thing called `item`, of which `field` is said, as a
+    /// whole: it did what it does to it in an earlier time, and nothing in `view` has done anything
+    /// to it since.
+    fn is_settled(&self, view: &View<'_>, item: &str, field: Option<&str>) -> bool {
+        let came = self.came.filter(|_| self.again);
+        let own = || {
+            view.annals
+                .item(item)
+                .is_some_and(|i| view.annals.state(i, self.at).present)
+        };
+        let now = || {
+            view.item(item)
+                .is_some_and(|i| view.state(i, self.at).present)
+        };
+        came.is_some_and(|c| c.is_settled(self.n, item, field)) && own() == now()
+    }
 }
 
 /// `what` done to `d`.
@@ -1350,6 +1710,24 @@ fn perform(d: &mut Draft, doing: &Doing<'_>, what: &What) -> Result<(), Refused>
         ..
     } = *doing;
     if what.item().is_some_and(|i| skips(d, doing, what, i)) {
+        return Ok(());
+    }
+    let settled = {
+        let view = View { annals, draft: d };
+        let there = |i: &str| view.item(i).is_some_and(|i| view.state(i, at).present);
+        match what {
+            // Of what is there, each field is looked at.
+            What::Set { .. } | What::File { .. } | What::Rule(_) | What::Several(_) => false,
+            What::Make { item, .. } => !there(item) && doing.is_settled(&view, item, None),
+            What::Hold { item, field } | What::Yield { item, field } => {
+                doing.is_settled(&view, item, field.as_deref())
+            }
+            What::TakeOut { item } | What::PutBack { item } | What::Bring { item } => {
+                doing.is_settled(&view, item, None)
+            }
+        }
+    };
+    if settled {
         return Ok(());
     }
     let stay = |d: &mut Draft, i: ItemId| match stays {
@@ -1375,14 +1753,17 @@ fn perform(d: &mut Draft, doing: &Doing<'_>, what: &What) -> Result<(), Refused>
             })
             .collect::<Result<Vec<(NameId, Option<ValueId>)>, Refused>>()
     };
-    let taken = |item: &str, fields: &[Turn]| -> Vec<Turn> {
+    let taken = |d: &Draft, item: &str, fields: &[Turn]| -> Vec<Turn> {
+        let view = View { annals, draft: d };
+        let done = view.item(item).map(|i| doing.does_no_more(&view, i));
+        let done = |f: &str| done.as_ref().is_some_and(|done| done(f));
         let all = fields.iter();
-        let all = all.filter(|t| !verdicts.leaves(item, Some(&t.field)));
+        let all = all.filter(|t| !verdicts.leaves(item, Some(&t.field)) && !done(&t.field));
         all.cloned().collect()
     };
     match what {
         What::Set { item, fields } => {
-            let fields = taken(item, fields);
+            let fields = taken(d, item, fields);
             if fields.is_empty() {
                 return Ok(());
             }
@@ -1390,12 +1771,29 @@ fn perform(d: &mut Draft, doing: &Doing<'_>, what: &What) -> Result<(), Refused>
             let want = turns(d, &fields)?;
             reads(d, i, &want)
         }
+        What::Make { item, fields, .. }
+            if doing
+                .made(&View { annals, draft: d }, item, fields)
+                .is_some() =>
+        {
+            let i = there(d, annals, item, at)?;
+            let fields = taken(d, item, fields);
+            let want = turns(d, &fields)?;
+            reads(d, i, &want)
+        }
         What::Make { item, like, fields } => {
             let i = d.item(annals, item)?;
             let like = like.as_ref().map(|l| d.item(annals, l)).transpose()?;
-            let want = turns(d, &taken(item, fields))?;
+            let fields = taken(d, item, fields);
+            let want = turns(d, &fields)?;
             d.make(annals, i, at, like, &want, hand)?;
             stay(d, i)
+        }
+        What::TakeOut { item }
+            if doing.again
+                && already::out(&View { annals, draft: d }, at, item, doing.came(item)) =>
+        {
+            Ok(())
         }
         What::TakeOut { item } => {
             let i = there(d, annals, item, at)?;
@@ -1425,17 +1823,40 @@ fn perform(d: &mut Draft, doing: &Doing<'_>, what: &What) -> Result<(), Refused>
             d.answer(annals, question, Some(Take::Snapshot));
             Ok(())
         }
+        What::File {
+            path,
+            was,
+            now,
+            numbers,
+        } => {
+            let now = Brought {
+                says: now.clone(),
+                numbers: numbers.clone(),
+            };
+            d.set_file(annals, at, (path, was.as_ref()), now, hand)
+        }
         What::Rule(rule) => {
             let view = View { annals, draft: d };
             let mut plan = rule.plan(&view, at)?;
-            if !verdicts.is_empty() {
+            if !verdicts.is_empty() || doing.came.is_some() {
                 plan.changes.retain_mut(|w| {
                     let item = view.item_name(w.item);
+                    let made = |c: &Outcome| {
+                        let knows = doing.again && annals.knows(w.item);
+                        knows && c.made_after((w.item, at), doing.n)
+                    };
+                    if doing.came.is_some_and(made) && annals.state(w.item, at).present {
+                        // Whoever sent it made this only after the rule was done.
+                        return false;
+                    }
                     if let Fate::Reads(fields) = &mut w.what {
-                        fields.retain(|(f, _)| !verdicts.leaves(item, Some(f)));
+                        // What it reckons once more of what it has reckoned already is another
+                        // change than the one that was sent.
+                        let done = doing.does_no_more(&view, w.item);
+                        fields.retain(|(f, _)| !verdicts.leaves(item, Some(f)) && !done(f));
                         return !fields.is_empty();
                     }
-                    !verdicts.leaves(item, None)
+                    !verdicts.leaves(item, None) && !doing.is_settled(&view, item, None)
                 });
             }
             d.each(
@@ -1462,7 +1883,10 @@ fn perform(d: &mut Draft, doing: &Doing<'_>, what: &What) -> Result<(), Refused>
                 },
             )
         }
-        What::Several(all) => all.iter().try_for_each(|w| perform(d, doing, w)),
+        What::Several(all) => all.iter().try_for_each(|w| match w {
+            _ if goes_without(d, doing, w) => Ok(()),
+            _ => perform(d, doing, w),
+        }),
     }
 }
 
@@ -1485,6 +1909,17 @@ fn skips(d: &Draft, doing: &Doing<'_>, what: &What, item: &str) -> bool {
     own || (doing.left)(item) && nowhere()
 }
 
+/// Whether `part` of several things done as one is about a thing this world hasn't got, and did
+/// something to it for whoever sent the act: what came of the act for them tells of that
+/// ([`crate::change::Otherwise`]), and it is no reason to leave the others.
+fn goes_without(d: &Draft, doing: &Doing<'_>, part: &What) -> bool {
+    let What::Set { item, .. } = part else {
+        return false;
+    };
+    let did = |c: &Came| c.act == Some(doing.n) || c.by.values().any(|n| *n == doing.n);
+    doing.came(item).is_some_and(did) && there(d, doing.annals, item, doing.at).is_err()
+}
+
 /// The thing called `name`, which is there at layer `at`.
 fn there(d: &Draft, annals: &Annals, name: &str, at: usize) -> Result<ItemId, Refused> {
     let view = View { annals, draft: d };
@@ -1492,7 +1927,7 @@ fn there(d: &Draft, annals: &Annals, name: &str, at: usize) -> Result<ItemId, Re
         .filter(|i| view.state(*i, at).present)
         .ok_or_else(|| {
             let month = crate::words::month(&annals.layers[at]);
-            format!("{name} isn't there in {month}")
+            format!("{name} doesn't exist in {month}")
         })
 }
 
@@ -1514,7 +1949,7 @@ fn reason_of(t: &toml::Table) -> Result<Reason, String> {
     let text = |k: &str| t.get(k).and_then(toml::Value::as_str).unwrap_or("");
     let how = How::of(text("how")).ok_or_else(|| {
         let all: Vec<&str> = How::ALL[1..].iter().map(|h| h.word()).collect();
-        format!("`how` is one of {}", all.join(", "))
+        format!("`how` must be one of {}", all.join(", "))
     })?;
     Ok(Reason {
         text: text("why").to_owned(),
@@ -1559,26 +1994,39 @@ fn act_to(a: &Act) -> toml::Table {
 }
 
 /// What an act can say of itself, and what it can do.
+/// How many bytes what a stranger's acts say may take.
+const ROOM: usize = 256 << 20;
+
 const OF_AN_ACT: [&str; 9] = [
     "month", "until", "stays", "title", "why", "how", "links", "pack", "verdict",
 ];
-const DOES: [&str; 9] = [
-    "set", "make", "take_out", "put_back", "bring", "hold", "yield", "rule", "several",
+const DOES: [&str; 10] = [
+    "set", "make", "take_out", "put_back", "bring", "hold", "yield", "file", "rule", "several",
 ];
+
+/// The newest format there is of a piece of work: the first that says files packs bring.
+pub(crate) const FORMAT: i64 = 2;
 
 /// How many entries a list an act sets may have: many times those of the longest there is.
 const ENTRIES: usize = 20_000;
+
+/// The acts of the piece of work `t`, up to one that can't be read.
+pub(crate) fn acts_of(t: &toml::Table) -> Vec<Act> {
+    let acts = t.get("act").and_then(toml::Value::as_array);
+    let acts = acts.into_iter().flatten();
+    acts.map_while(|a| read_act(a.as_table()?).ok()).collect()
+}
 
 fn read_act(t: &toml::Table) -> Result<Act, String> {
     only(t, "a change", &[&OF_AN_ACT[..], &DOES[..]].concat())?;
     let text = |k: &str| t.get(k).and_then(toml::Value::as_str).map(str::to_owned);
     Ok(Act {
         id: Id::default(),
-        month: text("month").ok_or("it says no month")?,
+        month: text("month").ok_or("no month is given")?,
         until: text("until"),
         stays: match t.get("stays") {
             None => false,
-            Some(v) => v.as_bool().ok_or("`stays` is true or left out")?,
+            Some(v) => v.as_bool().ok_or("`stays` must be true or left out")?,
         },
         title: text("title").unwrap_or_default(),
         why: reason_of(t)?,
@@ -1608,6 +2056,26 @@ fn turns_to(fields: &[Turn]) -> toml::Value {
     toml::Value::Array(fields.iter().map(turn).collect())
 }
 
+/// What a file says: its text, or what its bytes are told by.
+fn says_to(says: &Says) -> toml::Value {
+    match says {
+        Says::Text(t) => t.as_str().into(),
+        Says::Bytes(sha256) => {
+            let of = ("sha256".to_owned(), sha256.as_str().into());
+            toml::Table::from_iter([of]).into()
+        }
+    }
+}
+
+fn read_says(v: &toml::Value) -> Result<Says, String> {
+    let digest = v.get("sha256").and_then(toml::Value::as_str);
+    match (v.as_str(), digest.filter(|d| is_digest(d))) {
+        (Some(text), _) => Ok(Says::Text(text.to_owned())),
+        (None, Some(d)) => Ok(Says::Bytes(d.to_owned())),
+        (None, None) => Err("a file must have its text or its `sha256`".to_owned()),
+    }
+}
+
 /// `what` as one member of a table, named by what it is.
 fn what_to(what: &What) -> toml::Table {
     let one = |item: &str, more: Vec<(&str, Option<toml::Value>)>| {
@@ -1633,6 +2101,25 @@ fn what_to(what: &What) -> toml::Table {
         What::Bring { item } => ("bring", item.as_str().into()),
         What::Hold { item, field } => ("hold", one(item, vec![("field", text(field))])),
         What::Yield { item, field } => ("yield", one(item, vec![("field", text(field))])),
+        What::File {
+            path,
+            was,
+            now,
+            numbers,
+        } => {
+            let mut t = toml::Table::new();
+            t.insert("path".into(), path.as_str().into());
+            for (k, says) in [("was", was), ("now", now)] {
+                if let Some(says) = says {
+                    t.insert(k.into(), says_to(says));
+                }
+            }
+            if !numbers.is_empty() {
+                let numbers = toml::Table::try_from(numbers).unwrap_or_default();
+                t.insert("numbers".into(), numbers.into());
+            }
+            ("file", t.into())
+        }
         What::Rule(r) => ("rule", rule_to(r).into()),
         What::Several(all) => {
             let all = all.iter().map(|w| what_to(w).into()).collect();
@@ -1644,7 +2131,7 @@ fn what_to(what: &What) -> toml::Table {
 
 fn read_what(t: &toml::Table) -> Result<What, String> {
     if t.keys().filter(|k| DOES.contains(&k.as_str())).count() > 1 {
-        return Err("it does two things; `several` takes a list of them".to_owned());
+        return Err("it has more than one action. Use `several` for a list of actions.".to_owned());
     }
     // What it does it to, and what more it can say.
     for (what, known) in [
@@ -1652,6 +2139,7 @@ fn read_what(t: &toml::Table) -> Result<What, String> {
         ("make", &["item", "like", "fields"]),
         ("hold", &["item", "field"]),
         ("yield", &["item", "field"]),
+        ("file", &["path", "was", "now", "numbers"]),
     ] {
         if let Some(v) = t.get(what).and_then(toml::Value::as_table) {
             only(v, &format!("`{what}`"), known)?;
@@ -1662,7 +2150,7 @@ fn read_what(t: &toml::Table) -> Result<What, String> {
         v.as_str()
             .map(str::to_owned)
             .or_else(|| text(v, "item"))
-            .ok_or_else(|| "it names no thing".to_owned())
+            .ok_or_else(|| "no item is given".to_owned())
     };
     let turns = |v: &toml::Value| {
         v.get("fields")
@@ -1671,7 +2159,7 @@ fn read_what(t: &toml::Table) -> Result<What, String> {
             .flatten()
             .map(|f| {
                 if let Some(t) = f.as_table() {
-                    only(t, "a field's change", &["field", "was", "now", "since"])?;
+                    only(t, "a field change", &["field", "was", "now", "since"])?;
                 }
                 let since = f.get("since").and_then(toml::Value::as_table);
                 since.map_or(Ok(()), |t| only(t, "`since`", &["was"]))?;
@@ -1681,10 +2169,10 @@ fn read_what(t: &toml::Table) -> Result<What, String> {
                     .flatten()
                     .filter_map(toml::Value::as_array);
                 if lists.any(|l| l.len() > ENTRIES) {
-                    return Err(format!("a list of more than {ENTRIES} entries"));
+                    return Err(format!("a list has more than {ENTRIES} entries"));
                 }
                 Ok(Turn {
-                    field: text(f, "field").ok_or("it names no field")?,
+                    field: text(f, "field").ok_or("no field is given")?,
                     was: f.get("was").cloned(),
                     now: f.get("now").cloned(),
                     since: since.map(|t| Since {
@@ -1695,6 +2183,21 @@ fn read_what(t: &toml::Table) -> Result<What, String> {
             .collect::<Result<_, String>>()
     };
     let has = |k: &str| t.get(k);
+    if let Some(v) = has("file") {
+        let says = |k: &str| v.get(k).map(read_says).transpose();
+        let numbers = v.get("numbers").cloned();
+        let path = text(v, "path").ok_or("no file is given")?;
+        crate::brought::path_of(&path)?;
+        return Ok(What::File {
+            was: says("was")?,
+            now: says("now")?,
+            numbers: match numbers {
+                None => Numbers::new(),
+                Some(n) => n.try_into().map_err(|_| "`numbers` must be numbers")?,
+            },
+            path,
+        });
+    }
     if let Some(v) = has("set") {
         return Ok(What::Set {
             item: item(v)?,
@@ -1731,7 +2234,7 @@ fn read_what(t: &toml::Table) -> Result<What, String> {
     }
     if let Some(v) = has("rule") {
         return Ok(What::Rule(read_rule(
-            v.as_table().ok_or("its rule isn't a table")?,
+            v.as_table().ok_or("`rule` isn't a table")?,
         )?));
     }
     if let Some(v) = has("several") {
@@ -1741,7 +2244,7 @@ fn read_what(t: &toml::Table) -> Result<What, String> {
                 .collect::<Result<_, String>>()?,
         ));
     }
-    Err("it doesn't say what it does".to_owned())
+    Err("it has no action".to_owned())
 }
 
 /// A rule as a table: `of`, `only`, `but`, and its deeds under `do`, each named by what it is.
@@ -1765,7 +2268,7 @@ pub fn rule_to(r: &Rule) -> toml::Table {
 fn only(t: &toml::Table, what: &str, known: &[&str]) -> Result<(), String> {
     match t.keys().find(|k| !known.contains(&k.as_str())) {
         Some(k) => Err(format!(
-            "{what} doesn't take `{k}`; it takes {}",
+            "{what} can't have `{k}`. Allowed: {}",
             known.join(", ")
         )),
         None => Ok(()),
@@ -1783,14 +2286,14 @@ pub fn read_rule(t: &toml::Table) -> Result<Rule, String> {
         of: t
             .get("of")
             .and_then(toml::Value::as_str)
-            .ok_or("the rule doesn't say what it is about (`of`)")?
+            .ok_or("the rule has no search (`of`)")?
             .to_owned(),
         only: strings(t.get("only")).into_iter().collect(),
         but: strings(t.get("but")).into_iter().collect(),
         deeds: deeds
             .into_iter()
             .flatten()
-            .map(|d| read_deed(d.as_table().ok_or("a deed isn't a table")?))
+            .map(|d| read_deed(d.as_table().ok_or("an action isn't a table")?))
             .collect::<Result<_, String>>()?,
     })
 }
@@ -1896,11 +2399,11 @@ fn read_deed(t: &toml::Table) -> Result<Deed, String> {
         .find(|d| t.contains_key(d[0]))
         .ok_or_else(|| {
             let all: Vec<&str> = DEEDS.iter().map(|d| d[0]).collect();
-            format!("a deed says one of {}", all.join(", "))
+            format!("an action must have one of {}", all.join(", "))
         })?;
-    only(t, &format!("a deed that says `{}`", known[0]), known)?;
+    only(t, &format!("an action with `{}`", known[0]), known)?;
     let has = |k: &str| t.get(k).and_then(toml::Value::as_str).map(str::to_owned);
-    let need = |k: &str| has(k).ok_or_else(|| format!("a deed doesn't say its `{k}`"));
+    let need = |k: &str| has(k).ok_or_else(|| format!("an action is missing its `{k}`"));
     let number = |k: &str| {
         let v = t.get(k)?;
         #[allow(clippy::cast_precision_loss)]
@@ -1915,7 +2418,7 @@ fn read_deed(t: &toml::Table) -> Result<Deed, String> {
             .into_iter()
             .map(|p| match p.as_array().map(Vec::as_slice) {
                 Some([a, b]) => Ok((a.clone(), b.clone())),
-                _ => Err("a `list` is of pairs, old and new".to_owned()),
+                _ => Err("a `list` needs pairs of old and new".to_owned()),
             })
             .collect::<Result<Vec<(toml::Value, toml::Value)>, String>>()
     };
@@ -1954,7 +2457,7 @@ fn read_deed(t: &toml::Table) -> Result<Deed, String> {
         let text = |v: &toml::Value| {
             v.as_str()
                 .map(str::to_owned)
-                .ok_or_else(|| "a renamed entry is said by name".to_owned())
+                .ok_or_else(|| "entries to rename must be given by name".to_owned())
         };
         let list = pairs()?;
         return Ok(Deed::Rename {

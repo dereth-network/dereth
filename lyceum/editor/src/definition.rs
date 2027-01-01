@@ -133,6 +133,7 @@ impl EditorApp {
                 .map(|n| self.clothing_look_words(n))
                 .unwrap_or_default(),
             (Target::Destination, _) => self.destination_words(doc),
+            (Target::Vitals, _) => collections::vital_words(doc, &self.sums(doc), &t),
             _ => plain_words(f, doc, &t, self.schema.as_ref()),
         }
     }
@@ -159,7 +160,7 @@ impl EditorApp {
         self.definition.head_words_from = None;
         let Some(w) = self.form_weenie() else {
             ui.weak(t.get("weenie.nothing"));
-            if ui.button(t.get("creator.open")).clicked() {
+            if !self.content.hides() && ui.button(t.get("creator.open")).clicked() {
                 out.push(UiAction::NewWeenie(None));
             }
             return;
@@ -172,6 +173,11 @@ impl EditorApp {
             return;
         };
         self.definition_head(ui, &w, doc.as_deref(), out);
+        // Below the head while Edit is in it: beside it, the name would have no room in a narrow
+        // pane.
+        if self.content.elsewhere && !self.content.hides() {
+            self.content_button(ui, out, Some(&w));
+        }
         ui.separator();
         let Some(doc) = doc else {
             ui.weak(t.get(match (&w, self.server_sql.is_some()) {
@@ -223,14 +229,18 @@ impl EditorApp {
             // before them.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.definition_menu(ui, w, &owner, out);
-                let edit = ui.add_enabled(
-                    owner.editable(),
-                    egui::Button::new(t.get("definition.edit")),
-                );
-                let edit = edit.on_disabled_hover_text(t.get("weenie.another_pack"));
-                self.definition.edit_button = Some(edit.rect);
-                if edit.clicked() {
-                    out.push(UiAction::EditWeenie(w.clone(), None));
+                if self.content.hides() {
+                    self.content_button(ui, out, Some(w));
+                } else {
+                    let edit = ui.add_enabled(
+                        owner.editable(),
+                        egui::Button::new(t.get("definition.edit")),
+                    );
+                    let edit = edit.on_disabled_hover_text(t.get("weenie.another_pack"));
+                    self.definition.edit_button = Some(edit.rect);
+                    if edit.clicked() {
+                        out.push(UiAction::EditWeenie(w.clone(), None));
+                    }
                 }
                 let room = egui::vec2(ui.available_width().max(0.0), HEAD_HEIGHT);
                 let words = ui.allocate_ui_with_layout(
@@ -362,7 +372,8 @@ impl EditorApp {
                 items.push(words.to_owned());
                 ui.button(words)
             };
-            if item(ui, t.get("definition.make_a_copy")).clicked() {
+            let makes = !self.content.hides();
+            if makes && item(ui, t.get("definition.make_a_copy")).clicked() {
                 out.push(UiAction::NewWeenie(Some(w.clone())));
             }
             if item(ui, t.get("definition.find_usages"))
@@ -397,7 +408,7 @@ impl EditorApp {
             {
                 self.layer_menu(ui, *c, (*set, *own, *patch), out);
             }
-            if item(ui, t.get("creator.open")).clicked() {
+            if makes && item(ui, t.get("creator.open")).clicked() {
                 out.push(UiAction::NewWeenie(None));
             }
             if matches!(
@@ -618,9 +629,14 @@ impl EditorApp {
                         let mut line =
                             named.map_or_else(|| id.to_string(), |n| format!("{n} ({id})"));
                         if creature {
-                            let p =
-                                collections::cast_chance(r.number("probability").unwrap_or(2.0));
-                            line.push_str(&format!(" · {}%", collections::percent_words(p)));
+                            let written = r.number("probability").unwrap_or(2.0);
+                            let chance = collections::cast_chance(written, self.schema.as_ref());
+                            let shown = collections::percent_words(chance.unwrap_or(written));
+                            let unit = if chance.is_some() { "%" } else { "" };
+                            line.push_str(&format!(" · {shown}{unit}"));
+                            if collections::is_old_form(written) {
+                                line.push_str(&format!(" ({})", t.get("collections.old_form")));
+                            }
                         }
                         ui.label(line);
                     },
@@ -628,6 +644,7 @@ impl EditorApp {
             }
             Drill::Skills => {
                 let names = super::fields::enum_values(self.schema.as_ref(), "Skill");
+                let sums = self.sums(doc);
                 for r in collections::rows_of(doc, collections::SKILLS) {
                     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                     let ty = r.number("type").map_or(0, |n| n as u32);
@@ -635,7 +652,10 @@ impl EditorApp {
                         || t.fill("collections.skill_n", &[("n", &ty)]),
                         |(_, n)| n.clone(),
                     );
-                    let level = r.get("init_Level").map(content::bare).unwrap_or_default();
+                    let level = sums.skill(ty, &r).map_or_else(
+                        || r.get("init_Level").map(content::bare).unwrap_or_default(),
+                        |sum| sum.words(&t),
+                    );
                     ui.label(format!("{name} {level}"));
                 }
             }

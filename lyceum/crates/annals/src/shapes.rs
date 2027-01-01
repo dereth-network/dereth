@@ -1,13 +1,17 @@
 //! How things that changed alike ([`Alike`]) changed, in words: *Skill: Axe becomes Heavy Weapons,
 //! as it was* ([`Sayer::say`]), or shorter, for one who looks over many of them ([`Sayer::brief`]).
 
+use crate::amend::{alike, became, Was};
 use crate::draft::View;
+use crate::habits::ListOf;
 use crate::meaning::fold;
 use crate::patterns::{Alike, Changed, Shape};
 use crate::run::{Read, State};
+use crate::schema::Type;
 use crate::store::{ItemId, NameId, ValueId};
-use crate::tell::{cut, line, number, some, FEW};
-use crate::value::Val;
+use crate::tell::{called, cut, line, number, some, FEW};
+use crate::typing::Row;
+use crate::value::{List, Table, Val};
 use crate::words::{Spot, Words};
 
 /// How many fields are named in a few words, and how many letters a value has there at most.
@@ -47,14 +51,24 @@ impl Sayer<'_> {
         };
         let entry = |e: &Vec<u8>| {
             let v = Val::read(e);
+            // Of the entry's life, not the row's.
+            let inside = |f: &str| row(f);
+            let spot = Spot::whole(kind, name);
             let Some(t) = v.table() else {
-                return cut(&line(v), 90);
+                let word = self.words.value(self.view, spot, v, &inside, at);
+                return match word.map(|w| (w.item, w.text)) {
+                    Some((Some(item), _)) => called(self.view, self.words, item, at),
+                    Some((None, word)) => word,
+                    None => cut(&line(v), 90),
+                };
             };
+            // What such a one is in full, nobody reads.
+            if let Some(gives) = self.gives(spot, t, &inside, at) {
+                return cut(&gives, 2 * LETTERS);
+            }
             if !self.marked {
-                // Of the entry's life, not the row's.
-                let row = |f: &str| row(f);
-                let spot = Spot::whole(kind, name);
-                return cut(&self.words.entry(self.view, spot, t, &row, at), LETTERS);
+                let own = self.words.entry(self.view, spot, t, &inside, at);
+                return cut(&own, LETTERS);
             }
             let parts = t.iter().map(|(k, v)| {
                 let spot = Spot {
@@ -75,6 +89,267 @@ impl Sayer<'_> {
             )
         };
         some(&all.iter().map(entry).collect::<Vec<_>>(), FEW)
+    }
+
+    /// What the entry `t`, which has entries of its own, says is given for what: *Give: Charm, then
+    /// Give: Dagger*. `None` when it has none that name a thing.
+    fn gives<'v>(
+        &self,
+        spot: Spot<'_>,
+        t: Table<'v>,
+        row: Row<'_, 'v>,
+        at: usize,
+    ) -> Option<String> {
+        let schema = &self.view.annals.schema;
+        // The word for what sort of entry of the list `of` one is, and the thing it names.
+        let told = |t: Table<'v>, of: &ListOf| {
+            let (mut word, mut thing) = (None, None);
+            let sort = self.view.annals.habits().like(of).sort.as_deref();
+            // Where no thing has such a list yet, the first word there is.
+            let is_sort = |name: &str, path: &[String]| {
+                let of = || schema.type_of(spot.kind, spot.name, path);
+                sort.map_or_else(|| matches!(of(), Some(Type::Name(_))), |s| s == name)
+            };
+            for (name, v) in t.iter() {
+                let path = of.path(Some(name));
+                let spot = Spot {
+                    path: &path,
+                    beside: Some(t),
+                    ..spot
+                };
+                match self.words.value(self.view, spot, v, row, at) {
+                    Some(w) if w.item.is_some() => thing = thing.or(Some(w.text)),
+                    _ if !is_sort(name, &path) => {}
+                    Some(w) => word = word.or(Some(w.text)),
+                    None => {
+                        let said = self.words.shown(self.view, spot, v, row, at);
+                        word = word.or(Some(said.text));
+                    }
+                }
+            }
+            match (word, thing) {
+                (Some(word), Some(thing)) => (format!("{word}: {thing}"), true),
+                (word, thing) => {
+                    let names = thing.is_some();
+                    (thing.or(word).unwrap_or_default(), names)
+                }
+            }
+        };
+        let mut then = Vec::new();
+        let whole = ListOf::new(spot.kind, spot.name);
+        for (name, v) in t.iter() {
+            let of = whole.within(name);
+            let all = v.list().into_iter().flat_map(|l| l.iter());
+            let all = all.filter_map(|e| Some(told(e.table()?, &of)));
+            then.extend(all.filter(|(_, names)| *names).map(|(words, _)| words));
+        }
+        if then.is_empty() {
+            return None;
+        }
+        let first = told(t, &whole).0;
+        Some(format!("{first}, then {}", some(&then, FEW)))
+    }
+
+    /// Of the entries `put` in the list `field` of things like `item`, how those differ that one of
+    /// those `took` out became; and the rest of both.
+    fn others(
+        &self,
+        item: ItemId,
+        at: usize,
+        field: NameId,
+        put: &[Vec<u8>],
+        took: &[Vec<u8>],
+    ) -> (Vec<String>, Vec<Vec<u8>>, Vec<Vec<u8>>) {
+        let (kind, name) = (self.view.kind_of(item), self.view.name(field));
+        let (of, spot) = (ListOf::new(kind, name), Spot::whole(kind, name));
+        let habit = self.view.annals.habits().like(&of);
+        let state = self.view.state(item, at);
+        let (mut said, mut new, mut gone) = (Vec::new(), Vec::new(), took.to_vec());
+        for now in put {
+            let same = |was: &[u8]| {
+                let (was, now) = (Val::read(was).table()?, Val::read(now).table()?);
+                Some(now.iter().filter(|(n, v)| was.get(n) == Some(*v)).count())
+            };
+            let like = (0..gone.len()).filter(|i| alike(habit, &gone[*i], now));
+            // Of several the one that is most like it, and the first of those.
+            let Some(was) = like.max_by_key(|i| (same(&gone[*i]), std::cmp::Reverse(*i))) else {
+                new.push(now.clone());
+                continue;
+            };
+            let was = gone.remove(was);
+            let row = |f: &str| {
+                let s = state.get(self.view.name_id(f)?)?;
+                Some(self.view.value(s.value))
+            };
+            match (Val::read(&was).table(), Val::read(now).table()) {
+                (Some(w), Some(n)) => said.push(self.other(&of, spot, (w, n), &row, at)),
+                _ => new.push(now.clone()),
+            }
+        }
+        (said, new, gone)
+    }
+
+    /// How the entry `was` of the list `of` differs from `now`, which it became: *QuestSuccess:
+    /// a-favor, then Tell: “Thanks.” → “Thank you.”*.
+    fn other<'v>(
+        &self,
+        of: &ListOf,
+        spot: Spot<'_>,
+        (was, now): (Table<'v>, Table<'v>),
+        row: Row<'_, 'v>,
+        at: usize,
+    ) -> String {
+        let schema = &self.view.annals.schema;
+        let habits = self.view.annals.habits();
+        let habit = habits.like(of);
+        let lists = of.lists(schema);
+        let noted = |n: &str| habit.counts.as_deref() == Some(n) || schema.is_noted(n);
+        let gone = was.iter().filter(|(n, _)| now.get(n).is_none());
+        let names = now.iter().chain(gone).map(|(n, _)| n);
+        let names = names.filter(|n| !noted(n) && was.get(n) != now.get(n));
+        // What it is about needs no name.
+        let main = |n: &str| of.inside.is_some() && habit.like(now).main.iter().any(|m| m == n);
+        let (mut first, mut parts, mut then) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut came, mut went) = (Vec::new(), Vec::new());
+        for name in names {
+            let (old, new) = (was.get(name), now.get(name));
+            if !lists.contains(&name) {
+                let path = of.path(Some(name));
+                let one = |v: Option<Val<'v>>, beside: Table<'v>| {
+                    let beside = Some(beside);
+                    let spot = Spot {
+                        path: &path,
+                        beside,
+                        ..spot
+                    };
+                    v.map(|v| self.text(spot, v, row, at))
+                };
+                let to = turned(one(old, was), one(new, now));
+                match main(name) {
+                    true => first.push(to),
+                    false => parts.push(format!("{} {to}", schema.word(name))),
+                }
+                continue;
+            }
+            let inner = of.within(name);
+            let list = |v: Option<Val<'v>>| v.unwrap_or(Val::List(List::NONE));
+            let did = became(schema, habits, &inner, list(old), list(new));
+            let each = |v: Option<Val<'v>>| -> Vec<Option<Table<'v>>> {
+                let all = list(v).list().into_iter().flat_map(|l| l.iter());
+                all.map(|e| e.table()).collect()
+            };
+            let (a, b) = (each(old), each(new));
+            for (n, w) in b.iter().zip(&did.now) {
+                let Some(n) = *n else { continue };
+                match w {
+                    Was::Same => {}
+                    Was::Other(w) if a[*w].is_some() => {
+                        let both = a[*w].map(|w| (w, n));
+                        then.extend(both.map(|both| self.other(&inner, spot, both, row, at)));
+                    }
+                    _ => came.push(self.told(&inner, spot, n, row, at)),
+                }
+            }
+            let gone = did.gone.iter().filter_map(|(w, _)| a[*w]);
+            went.extend(gone.map(|w| self.told(&inner, spot, w, row, at)));
+        }
+        let mut out = match first.is_empty() {
+            true => self.told(of, spot, now, row, at),
+            false => {
+                let sort = self.sort(of, spot, now, row, at);
+                let first = first.join(", ");
+                sort.map_or(first.clone(), |s| format!("{s}: {first}"))
+            }
+        };
+        for p in parts {
+            out.push_str(&format!(", {p}"));
+        }
+        if !then.is_empty() {
+            out.push_str(&format!(", then {}", some(&then, FEW)));
+        }
+        let all = |all: &[String]| (!all.is_empty()).then(|| some(all, FEW));
+        let rest = came_and_went(all(&came), all(&went));
+        if !rest.is_empty() {
+            out.push_str(if then.is_empty() { " " } else { "; " });
+            out.push_str(&rest);
+        }
+        out
+    }
+
+    /// The word for the sort of entry of the list `of` that `t` is.
+    fn sort<'v>(
+        &self,
+        of: &ListOf,
+        spot: Spot<'_>,
+        t: Table<'v>,
+        row: Row<'_, 'v>,
+        at: usize,
+    ) -> Option<String> {
+        let schema = &self.view.annals.schema;
+        let sort = self.view.annals.habits().like(of).sort.as_deref();
+        let is = |n: &str| match sort {
+            Some(s) => s == n,
+            // Where no thing has such a list yet, the first word there is.
+            None => matches!(
+                schema.type_of(spot.kind, spot.name, &of.path(Some(n))),
+                Some(Type::Name(_))
+            ),
+        };
+        let (name, v) = t.iter().find(|(n, _)| is(n))?;
+        let path = of.path(Some(name));
+        let beside = Some(t);
+        let spot = Spot {
+            path: &path,
+            beside,
+            ..spot
+        };
+        Some(self.words.shown(self.view, spot, v, row, at).text)
+    }
+
+    /// An entry of the list `of` in few words: its sort, and what it names or says.
+    fn told<'v>(
+        &self,
+        of: &ListOf,
+        spot: Spot<'_>,
+        t: Table<'v>,
+        row: Row<'_, 'v>,
+        at: usize,
+    ) -> String {
+        let sort = self.sort(of, spot, t, row, at);
+        let main = &self.view.annals.habits().like(of).like(t).main;
+        let (mut thing, mut about) = (None, None);
+        for (name, v) in t.iter() {
+            let path = of.path(Some(name));
+            let beside = Some(t);
+            let spot = Spot {
+                path: &path,
+                beside,
+                ..spot
+            };
+            let named = self.words.value(self.view, spot, v, row, at);
+            if let Some(w) = named.filter(|w| w.item.is_some()) {
+                thing = thing.or(Some(w.text));
+            } else if main.first().is_some_and(|m| m == name) || matches!(v, Val::Text(_)) {
+                let text = self.text(spot, v, row, at);
+                if Some(&text.0) != sort.as_ref() {
+                    about = about.or(Some(quoted(&cut(&text.0, LETTERS), text.1)));
+                }
+            }
+        }
+        match (sort, thing.or(about)) {
+            (Some(sort), Some(about)) => format!("{sort}: {about}"),
+            (sort, about) => sort.or(about).unwrap_or_else(|| {
+                let own = self.words.entry(self.view, spot, t, row, at);
+                cut(&own, LETTERS)
+            }),
+        }
+    }
+
+    /// What a person reads for `v` there, on one line, and whether it is text as it was written.
+    fn text<'v>(&self, spot: Spot<'_>, v: Val<'v>, row: Row<'_, 'v>, at: usize) -> (String, bool) {
+        let word = self.words.shown(self.view, spot, v, row, at);
+        let written = word.item.is_none() && matches!(v, Val::Text(t) if t == word.text);
+        (word.text.replace(['\n', '\r'], " "), written)
     }
 
     /// How the things of `a`, some of `all`, changed; `states` are the first of them before and
@@ -106,7 +381,7 @@ impl Sayer<'_> {
         for (place, s) in a.shape.iter().enumerate() {
             let (was, now) = match s {
                 Shape::New => return ("new".to_owned(), String::new()),
-                Shape::Gone => return ("taken out".to_owned(), String::new()),
+                Shape::Gone => return ("removed".to_owned(), String::new()),
                 Shape::Becomes(f, g) => {
                     let (was, whole) = (self.names(a, &[*f]), self.field(a.kind, *g, a.at));
                     if was == whole {
@@ -115,10 +390,10 @@ impl Sayer<'_> {
                             let name = self.view.name(f);
                             name.rsplit('.').next().unwrap_or(name).to_owned()
                         };
-                        said.push(format!("{was} ({}) becomes {}", own(*f), own(*g)));
+                        said.push(format!("{was} ({}) → {}", own(*f), own(*g)));
                     } else {
                         let own = whole.split_once(": ").map(|w| w.1.to_owned());
-                        said.push(format!("{was} becomes {}", own.unwrap_or(whole)));
+                        said.push(format!("{was} → {}", own.unwrap_or(whole)));
                     }
                     (*f, *g)
                 }
@@ -167,9 +442,9 @@ impl Sayer<'_> {
                 said.push(format!("{} {does}", self.names(a, fields)));
             }
         };
-        add(&other, "changes", "change");
-        add(&given, "is added", "are added");
-        add(&taken, "is removed", "are removed");
+        add(&other, "changed", "changed");
+        add(&given, "added", "added");
+        add(&taken, "removed", "removed");
         telling.sort();
         let telling: Vec<String> = telling.into_iter().map(|t| t.2).collect();
         (said.join("; "), telling.join("; "))
@@ -206,22 +481,23 @@ impl Sayer<'_> {
 
     /// What the value `v` of the field `f` says in a row that reads as `state`.
     fn value(&self, a: &Alike, state: &State, f: NameId, v: Option<ValueId>) -> String {
-        let Some(v) = v else {
-            return "nothing".to_owned();
-        };
+        let said = v.map(|v| self.whole(a, state, f, v));
+        said.map_or_else(
+            || "none".to_owned(),
+            |(t, written)| quoted(&cut(&t, LETTERS), written),
+        )
+    }
+
+    /// The same, however long it is, and whether it is text as it was written.
+    fn whole(&self, a: &Alike, state: &State, f: NameId, v: ValueId) -> (String, bool) {
         let row = |f: &str| {
             let s = state.get(self.view.name_id(f)?)?;
             Some(self.view.value(s.value))
         };
         let spot = Spot::whole(a.kind, self.view.name(f));
         let word = (self.words).shown(self.view, spot, self.view.value(v), &row, a.at);
-        let quoted = word.item.is_none() && matches!(self.view.value(v), Val::Text(_));
-        let text = cut(&word.text.replace(['\n', '\r'], " "), LETTERS);
-        if quoted {
-            format!("“{text}”")
-        } else {
-            text
-        }
+        let written = word.item.is_none() && matches!(self.view.value(v), Val::Text(_));
+        (word.text.replace(['\n', '\r'], " "), written)
     }
 
     /// The values the fields `was` and `now` have in the things of `a`, as the shape `s` has them,
@@ -255,15 +531,16 @@ impl Sayer<'_> {
         // What a value says is read off the first of the things, as it was and as it is.
         let before = |v| self.value(a, &states[0], was, v);
         let after = |v| self.value(a, &states[1], now, v);
+        let whole = |v: Option<ValueId>, state, f| Some(self.whole(a, state, f, v?));
         let say = |(x, y): crate::patterns::Pair| match s {
             Shape::Given(_) => after(y),
             Shape::Taken(_) => before(x),
             _ => {
-                let (x, y) = (before(x), after(y));
-                if x == y {
-                    format!("{x}, written otherwise")
+                let both = (whole(x, &states[0], was), whole(y, &states[1], now));
+                if both.0 == both.1 {
+                    format!("{}, different format", before(x))
                 } else {
-                    format!("{x} becomes {y}")
+                    turned(both.0, both.1)
                 }
             }
         };
@@ -272,8 +549,11 @@ impl Sayer<'_> {
         if each.len() > FEW && each[0].1 * 10 < a.which.len() {
             let (of, such) = (number(each.len()), say(each[0].0));
             return match s {
-                Shape::Given(_) | Shape::Taken(_) => format!("one of {of} values, such as {such}"),
-                _ => format!("{of} ways, such as {such}"),
+                Shape::Given(_) | Shape::Taken(_) => format!(
+                    "{of} different values, such as \
+                                                              {such}"
+                ),
+                _ => format!("{of} different changes, such as {such}"),
             };
         }
         // Several may read the same, and differ in what is no matter here.
@@ -303,9 +583,9 @@ impl Sayer<'_> {
         let is = |f: NameId, v| self.value(a, &states[1], f, v);
         match s {
             Shape::New => "new".to_owned(),
-            Shape::Gone => "taken out".to_owned(),
-            Shape::Given(f) => format!("{}, added", self.pairs(a, all, states, (*f, *f), s)),
-            Shape::Taken(f) => format!("{}, removed", self.pairs(a, all, states, (*f, *f), s)),
+            Shape::Gone => "removed".to_owned(),
+            Shape::Given(f) => format!("{} added", self.pairs(a, all, states, (*f, *f), s)),
+            Shape::Taken(f) => format!("{} removed", self.pairs(a, all, states, (*f, *f), s)),
             Shape::Other(f) => self.pairs(a, all, states, (*f, *f), s),
             Shape::Becomes(f, g) => {
                 let each = a.values(all, *f, *g);
@@ -316,32 +596,114 @@ impl Sayer<'_> {
                 let odd: Vec<String> = each
                     .iter()
                     .filter(|(p, _)| !same(p))
-                    .map(|((a, b), n)| {
-                        format!("{} becomes {} ({})", was(*f, *a), is(*g, *b), number(*n))
-                    })
+                    .map(|((a, b), n)| format!("{} → {} ({})", was(*f, *a), is(*g, *b), number(*n)))
                     .collect();
                 let as_it_was = match (kept, odd.is_empty()) {
-                    (_, true) => ", as it was".to_owned(),
+                    (_, true) => ", same value".to_owned(),
                     (0, _) => format!(": {}", some(&odd, FEW)),
-                    (k, _) => format!(", {} as it was; {}", number(k), some(&odd, FEW)),
+                    (k, _) => format!(", {} with the same value; {}", number(k), some(&odd, FEW)),
                 };
-                format!("{} becomes {}{as_it_was}", field(f), field(g))
+                format!("{} → {}{as_it_was}", field(f), field(g))
             }
             Shape::Entries {
                 field: f,
                 put,
                 took,
             } => {
-                let mut said = Vec::new();
+                let name = field(f);
+                let (other, put, took) = self.others(one.item, a.at, *f, put, took);
                 let all = |all: &[Vec<u8>]| self.entries(one.item, a.at, *f, all);
-                if !put.is_empty() {
-                    said.push(format!("gets {}", all(put)));
+                let rest = came_and_went(
+                    (!put.is_empty()).then(|| all(&put)),
+                    (!took.is_empty()).then(|| all(&took)),
+                );
+                match (other.is_empty(), rest.is_empty()) {
+                    (true, _) => format!("{name} {rest}"),
+                    (false, true) => format!("{name}: {}", some(&other, FEW)),
+                    (false, false) => format!("{name}: {}; {rest}", some(&other, FEW)),
                 }
-                if !took.is_empty() {
-                    said.push(format!("loses {}", all(took)));
-                }
-                format!("{} {}", field(f), said.join(" and "))
             }
+        }
+    }
+}
+
+/// What came and what went, told together.
+fn came_and_went(came: Option<String>, went: Option<String>) -> String {
+    let came = came.map(|c| format!("gained {c}"));
+    let went = went.map(|w| format!("lost {w}"));
+    let all: Vec<String> = came.into_iter().chain(went).collect();
+    all.join(" and ")
+}
+
+fn quoted(text: &str, written: bool) -> String {
+    match written {
+        true => format!("“{text}”"),
+        false => text.to_owned(),
+    }
+}
+
+/// One value and the other it became, each with whether it is text as it was written.
+fn turned(was: Option<(String, bool)>, now: Option<(String, bool)>) -> String {
+    let (a, b) = match (&was, &now) {
+        (Some((a, _)), Some((b, _))) => apart(a, b),
+        (a, b) => {
+            let whole = |v: &Option<(String, bool)>| {
+                v.as_ref()
+                    .map_or_else(|| "none".to_owned(), |v| cut(&v.0, LETTERS))
+            };
+            (whole(a), whole(b))
+        }
+    };
+    let is_written = |v: &Option<(String, bool)>| v.as_ref().is_some_and(|v| v.1);
+    format!(
+        "{} → {}",
+        quoted(&a, is_written(&was)),
+        quoted(&b, is_written(&now))
+    )
+}
+
+/// Two texts, each short enough and so that it is seen where they differ: long ones that begin
+/// alike are shown from the words before that.
+fn apart(a: &str, b: &str) -> (String, String) {
+    let long = |t: &str| t.chars().count() > LETTERS;
+    if !long(a) && !long(b) {
+        return (a.to_owned(), b.to_owned());
+    }
+    let alike = a.char_indices().zip(b.chars());
+    let alike = alike.take_while(|((_, a), b)| a == b);
+    let differ = alike.last().map_or(0, |((i, c), _)| i + c.len_utf8());
+    // A few words before it.
+    let words = a[..differ].char_indices().rev();
+    let begins = words
+        .filter(|(_, c)| c.is_whitespace())
+        .map(|(i, c)| i + c.len_utf8());
+    let from = match begins.take_while(|i| differ - i < LETTERS / 2).last() {
+        Some(i) if differ > LETTERS / 2 => i,
+        _ => 0,
+    };
+    let show = |t: &str| match from {
+        0 => cut(t, LETTERS),
+        i => cut(&format!("…{}", &t[i..]), LETTERS),
+    };
+    (show(a), show(b))
+}
+
+#[cfg(test)]
+mod tests {
+    //! Behaviour: none (tooling: how the world editor tells a change)
+    use super::*;
+
+    /// A space of more than one byte is a space like any other to cut a long text at.
+    #[test]
+    fn long_texts_are_cut_at_any_kind_of_space() {
+        let long = |space: char, end: &str| {
+            let words = vec!["marsh"; 30].join(&space.to_string());
+            format!("{words}{space}{end}")
+        };
+        for space in [' ', '\u{a0}', '\u{3000}'] {
+            let (was, now) = apart(&long(space, "stone"), &long(space, "water"));
+            assert!(was.starts_with('…') && was.ends_with("stone"), "{was}");
+            assert!(now.starts_with('…') && now.ends_with("water"), "{now}");
         }
     }
 }

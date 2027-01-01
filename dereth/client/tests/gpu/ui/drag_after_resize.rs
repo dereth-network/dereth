@@ -62,11 +62,11 @@ const GEM: ObjectId = ObjectId(0x5000_0021);
 /// The inventory page in the shipped panel stack.
 const INVENTORY_PAGE: ElementId = ElementId(0x1000_018B);
 
-/// SurfaceOp::ICON_EXTENT is the composited drag-picture size returned by ui_draw::composite.
+/// `ICON_EXTENT` is the composited drag-picture size returned by ui_draw::composite.
 /// Quad UVs divide by this picture size; a 3072-pixel destination over 32 pixels spans 96 copies.
 const ICON: (u32, u32) = (
-    dereth_ui::region::SurfaceOp::ICON_EXTENT,
-    dereth_ui::region::SurfaceOp::ICON_EXTENT,
+    dereth_ui::region::ICON_EXTENT,
+    dereth_ui::region::ICON_EXTENT,
 );
 
 /// A 3840x2160 display extent.

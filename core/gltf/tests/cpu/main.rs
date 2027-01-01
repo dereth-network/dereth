@@ -130,3 +130,33 @@ fn a_base_color_picture_is_tinted_by_its_factor_and_kept_opaque_when_the_materia
         .unwrap_err()
         .contains("PNG"));
 }
+
+/// A list of another kind of number than it is for would be read as what it isn't.
+#[test]
+fn a_list_of_the_wrong_kind_of_number_is_refused() {
+    let f = Folder::new("kinds");
+    f.write("t.bin", &corners());
+    let good = gltf("post", "t.bin");
+    assert!(scene(&f.0, &f.write("good.gltf", good.as_bytes())).is_ok());
+    for (from, to) in [("5126", "5121"), ("VEC3", "SCALAR"), ("VEC3", "VEC2")] {
+        let path = f.write("bad.gltf", good.replace(from, to).as_bytes());
+        let why = scene(&f.0, &path).unwrap_err();
+        assert!(why.contains("another kind of number"), "{to}: {why}");
+    }
+}
+
+/// A small file that draws one mesh over and over is refused before there is room made for it all.
+#[test]
+fn a_model_of_too_many_corners_is_refused() {
+    let f = Folder::new("many");
+    f.write("t.bin", &corners());
+    let one = r#"{"attributes":{"POSITION":0}}"#;
+    let node = r#"{"name":"post","mesh":0,"translation":[1,2,3]}"#;
+    let all: Vec<String> = (0..1200).map(|n| n.to_string()).collect();
+    let text = gltf("post", "t.bin")
+        .replace(one, &vec![one; 1200].join(","))
+        .replace(node, &vec![node; 1200].join(","))
+        .replace(r#""nodes":[0]"#, &format!(r#""nodes":[{}]"#, all.join(",")));
+    let why = scene(&f.0, &f.write("many.gltf", text.as_bytes())).unwrap_err();
+    assert!(why.contains("corners"), "{why}");
+}

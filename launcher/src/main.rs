@@ -103,6 +103,8 @@ struct PageSnapshot {
     auberean: auberean::View,
     /// The Dereth clients running here.
     sessions: sessions::Sessions,
+    /// The newest Dereth kept in the Library, for Lyceum's page to open.
+    dereth_here: Option<world_repos::Kept>,
 }
 
 /// The web view's developer tools, and with them its right-click menu, exist only in a debug
@@ -129,8 +131,11 @@ fn snapshot(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
+    let library;
     let (snapshot, hub) = {
-        let backend = lock(&b);
+        let mut backend = lock(&b);
+        backend.add_others_downloads(backend::catalogue());
+        library = backend.library_folder();
         (backend.snapshot(), backend.hub_slugs())
     };
     let mut hosts = hosts::views(&h);
@@ -162,6 +167,7 @@ fn snapshot(
         devtools: DEVTOOLS,
         auberean: auberean::view(&a, &b, &c),
         sessions: sessions::sessions_now(),
+        dereth_here: host_months::kept_dereth(&library),
     }
 }
 
@@ -1118,13 +1124,14 @@ fn main() {
             "memory",
             None,
         );
+        let checkout = components::uses_checkout(components::DEVELOPMENT, &args);
+        let components = components::new(folders.data.clone(), &here, checkout, false);
         let ask = host_months::Ask {
             hosts: hosts::new(folders.data.clone()),
             backend: std::sync::Arc::new(std::sync::Mutex::new(backend)),
             newest: host_months::Shared::default(),
+            components: components.clone(),
         };
-        let checkout = components::uses_checkout(components::DEVELOPMENT, &args);
-        let components = components::new(folders.data.clone(), &here, checkout, false);
         match host_months::command(&ask, &components, &args[1..]) {
             Ok(said) => println!("{said}"),
             Err(why) => {
@@ -1472,6 +1479,8 @@ fn main() {
             components::get_component,
             components::remove_component,
             components::open_lyceum,
+            components::fetch_dereth,
+            host_months::dereth_months,
             components::open_worlds_folder,
             components::choose_lyceum_world,
             components::choose_lyceum_parent,
@@ -1499,6 +1508,7 @@ fn main() {
             host_months::host_moves,
             host_months::move_host_month,
             host_months::cancel_host_month,
+            host_months::remake_host_month,
             hosts::choose_host_dats,
             hosts::create_host,
             hosts::create_yalain_host,
@@ -2174,6 +2184,7 @@ mod tests {
         assert!(buttons.contains(r#"say("library.add", "Add Folder")"#));
         assert!(buttons.contains(r#">Download${plain ? "" : ` ${esc(o.label)}`}</button>"#));
         assert!(buttons.contains("return buttons + setBelow(kind);"));
+        assert!(buttons.contains("offers.filter((o) => !o.held).map("));
         let below = page_function("setBelow");
         assert!(below.contains("Dereth Network will try to fetch a community archive of the requested data files and verify them."));
         assert!(page_function("getBelow")
@@ -2293,7 +2304,7 @@ mod tests {
         assert!(
             page.contains("(era?.months ?? []).filter((m) => !pick.to || pick.to.includes(m));")
         );
-        assert!(page.contains(r#"await api("create_month_host", { settings, month: pick.month })"#));
+        assert!(page.contains(r#"await api("create_month_host", { settings, month: pick.month, world: world?.path ?? null })"#));
         // A pad steps the slider as its arrow keys do.
         assert_page_function(
             "padMove",
@@ -2325,7 +2336,7 @@ mod tests {
         assert_page_function(
             "serverList",
             &[
-                "draft?.pick ? !draft.pick.needs?.fits : !!ui.months?.reading",
+                "draft?.pick ? !draft.pick.needs?.fits : !!ui.months?.reading || !!draft?.world",
                 r#"data-act="srv-create" ${waits ? "disabled" : ""}>Make world</button>"#,
             ],
         );
@@ -2420,6 +2431,15 @@ mod tests {
         );
         let page = include_str!("../ui/app.js");
         assert!(page.contains(r#"await act("cancel_host_month", { id: d.monthCancel });"#));
+        // One made of the person's own world is made again when they say so.
+        // Its steps are told at the page's top, and the button is far below.
+        assert!(page.contains(
+            r#"document.querySelector("main .scroll")?.scrollTo(0, 0); await act("remake_host_month", { id: ui.serverId });"#
+        ));
+        assert_page_function(
+            "lyceumBlock",
+            &[r#"data-act="month-again" ${lyceum && !running && !h.busy ? "" : "disabled"}"#],
+        );
         // Every step there is has its words.
         let words = &page[page.find("const MAKING = {").expect("its words")..];
         let words = &words[..words.find("};").unwrap()];
@@ -2584,19 +2604,20 @@ mod tests {
         );
         assert!(
             page.contains(
-                r#"const officialRows = official.map((w) => lyceumRow(w, on, busy)).join("") + fetchRows;"#
+                r#"const officialRows = copyRows + official.map((w) => lyceumRow(w, on, busy)).join("") + fetchRows;"#
             ),
             "{page}"
         );
         assert!(
-            page.contains(r#"<div class="sub">${esc(o.about)}</div>"#),
+            page.contains(r#"<div class="sub about">${esc(o.about)}</div>"#),
             "{page}"
         );
-        let row = page_function("lyceumRow");
+        // What a world is said to be is read whole, however long it is.
         assert!(
-            row.contains(r#"${esc(w.fetched ?? parentOf(w.path))}"#),
-            "{row}"
+            include_str!("../ui/style.css").contains(".row .sub.about { white-space: normal; }")
         );
+        let row = page_function("lyceumRow");
+        assert!(row.contains(r#"${esc(w.fetched ?? ("#), "{row}");
         assert!(!row.contains("Fetched:"), "{row}");
         assert!(
             row.contains(r#"title="Update to the latest official world version.">Update</button>"#),
@@ -2608,6 +2629,116 @@ mod tests {
             ..crate::world_repos::Fetched::default()
         };
         assert_eq!(f.version(), "v0.1.0");
+    }
+
+    /// Dereth is made one's own, not fetched: its button opens the new world's form on it. A world of
+    /// months is neither exported nor published, and says which release it was made from.
+    #[test]
+    fn dereth_is_copied_under_a_name_of_ones_own_and_opened_deleted_or_left_alone() {
+        let page = page_function("makePage");
+        assert!(
+            page.contains(r#"data-act="ly-copy""#) && page.contains(">Make Your Own</button>"),
+            "{page}"
+        );
+        assert!(
+            page.contains("(c?.offered ?? []).filter((o) => !o.copied && "),
+            "{page}"
+        );
+        assert!(
+            page.contains(r#"data-act="dereth-get""#)
+                && page.contains("editButtons({ path: here.world, content: true }, on && free)"),
+            "{page}"
+        );
+        let row = page_function("lyceumRow");
+        let months = row.find("if (w.months) {").expect("its own detail");
+        let end = months + row[months..].find("\n  }\n").expect("its end");
+        let own = &row[months..end];
+        assert!(own.contains("MADE FROM") && own.contains("lyceumDeleteRow("));
+        assert!(
+            !own.contains("data-ly-export") && !own.contains("data-ly-publish"),
+            "{own}"
+        );
+        // Deleting it names the worlds that start from it, and tells the launcher which it named.
+        assert_page_function(
+            "startsText",
+            &[
+                "from it and can't be opened without it.",
+                "if (!starts.length) return \"\"",
+            ],
+        );
+        assert_page_function("lyceumDeleteRow", &["${esc(startsText(w.starts))}"]);
+        assert!(include_str!("../ui/app.js")
+            .contains(r#"act("delete_lyceum_world", { world: d.lyDelete, told })"#));
+        // It is hosted, a month at a time, from the form for a new world, and nothing publishes it.
+        assert!(
+            own.contains(r#"data-act="ly-host" data-path="${esc(w.path)}""#),
+            "{own}"
+        );
+        // So is one that begins at a month of another world.
+        assert!(!row[..months].contains("if (w.begins)"), "{row}");
+        assert_page_function("builderWorlds", &[".filter((w) => !w.months)"]);
+        assert_page_function(
+            "readMonths",
+            &[
+                r#"api("world_months", { world })"#,
+                "ui.months.world === world",
+            ],
+        );
+        // The form starts at the month that is open in Lyceum.
+        assert_page_function(
+            "startPick",
+            &["eraWith(ui.months.open) ? ui.months.open : written[written.length - 1]?.months[0]"],
+        );
+        assert_page_function("pickMonth", &["world: pick.world ?? null"]);
+        assert!(include_str!("../ui/app.js").contains(
+            r#"api("create_month_host", { settings, month: pick.month, world: world?.path ?? null })"#
+        ));
+        assert!(end < row.find("data-ly-export=").expect("another world's"));
+    }
+
+    /// A world's row offers its content, its land and dungeons, or both, by those names, and nothing a
+    /// person reads calls either editor old or new.
+    #[test]
+    fn a_worlds_row_says_what_of_it_is_edited() {
+        assert_page_function(
+            "editButtons",
+            &[
+                r#"w.content ? button("content", "Edit Content""#,
+                r#"w.land ? button("land", "Edit Land &amp; Dungeons""#,
+                r#"data-edit="${edit}""#,
+            ],
+        );
+        assert_page_function("lyceumRow", &["editButtons(w, on && !busy && !updating"]);
+        let app = include_str!("../ui/app.js");
+        assert!(
+            app.contains(r#"act("open_lyceum", { world: d.lyceumWorld, edit: d.edit ?? null, "#)
+        );
+        for name in ["old Lyceum", "new Lyceum", "Old Lyceum", "New Lyceum"] {
+            for text in [app, include_str!("../ui/demo.js")] {
+                assert!(!text.contains(&format!("the {name}")), "{name}");
+            }
+        }
+    }
+
+    /// A new world starts from a month of Dereth, New Dereth while that is offered, or nothing; a
+    /// month is chosen by name, once Dereth is here, which the form offers to download.
+    #[test]
+    fn a_new_lyceum_world_says_what_it_starts_from() {
+        let app = include_str!("../ui/app.js");
+        assert!(app.contains(r#"["month", "A Month of Dereth","#));
+        assert!(app.contains(r#"...(ui.snap.new_dereth ? [["newdereth", "New Dereth","#));
+        assert!(app.contains(r#"["empty", "Empty World","#));
+        assert_page_function(
+            "startRows",
+            &[
+                r#"role="group" aria-label="Start from""#,
+                "ui.snap.dereth_here ? monthList(d) : derethNeeded()",
+            ],
+        );
+        assert_page_function("monthList", &["<optgroup", "Choose a month"]);
+        assert_page_function("derethNeeded", &[r#"data-act="dereth-get""#]);
+        assert_page_function("makePage", &[r#"(d.start !== "month" || d.month)"#]);
+        assert!(app.contains(r#"month: draft.start === "month" ? draft.month : null"#));
     }
 
     /// Update on an official world the player changed asks in the page whether to lose those
@@ -2793,7 +2924,10 @@ mod tests {
             r#"const RETAIL_OFFER = {{ id: "{}", label: "{}", download: {}, size: {}, peak: {} }};"#,
             offer.id, offer.label, offer.download, offer.size, offer.peak
         )));
-        assert!(demo.contains("downloads: { offers: OFFERS, retail: RETAIL_OFFER,"));
+        assert!(
+            demo.contains("downloads: { offers: OFFERS.map(")
+                && demo.contains("retail: RETAIL_OFFER,")
+        );
     }
 
     /// The Plugins page is not marked experimental, and says what plugins are above its Installed

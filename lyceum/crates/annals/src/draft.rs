@@ -22,6 +22,7 @@ use dereth_pack::lineage::Take;
 use dereth_pack::records::RowKinds;
 use rayon::prelude::*;
 
+use crate::brought::{Brought, Place, Says};
 use crate::compile::{Does, NONE};
 use crate::intern::{small, Interned};
 use crate::run::{By, Event, Read, Settles, State};
@@ -126,6 +127,7 @@ struct Step {
     /// `None`: the files' own row stood there.
     rows: BTreeMap<Spot, Option<Option<u32>>>,
     answers: BTreeMap<Question, Option<Answer>>,
+    brought: BTreeMap<Place, Option<Brought>>,
 }
 
 /// What a draft answers a checkpoint.
@@ -154,6 +156,8 @@ pub struct Draft {
     answers: BTreeMap<Question, Answer>,
     /// Packs the draft adds, their places after the annals'.
     packs: Vec<Pack>,
+    /// The files it changes that packs bring besides their rows.
+    pub(crate) brought: BTreeMap<Place, Brought>,
     done: Vec<Step>,
     undone: Vec<Step>,
     open: Option<Step>,
@@ -377,7 +381,7 @@ impl Draft {
     /// Whether the draft changes nothing.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.spots.is_empty() && self.answers.is_empty()
+        self.spots.is_empty() && self.answers.is_empty() && self.brought.is_empty()
     }
 
     /// Every spot the draft changes, in order.
@@ -657,7 +661,7 @@ impl Draft {
             return Ok(i);
         }
         let kind = crate::compile::kind_of(&annals.schema, &name)
-            .ok_or_else(|| format!("{name:?} names no item"))?;
+            .ok_or_else(|| format!("{name:?} isn't a valid item name"))?;
         let mut b = vec![kind];
         b.extend(name.as_bytes());
         Ok(ItemId(small(annals.items.len()) + self.items.intern(&b)))
@@ -675,7 +679,7 @@ impl Draft {
             .chain(&self.packs)
             .any(|p| p.name == pack.name)
         {
-            return Err(format!("the world has a pack called {} already", pack.name));
+            return Err(format!("the world already has a pack called {}", pack.name));
         }
         self.packs.push(pack);
         u16::try_from(annals.packs.len() + self.packs.len() - 1)
@@ -712,7 +716,10 @@ impl Draft {
                 .any(|(k, was)| self.spots.get(k) != was.as_ref())
                 || s.answers
                     .iter()
-                    .any(|(k, was)| self.answers.get(k) != was.as_ref());
+                    .any(|(k, was)| self.answers.get(k) != was.as_ref())
+                || s.brought
+                    .iter()
+                    .any(|(k, was)| self.brought.get(k) != was.as_ref());
             if moved {
                 self.done.push(s);
                 self.undone.clear();
@@ -773,6 +780,13 @@ impl Draft {
             };
             back.answers.insert(q, now);
         }
+        for (place, was) in s.brought {
+            let now = match was {
+                Some(b) => self.brought.insert(place.clone(), b),
+                None => self.brought.remove(&place),
+            };
+            back.brought.insert(place, now);
+        }
         back
     }
 
@@ -817,6 +831,15 @@ impl Draft {
             self.done.last().map(|s| s.said.as_str()),
             self.undone.last().map(|s| s.said.as_str()),
         )
+    }
+
+    /// How many bytes what it says takes that the world didn't say.
+    pub(crate) fn size(&self) -> usize {
+        let says = self.brought.values().filter_map(|b| b.says.as_ref());
+        let texts = says.map(|s| match s {
+            Says::Text(t) | Says::Bytes(t) => t.len(),
+        });
+        self.items.size() + self.names.size() + self.values.size() + texts.sum::<usize>()
     }
 
     /// Every step done, the first first.
@@ -953,6 +976,21 @@ impl Draft {
         };
         if let Some(s) = &mut self.open {
             s.rows.entry(spot).or_insert(was);
+        }
+    }
+
+    // ---- what packs bring ----------------------------------------------------------------------
+
+    /// The files the draft changes that packs bring besides their rows, and what it makes of each.
+    pub fn brought(&self) -> impl Iterator<Item = (&Place, &Brought)> + '_ {
+        self.brought.iter()
+    }
+
+    /// Makes the file at `place` what `now` is. A step is open.
+    pub(crate) fn bring_file(&mut self, place: Place, now: Brought) {
+        let was = self.brought.insert(place.clone(), now);
+        if let Some(s) = &mut self.open {
+            s.brought.entry(place).or_insert(was);
         }
     }
 
@@ -1263,6 +1301,14 @@ impl View<'_> {
             let i = self.draft.names.find(name.as_bytes())? as usize;
             u16::try_from(self.annals.names.len() + i).ok().map(NameId)
         })
+    }
+
+    /// The place of `value`, when a row or the draft has ever said it.
+    pub(crate) fn value_id(&self, value: &toml::Value) -> Option<ValueId> {
+        let mut b = Vec::new();
+        encode(value, &mut b);
+        let own = || Some(small(self.annals.values.len()) + self.draft.values.find(&b)?);
+        self.annals.values.find(&b).or_else(own).map(ValueId)
     }
 
     /// The item called `name`, in its one form, when a layer or the draft has ever named it.

@@ -409,6 +409,11 @@ impl DatFiles {
         Some((v, bytes))
     }
 
+    /// Read `records` in the place of the store's.
+    fn read_over(&mut self, records: BTreeMap<u32, Arc<[u8]>>) {
+        *self = Self::of(dresser::Records::with(Arc::clone(self.store()), records));
+    }
+
     fn table(&self, id: u32) -> Table {
         if let Some(t) = self.tables.borrow().get(&id) {
             return t.clone();
@@ -815,6 +820,20 @@ impl Session {
             look: DatFiles::new(Arc::clone(&store)),
             parts: DatAnimAssets::new(store),
         });
+        self.wear_clothing();
+    }
+
+    /// Have the spawns' looks read the packs' own clothing as it is compiled now.
+    pub(crate) fn wear_clothing(&mut self) {
+        let portal = self.compiled().records.get(&ModernDat::Portal);
+        let own = self.compiled().clothing_below.keys();
+        let own = own
+            .filter_map(|id| Some((*id, Arc::clone(&portal?.get(id)?.bytes))))
+            .collect();
+        let d = self.drawing.get_mut();
+        if let Some(files) = &mut d.files {
+            files.look.read_over(own);
+        }
         d.known.clear();
     }
 
@@ -915,6 +934,24 @@ impl Session {
             },
         );
         Some(drawn)
+    }
+
+    /// Whether weenie `w`, or a thing it always wields, wears one of the clothing tables
+    /// `tables`.
+    #[must_use]
+    pub fn wears(&self, w: &Weenie, tables: &BTreeSet<u32>) -> bool {
+        let facts = match w {
+            Weenie::Class(c) => self.facts_of_class(*c),
+            Weenie::Symbol(s) => self.pack_weenie_facts().get(s),
+        };
+        let Some(facts) = facts else { return false };
+        let of = |f: &WeenieFacts| f.clothing_base.is_some_and(|t| tables.contains(&t));
+        let item = |class: &str| match sql_ids::number(class) {
+            Some(c) => self.facts_of_class(c),
+            None => self.pack_weenie_facts().get(class),
+        };
+        let mut wields = facts.look.iter().flat_map(|l| &l.wields);
+        of(facts) || wields.any(|w| item(&w.class).is_some_and(of))
     }
 
     /// The stand-in the weenie `f` is of is drawn as, dressed in the description `is` of its look;

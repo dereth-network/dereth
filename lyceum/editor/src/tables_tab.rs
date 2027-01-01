@@ -1,5 +1,5 @@
 //! The Tables tab: the game's tables as the world has them, changed as the pack being edited's
-//! rows of them in its `records/` ([`lyceum_foundry::table_views`]). Five pages:
+//! rows of them in its `records/` ([`lyceum_foundry::table_views`]). Six pages:
 //!
 //! - **Skills:** each skill's trained and specialized cost and its formula; a new skill, copied
 //!   from another.
@@ -12,6 +12,8 @@
 //!   a new type, numbered past the highest.
 //! - **Contracts:** every contract the world's packs write, each opened to change its words, its
 //!   quest flags and its places; a new one, a copy, or one taken out ([`super::contracts_page`]).
+//! - **Clothing:** the packs' own clothing looks, copied from the files' and given other colors and
+//!   other parts ([`super::clothing_page`]).
 //!
 //! A number is typed and written when its field is left. What the pack changes is marked, and
 //! "Below" takes the pack's change of it away.
@@ -37,6 +39,7 @@ pub enum Page {
     Experience,
     CreatureTypes,
     Contracts,
+    Clothing,
 }
 
 /// The Tables tab's state.
@@ -58,6 +61,8 @@ pub struct TablesView {
     pub contract: Option<(usize, u32)>,
     /// What a quest flag's list is narrowed to.
     pub flag_find: String,
+    /// The Clothing page's.
+    pub clothing: super::clothing_page::ClothingView,
 }
 
 /// One row change: the records file, the row's kind, its key, and the fields it sets (`None`
@@ -85,12 +90,15 @@ impl EditorApp {
             egui::pos2(0.0, 0.0),
             egui::vec2(1400.0, 900.0),
         ));
+        // Clothing is changed with the weenie that wears it in view: under the weenie editor's head.
+        let clothing = self.tables.page == Page::Clothing && self.tables.clothing.open.is_some();
+        let down = if clothing { 190.0 } else { 40.0 };
         let size = egui::vec2(
             720.0_f32.min(world.width() - 32.0).max(320.0),
-            640.0_f32.min(world.height() - 32.0).max(240.0),
+            640.0_f32.min(world.height() - down - 16.0).max(240.0),
         );
         let at =
-            egui::Rect::from_min_size(egui::pos2(world.min.x + 80.0, world.min.y + 40.0), size);
+            egui::Rect::from_min_size(egui::pos2(world.min.x + 80.0, world.min.y + down), size);
         let dock = if self.dungeon.is_some() {
             self.dungeon_dock
                 .get_or_insert_with(crate::docks::in_dungeon)
@@ -102,7 +110,7 @@ impl EditorApp {
     }
 
     /// Table `id` as the world has it, its unsaved changes in.
-    fn table_now<D: Decode>(&self, id: u32) -> Option<D> {
+    pub(super) fn table_now<D: Decode>(&self, id: u32) -> Option<D> {
         let bytes = self
             .session
             .compiled()
@@ -111,7 +119,7 @@ impl EditorApp {
             .and_then(|r| r.get(&id))
             .map(|s| s.bytes.to_vec())
             .or_else(|| self.session.base().read_portal(DataId(id)))?;
-        D::decode_payload(DataId(id), &bytes).ok()
+        self.session.base().decode(DataId(id), &bytes).ok()
     }
 
     /// The pack being edited's records file `name`.
@@ -220,6 +228,7 @@ impl EditorApp {
                 (Page::Experience, "tables.experience"),
                 (Page::CreatureTypes, "tables.creature_types"),
                 (Page::Contracts, "tables.contracts"),
+                (Page::Clothing, "tables.clothing"),
             ] {
                 ui.selectable_value(&mut self.tables.page, p, t.get(key));
             }
@@ -243,6 +252,7 @@ impl EditorApp {
             Page::Experience => self.experience_page(ui, &t, &pack, &mut change),
             Page::CreatureTypes => self.creature_types_page(ui, &t, &pack, &mut change),
             Page::Contracts => self.contracts_page(ui, &t, &pack),
+            Page::Clothing => self.clothing_page(ui, &t, &pack),
         }
         if let Some(c) = change {
             match self.table_change(&c) {

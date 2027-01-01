@@ -32,10 +32,13 @@ use base64::Engine as _;
 use dereth_animation::parts::ObjDesc;
 use dereth_dat::{DbType, RetailDatStore};
 use dereth_primitives::{ContainerEra, DataId};
-use dereth_rules::appearance::{Look, Wield};
+use dereth_rules::appearance::{Look, LookFiles as _, Wield};
+use dereth_scene::preview::build_obj_desc;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+
+use crate::looks::{plain, DatFiles};
 
 /// The form of the questions and answers this asks in.
 const FORM: u64 = 1;
@@ -306,7 +309,7 @@ impl Drop for Link {
 }
 
 /// What a test has in the place of the server's tools.
-type StandIn = Box<dyn Fn(&Question, &Records) -> Answer + Send + Sync>;
+type StandIn = fn(&Question, &Records) -> Answer;
 
 /// Asks the server's tools what they make of a look. See the module.
 pub struct Dresser {
@@ -347,14 +350,13 @@ impl Dresser {
         Self::of(program.map(|p| -> Open { Box::new(move || start(&p)) }))
     }
 
-    /// One that answers every question at once with what `f` makes of it: a test's, which needs
-    /// no program.
+    /// A test's, which needs no program: everything that is wielded is worn, as its row has it.
     #[doc(hidden)]
     #[must_use]
-    pub fn standing_in(f: impl Fn(&Question, &Records) -> Answer + Send + Sync + 'static) -> Self {
+    pub fn wearing_all() -> Self {
         let mut d = Self::default();
         d.shared.state().missing = None;
-        d.stand_in = Some(Box::new(f));
+        d.stand_in = Some(wears_all);
         d
     }
 
@@ -484,6 +486,53 @@ impl Dresser {
         let busy =
             |s: &mut State| s.missing.is_none() && (!s.queue.is_empty() || s.asking.is_some());
         drop(self.shared.changed.wait_timeout_while(s, most, busy));
+    }
+}
+
+/// `q` in its clothing look, and over it every piece it wields, in the list's order, in its row's
+/// color and shade.
+fn wears_all(q: &Question, records: &Records) -> Answer {
+    let files = DatFiles::of(records.clone());
+    let object = Look {
+        weenie_type: 1,
+        ..q.look.clone()
+    };
+    let mut description = plain(&object, &files);
+    // The body's own palette, which the pieces' colors are laid over.
+    if description.palette_id.0 == 0 {
+        description.palette_id = DataId(0x0400_007E);
+    }
+    let worn: Vec<Piece> = q
+        .wields
+        .iter()
+        .enumerate()
+        .filter_map(|(wield, w)| {
+            let row = w.row?;
+            let named = u32::try_from(row.palette).ok().filter(|p| *p > 0);
+            let scheme = named.or(w.palette_template.and_then(|p| u32::try_from(p).ok()));
+            let own = w.shade.unwrap_or(0.0);
+            let shade = if row.treasure { own } else { row.shade.into() };
+            build_obj_desc(
+                &*files.clothing(w.clothing_base?)?,
+                DataId(q.look.setup?),
+                scheme.unwrap_or(0),
+                shade,
+                &mut |set| files.palette_set(set.0).into_iter().map(DataId).collect(),
+                &mut description,
+            );
+            Some(Piece {
+                wield,
+                location: w.locations.unwrap_or(0),
+                scheme,
+                shade,
+            })
+        })
+        .collect();
+    Answer {
+        worn,
+        clothed_as: q.look.setup.unwrap_or(0),
+        scheme: q.look.palette_template.and_then(|p| u32::try_from(p).ok()),
+        description,
     }
 }
 

@@ -109,8 +109,14 @@ impl Out {
 pub const TIERS: &[&str] = &["cpu", "dat", "gpu", "local"];
 
 /// The client and shared crates the sweep covers, package `dereth-<dir>`, and the world builder's
-/// editor and command, package `lyceum-<dir>`; the server's crates have their own gate.
-const CRATE_GROUPS: &[&str] = &["core", "dereth", "dereth/client/crates", "lyceum"];
+/// editor, command and crates, package `lyceum-<dir>`; the server's crates have their own gate.
+const CRATE_GROUPS: &[&str] = &[
+    "core",
+    "dereth",
+    "dereth/client/crates",
+    "lyceum",
+    "lyceum/crates",
+];
 
 /// Every package the sweep covers, by name, sorted.
 pub fn packages(ws: &Path) -> Vec<String> {
@@ -1896,7 +1902,8 @@ mod tests {
 
     /// The world builder's crates are swept under their own package names: the editor's gpu
     /// modules are found as `lyceum-editor`'s, in its gpu binary with its features, the command's
-    /// test as `lyceum-cli`'s, and each name leads back to its directory.
+    /// test as `lyceum-cli`'s, those of a crate under `lyceum/crates` as that crate's, and each
+    /// name leads back to its directory.
     #[test]
     fn lyceums_editor_and_command_are_swept_under_their_own_names() {
         let ws = std::env::temp_dir().join(format!("xtask-sweep-lyceum-{}", std::process::id()));
@@ -1918,16 +1925,33 @@ mod tests {
         make("lyceum/editor/tests/gpu/world/links.rs", "");
         make("lyceum/cli/Cargo.toml", "");
         make("lyceum/cli/tests/cli.rs", "");
-        assert_eq!(packages(&ws), ["lyceum-cli", "lyceum-editor"]);
+        make(
+            "lyceum/crates/stage/Cargo.toml",
+            "[features]\nretail-dats = []\n",
+        );
+        make("lyceum/crates/stage/tests/gpu/main.rs", "");
+        make("lyceum/crates/stage/tests/gpu/land.rs", "");
+        assert_eq!(
+            packages(&ws),
+            ["lyceum-cli", "lyceum-editor", "lyceum-stage"]
+        );
         let reg = discover(&ws);
         let names: Vec<&str> = reg.targets.keys().map(String::as_str).collect();
-        assert_eq!(names, ["cli", "editing::window", "world::links"]);
+        assert_eq!(names, ["cli", "editing::window", "land", "world::links"]);
         let gpu = || ("lyceum-editor".to_owned(), Some("gpu".to_owned()));
         assert_eq!(reg.targets["editing::window"], vec![gpu()]);
         assert_eq!(reg.targets["world::links"], vec![gpu()]);
         assert_eq!(reg.targets["cli"], vec![("lyceum-cli".to_owned(), None)]);
         assert_eq!(crate_dir(&ws, "lyceum-editor"), ws.join("lyceum/editor"));
         assert_eq!(crate_dir(&ws, "lyceum-cli"), ws.join("lyceum/cli"));
+        let stage = ws.join("lyceum/crates/stage");
+        assert_eq!(
+            reg.targets["land"],
+            vec![("lyceum-stage".to_owned(), Some("gpu".to_owned()))]
+        );
+        assert_eq!(crate_dir(&ws, "lyceum-stage"), stage);
+        assert!(Registry::touches_gpu(&ws, &reg.picks("land")[0]));
+        assert_eq!(shard::tier_features(&stage, "gpu"), ["retail-dats"]);
         let links = &reg.picks("world::links")[0];
         assert_eq!(
             Registry::suite_path(&ws, links),

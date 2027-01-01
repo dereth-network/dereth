@@ -88,6 +88,9 @@ pub struct Picture {
     pub flattened: bool,
 }
 
+/// The longest side of a picture that is read.
+const LARGEST: u32 = 16_384;
+
 /// Read a PNG of any colour type and depth, laying transparent pixels on `background`.
 ///
 /// # Errors
@@ -100,6 +103,13 @@ pub fn read_png(path: &Path, bytes: &[u8], background: [u8; 3]) -> Result<Pictur
     let mut decoder = png::Decoder::new(bytes);
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().map_err(|e| bad(e.to_string()))?;
+    // Before there is room made for it: a small file can say any size.
+    let (w, h) = (reader.info().width, reader.info().height);
+    if w.max(h) > LARGEST {
+        return Err(bad(format!(
+            "{w} by {h} pixels; at most {LARGEST} by {LARGEST} are read"
+        )));
+    }
     let mut buf = vec![0; reader.output_buffer_size()];
     let info = reader
         .next_frame(&mut buf)

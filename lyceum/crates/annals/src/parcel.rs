@@ -6,11 +6,11 @@
 
 use std::io::{Cursor, Read as _, Write as _};
 
-/// A file larger than this isn't read, nor a text that unpacks to more than [`WHOLE`].
+/// A packed file larger than this isn't read, nor a text of more than [`WHOLE`], packed or not.
 pub(crate) const PACKED: usize = 8 << 20;
 const WHOLE: usize = 64 << 20;
 
-const LARGE: &str = "it is too large to be a change of a world";
+const LARGE: &str = "it's too large to be a change file";
 
 /// Nor one with more than so many signs that part one thing from the next: what a text costs to
 /// read is counted by them, not by its letters. Ten thousand things changed have a million and a
@@ -26,12 +26,21 @@ pub fn bytes(path: &std::path::Path) -> Result<Vec<u8>, String> {
     let file = std::fs::File::open(path).map_err(said)?;
     let mut out = Vec::new();
     // One that grows meanwhile, or says nothing of its size, is read no further than that.
-    let most = PACKED as u64 + 1;
+    let most = WHOLE as u64 + 1;
     file.take(most).read_to_end(&mut out).map_err(said)?;
-    if out.len() > PACKED {
+    if out.len() > largest(&out) {
         return Err(LARGE.to_owned());
     }
     Ok(out)
+}
+
+/// How long a file that begins as `bytes` may be.
+fn largest(bytes: &[u8]) -> usize {
+    if is_zip(bytes) {
+        PACKED
+    } else {
+        WHOLE
+    }
 }
 
 /// The file that holds `texts`, each by its name.
@@ -40,7 +49,7 @@ pub fn bytes(path: &std::path::Path) -> Result<Vec<u8>, String> {
 /// Texts so large that [`unpack`] wouldn't read them.
 pub(crate) fn pack(texts: &[(&str, &str)]) -> Result<Vec<u8>, String> {
     let said = |e: zip::result::ZipError| e.to_string();
-    let large = || "it is too large to be sent in one piece: send a part of it".to_owned();
+    let large = || "it's too large for one file. Send fewer changes at a time.".to_owned();
     if texts.iter().any(|(_, t)| is_large(t.as_bytes())) {
         return Err(large());
     }
@@ -85,27 +94,27 @@ pub(crate) fn has(bytes: &[u8], name: &str) -> bool {
 /// # Errors
 /// A file that has no such text, is damaged, or is past the limits.
 pub(crate) fn unpack(bytes: &[u8], name: &str) -> Result<String, String> {
-    if bytes.len() > PACKED {
+    if bytes.len() > largest(bytes) {
         return Err(LARGE.to_owned());
     }
     let mut text = Vec::new();
     if is_zip(bytes) {
-        let said = |e: zip::result::ZipError| format!("it isn't a zip that can be read: {e}");
+        let said = |e: zip::result::ZipError| format!("it isn't a valid zip file: {e}");
         let mut z = zip::ZipArchive::new(Cursor::new(bytes)).map_err(said)?;
         let f = z
             .by_name(name)
-            .map_err(|_| format!("there is no {name} in it"))?;
+            .map_err(|_| format!("{name} is missing from it"))?;
         // How large it says it is, is only what it says.
         f.take(WHOLE as u64 + 1)
             .read_to_end(&mut text)
-            .map_err(|e| format!("it is damaged: {e}"))?;
+            .map_err(|e| format!("it's damaged: {e}"))?;
     } else {
         text.extend_from_slice(bytes);
     }
     if is_large(&text) {
         return Err(LARGE.to_owned());
     }
-    String::from_utf8(text).map_err(|_| "it isn't text".to_owned())
+    String::from_utf8(text).map_err(|_| "it isn't a text file".to_owned())
 }
 
 /// The table `text` is.
@@ -117,7 +126,7 @@ pub(crate) fn table(text: &str) -> Result<toml::Table, String> {
         let before = e.span().and_then(|s| text.get(..s.start));
         let line = before.map_or(1, |t| t.matches('\n').count() + 1);
         let why = e.message().lines().next().unwrap_or_default();
-        format!("line {line} doesn't read: {}", self::line(why))
+        format!("line {line} is invalid: {}", self::line(why))
     })
 }
 
@@ -170,7 +179,7 @@ mod tests {
     fn a_text_that_doesnt_read_is_said_with_its_line() {
         assert_eq!(table("a = 1\n").unwrap().len(), 1);
         let why = table("a = 1\nb = \n").unwrap_err();
-        assert!(why.starts_with("line 2 doesn't read: "), "{why}");
+        assert!(why.starts_with("line 2 is invalid: "), "{why}");
         assert!(!why.contains('\n'));
     }
 
@@ -208,7 +217,7 @@ mod tests {
         // A name is one to look up, never a place to write to.
         let file = pack(&[("../../a", "x"), ("a", "y")]).unwrap();
         assert_eq!(unpack(&file, "a").as_deref(), Ok("y"));
-        assert!(unpack(&file, "b").unwrap_err().contains("no b in it"));
+        assert!(unpack(&file, "b").unwrap_err().contains("b is missing"));
         // Cut short, and with a letter of it another one.
         assert!(unpack(&file[..file.len() / 2], "a").is_err());
         let mut torn = pack(&[("a", &"some words ".repeat(50))]).unwrap();

@@ -3,6 +3,7 @@
 //! selection, shortcut and trade overlays and its structure or capacity meter over the tile.
 use crate::int::i32_from;
 use dereth_client_contract::view::SlotDecoration;
+use dereth_presentation::icon::{before_tables, rows};
 use dereth_primitives::num::to_i32_f64;
 use serde::{Deserialize, Serialize};
 
@@ -26,35 +27,11 @@ pub struct Recipe {
 }
 
 pub fn background(item_type: u32) -> u32 {
-    // Empty rows in the 33-entry background table fall back to row zero.
-    let low = item_type.trailing_zeros();
-    match low {
-        0 => 0x060011cb,
-        1 => 0x060011cf,
-        2 => 0x060011f3,
-        3 => 0x060011d5,
-        4 => 0x060011d1,
-        5 => 0x060011cc,
-        6 => 0x060011f4,
-        8 => 0x060011d2,
-        9 => 0x060011ce,
-        10 => 0x060011d0,
-        11 => 0x060011d3,
-        12 => 0x060011cd,
-        20 => 0x060013f6,
-        _ => 0x060011d4,
-    }
+    before_tables(rows::ITEM_TYPE_GROUP, rows::enum_index(item_type)).map_or(0, |id| id.0)
 }
 
 pub fn effect_surface(effects: u32) -> u32 {
-    // The lowest set effect bit wins; two effects share a surface.
-    const ART: [u32; 12] = [
-        0x060011ca, 0x060011c6, 0x06001b05, 0x060011ca, 0x06001b06, 0x06001b2e, 0x06001b2d,
-        0x06001b2f, 0x06001b2c, 0x060033c3, 0x060033c4, 0x060033c2,
-    ];
-    ART.get(effects.trailing_zeros() as usize)
-        .copied()
-        .unwrap_or(0x060011c5)
+    rows::effect_surface_by(&before_tables, effects).map_or(0, |id| id.0)
 }
 
 pub fn recipe(decoration: &SlotDecoration, surface: Surface) -> Recipe {

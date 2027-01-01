@@ -89,6 +89,8 @@ pub use appears::{Appears, PAGE as APPEARS_PAGE};
 
 #[path = "collections.rs"]
 mod collections;
+#[path = "sums.rs"]
+mod sums;
 pub use collections::{
     decimal, draws as generator_draws, percents as generator_percents, rows_of as table_rows,
     totals as generator_totals, Draw, TableRow,
@@ -119,6 +121,10 @@ pub use appearance::{
     framing, Appearance, Drawn, LookPicker, SIDE as LOOK_SIDE, SPACE as LOOK_SPACE,
 };
 
+#[path = "motions.rs"]
+mod motions;
+pub use motions::{choices as motion_choices, stances, Ask, Choices, Stands};
+
 #[path = "pickers.rs"]
 mod pickers;
 pub use pickers::{icon_list, Picker, Pickers, UsedIcon};
@@ -129,6 +135,9 @@ pub use definition::{Definition, Drill};
 
 #[path = "emotes.rs"]
 mod emotes;
+
+#[path = "conversation.rs"]
+mod conversation;
 pub use emotes::{chances as emote_chances, SetChance};
 
 #[path = "findings.rs"]
@@ -175,6 +184,8 @@ mod loot_tab;
 #[path = "seen.rs"]
 mod seen;
 
+#[path = "content.rs"]
+pub mod content;
 #[path = "look_drag.rs"]
 mod look_drag;
 pub use crate::docks::Tab;
@@ -288,6 +299,7 @@ fn gather(queued: &mut Option<(Touched, bool)>, touched: &Touched, checks_later:
     all.sql |= touched.sql;
     all.rows |= touched.rows;
     all.tables |= touched.tables;
+    all.clothing.extend(&touched.clothing);
     *later = checks_later;
 }
 
@@ -784,8 +796,8 @@ pub struct EditorApp {
     pub settings_open: bool,
     /// The World data menu's button, as laid out last: `None` while the menu is hidden.
     pub world_data_button: Option<egui::Rect>,
-    /// Whether the top bar offers the World data menu ([`panels::world_data_switch`]).
-    pub show_world_data: bool,
+    /// Whether the World data menu offers rows and rules ([`panels::rows_switch`]).
+    pub show_rows: bool,
     /// The names the world's land gives its grounds, read once ([`lyceum_foundry::land::ground_names`]).
     ground_names: std::cell::OnceCell<BTreeMap<u16, String>>,
     /// The history's place and the clock when the world was last saved.
@@ -793,6 +805,8 @@ pub struct EditorApp {
     /// Whether it is asked which is kept of the files another program changed too
     /// ([`Self::which_is_kept_question`]).
     pub asks_which: bool,
+    /// What Edit Content does in the place of the forms here.
+    pub content: content::Content,
     /// That question's answers as they are drawn, by their texts' keys.
     pub which_rects: Vec<(&'static str, egui::Rect)>,
     /// Every message the status bar has shown, the newest last, and the last one logged.
@@ -837,6 +851,8 @@ pub struct EditorApp {
     pub quests: QuestsTab,
     /// The Loot tab.
     pub loot: LootTab,
+    /// The talk being tried over a weenie's emotes.
+    pub trying: conversation::Trying,
     /// The dungeon list.
     pub dungeon_list: DungeonList,
     /// Dungeon mode: the dungeon being edited, and where the camera was before going in.
@@ -1018,6 +1034,16 @@ fn block_xy(lb: u16) -> (i32, i32) {
 
 fn add(a: Vec3, b: Vec3) -> Vec3 {
     Vec3::new(a.x + b.x, a.y + b.y, a.z + b.z)
+}
+
+/// What a person is told of a start that failed. What the graphics card's driver said goes to the log.
+fn said(e: &StartupError) -> String {
+    let Some(cause) = e.cause() else {
+        return e.to_string();
+    };
+    tracing::error!("no graphics device: {cause}");
+    "Lyceum needs a graphics card and found none it can use. Updating the graphics driver may help."
+        .to_owned()
 }
 
 /// The device the editor draws on: the backend asked for (the default otherwise), on the
@@ -1203,7 +1229,7 @@ impl EditorApp {
                 device(render_handles.take(), client_w, client_h, cfg)
             },
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| said(&e))?;
         core.start_shell(&mut shell).map_err(|e| e.to_string())?;
         // Always day and no weather: a world is edited in a clear light, and a scripted run's
         // frames do not depend on the rain.
@@ -1336,10 +1362,12 @@ impl EditorApp {
             play_menu_button: None,
             settings_open: false,
             world_data_button: None,
-            show_world_data: panels::world_data_switch(|n| std::env::var_os(n)),
+            show_rows: panels::rows_switch(|n| std::env::var_os(n)),
             ground_names: std::cell::OnceCell::new(),
             saved: None,
             asks_which: false,
+            content: content::Content::of(&args.world, cfg_settings.as_deref())
+                .keeping(args.keep.clone()),
             which_rects: Vec::new(),
             log: Vec::new(),
             log_last: String::new(),
@@ -1367,6 +1395,7 @@ impl EditorApp {
             nearby: Nearby::default(),
             quests: QuestsTab::default(),
             loot: LootTab::default(),
+            trying: conversation::Trying::default(),
             dungeon_list: DungeonList::default(),
             dungeon: None,
             dungeon_block: None,
@@ -1519,6 +1548,7 @@ impl EditorApp {
             app.dock = Some(out);
             app.dungeon_dock = Some(dungeon);
         }
+        app.fit_content_tabs();
         // A world repository the command line names, open in the Rows tab.
         if let Some(repo) = &args.repo {
             app.rows_open(repo);
@@ -1604,6 +1634,8 @@ impl EditorApp {
                 for (_, h) in self.hidden_windows.iter().filter(|(d, _)| *d == in_dungeon) {
                     crate::docks::put_back(&mut dock, h.clone());
                 }
+                // A layout that is kept holds every tab, hidden or not.
+                crate::docks::show_content(&mut dock, true);
                 dock
             };
             crate::docks::write_file(path, &whole(out, false), &whole(dungeon, true))
@@ -1812,6 +1844,7 @@ impl EditorApp {
             sql: false,
             rows: false,
             tables: false,
+            clothing: std::collections::BTreeSet::new(),
             tiles: std::collections::BTreeSet::new(),
         })
     }
@@ -1830,29 +1863,39 @@ impl EditorApp {
         self.rooms.clear();
         self.nearby.stale();
         self.live_dirty = true;
+        let mut more = touched.clone();
         if touched.sql {
             // A change of a weenie's SQL redraws the landblocks of the spawns it changes the look
             // of: their setups, or spawns come or gone.
-            let mut more = touched.clone();
             more.landblocks
                 .extend(looks_changed(&self.looks, &self.spawn_looks()));
             self.rebuild_weenies();
-            if !more.landblocks.is_empty() {
-                return self.reload(&more);
-            }
-            // Nothing to draw again: the SQL is checked again all the same.
-            if touched.landblocks.is_empty() {
-                return self.recheck();
-            }
         }
-        if !touched.landblocks.is_empty() || touched.sql {
-            self.reload(touched)?;
+        if !touched.clothing.is_empty() {
+            // What wears clothing that changed is drawn again.
+            let spawns = self.session.spawns();
+            more.landblocks.extend(spawns.iter().filter_map(|s| {
+                let w = self.weenie_written(&s.weenie)?;
+                let wears = self.session.wears(&w, &touched.clothing);
+                wears.then(|| s.landblock())
+            }));
+        }
+        if !more.landblocks.is_empty() || !more.clothing.is_empty() {
+            return self.reload(&more);
+        }
+        // Nothing to draw again: the SQL is checked again all the same.
+        if touched.sql {
+            return self.recheck();
         }
         Ok(())
     }
 
     /// Save the world; when another program changed a file it would write over, ask which is kept.
     fn save(&mut self) -> Result<(), String> {
+        self.alone(Self::save_alone)
+    }
+
+    fn save_alone(&mut self) -> Result<(), String> {
         let saved = self.session.save();
         self.asks_which = !self.session.changed_elsewhere().is_empty();
         if self.asks_which || saved.is_ok() {
@@ -2010,6 +2053,7 @@ impl EditorApp {
     /// An overlay that will not write or open.
     fn start_write(&mut self, touched: &Touched, checks_later: bool) -> Result<(), String> {
         self.scratch.pend_tiles(&touched.tiles);
+        self.scratch.pend_records(&touched.clothing);
         let writing = self
             .scratch
             .begin(&self.session, &touched.landblocks)
@@ -2107,6 +2151,10 @@ impl EditorApp {
         ) {
             r.dress_models(self.session.worn_by_models());
             if let Some(draw) = r.world_mut() {
+                if !touched.clothing.is_empty() {
+                    let palettes = touched.clothing.iter().map(|id| DataId(*id)).collect();
+                    draw.forget_palettes(&palettes);
+                }
                 self.stats.blocks_reread += draw.reread_blocks(ws, &blocks) as u64;
             }
         }
@@ -2176,6 +2224,7 @@ impl EditorApp {
             self.stats.picks,
             self.draw_calls(),
         );
+        self.seen_the_world();
         self.update();
         let ui = started.elapsed();
         self.stats.frames += 1;
@@ -2281,7 +2330,7 @@ impl EditorApp {
 
     /// Run the main loop until the window closes.
     pub fn run(&mut self) {
-        while self.frame() {
+        while !self.content.again && self.frame() {
             if let Some(w) = self.window_place() {
                 self.window_seen = Some(w);
             }
@@ -2422,6 +2471,7 @@ impl EditorApp {
                 sql: false,
                 rows: false,
                 tables: false,
+                clothing: std::collections::BTreeSet::new(),
                 tiles: std::collections::BTreeSet::new(),
             }) {
                 self.panels.message = e;
@@ -2726,6 +2776,7 @@ impl EditorApp {
             UiAction::Nearby(i) => self.nearby_go(i),
             UiAction::Quest(a) => self.quest_action(a),
             UiAction::Loot(a) => self.loot_action(a),
+            UiAction::Talk(w) => self.try_talk(&w),
             UiAction::NewWeenie(copy_of) => {
                 self.open_creator(copy_of);
                 Ok(())
@@ -2737,6 +2788,8 @@ impl EditorApp {
             }
             UiAction::DestinationHere(w) => self.destination_here(&w),
             UiAction::DestinationDungeon(w, lb) => self.destination_dungeon(&w, lb),
+            // The form is hidden: Edit Content has it.
+            UiAction::EditWeenie(w, _) if self.content.hides() => self.weenie_in_content(&w),
             UiAction::EditWeenie(w, field) => {
                 self.edit_weenie(&w, field);
                 Ok(())
@@ -2796,6 +2849,16 @@ impl EditorApp {
             UiAction::DungeonLook(lb, of) => self.choose_dungeon_look(lb, of),
             UiAction::OpenCharacters => {
                 self.open_characters();
+                Ok(())
+            }
+            UiAction::EditContent(w) => match w {
+                Some(w) => self.weenie_in_content(&w),
+                None => self.edit_content(None),
+            },
+            UiAction::ContentTools(shown) => self.show_content_tools(shown),
+            UiAction::ReadAgain => self.read_world_again(),
+            UiAction::ReadLater => {
+                self.read_world_later();
                 Ok(())
             }
             UiAction::OpenTab(tab) => {
@@ -5169,6 +5232,7 @@ impl EditorApp {
                     sql: false,
                     rows: false,
                     tables: false,
+                    clothing: std::collections::BTreeSet::new(),
                     tiles: std::collections::BTreeSet::new(),
                 })?;
             }
@@ -5597,11 +5661,15 @@ impl EditorApp {
                 "experience" => tables_tab::Page::Experience,
                 "creature-types" => tables_tab::Page::CreatureTypes,
                 "contracts" => tables_tab::Page::Contracts,
+                "clothing" => tables_tab::Page::Clothing,
                 other => return Err(format!("{other:?} is not a page of the Tables tab")),
             };
         }
         if let Some(find) = &s.tables_find {
             find.clone_into(&mut self.tables.filter);
+        }
+        if let Some(name) = &s.tables_clothing {
+            self.open_clothing(name);
         }
         if let Some(id) = s.tables_contract {
             let target = self.session.target();
@@ -6147,6 +6215,13 @@ enum UiAction {
     OpenCharacters,
     /// A tab of the world's data shown: Rows, Rules, Starting Areas or Tables.
     OpenTab(Tab),
+    /// Edit Content, at a weenie when one is given.
+    EditContent(Option<Weenie>),
+    /// The forms Edit Content covers shown here too, or hidden.
+    ContentTools(bool),
+    /// The world another program changed is read again, or stays as it was read.
+    ReadAgain,
+    ReadLater,
     ChooseRecipe(String),
     NewRecipe(String),
     DeleteRecipe(String),
@@ -6163,6 +6238,8 @@ enum UiAction {
     Quest(QuestAction),
     /// A change asked of the Loot tab.
     Loot(LootAction),
+    /// The talk chosen over a weenie's emotes, asked of the editor's world.
+    Talk(Weenie),
     /// Into a dungeon, in dungeon mode; a new one (near a landblock, else the camera); back out;
     /// its name and its look (the world's dungeon whose look it takes).
     EnterDungeon(u16),
@@ -6356,6 +6433,8 @@ mod start_points_tab;
 #[path = "areas_tab.rs"]
 mod areas_tab;
 
+#[path = "clothing_page.rs"]
+pub mod clothing_page;
 #[path = "tables_tab.rs"]
 mod tables_tab;
 

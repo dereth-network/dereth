@@ -82,6 +82,23 @@ pub const VERSION: u32 = 5;
 /// The tabs beside the world view, behind it at first: the lists the world is built from.
 pub const BESIDE_WORLD: [Tab; 3] = [Tab::Dungeons, Tab::Quests, Tab::Loot];
 
+/// The tabs Edit Content covers that every layout holds.
+pub const CONTENT: [Tab; 2] = [Tab::Quests, Tab::Loot];
+
+/// `dock` with the tabs of [`CONTENT`] beside its world view (`shown`), or without them.
+pub fn show_content(dock: &mut DockState<Tab>, shown: bool) {
+    for tab in CONTENT {
+        if !shown {
+            close(dock, tab);
+        } else if !holds(dock, tab) {
+            if let Some(world) = dock.find_tab(&Tab::World) {
+                dock[world.surface][world.node].append_tab(tab);
+                let _ = dock.set_active_tab(world);
+            }
+        }
+    }
+}
+
 /// The tabs of the world's data the World data menu offers: a world repository's rows (`rows`,
 /// when one is open) and its rules (`rules`, when the layer edited has them), and any world's
 /// starting areas and tables.
@@ -514,6 +531,21 @@ mod tests {
             [Tab::Rows, Tab::Areas, Tab::Tables]
         );
         assert!(world_data(true, true).iter().all(|t| OPTIONAL.contains(t)));
+    }
+
+    /// The content tabs go and come back, the world view staying in front, and a layout that is kept
+    /// with them is one that reads.
+    #[test]
+    fn the_content_tabs_are_hidden_and_shown_again() {
+        for (mut dock, tabs) in [(outdoors(), OUTDOORS), (in_dungeon(), IN_DUNGEON)] {
+            show_content(&mut dock, false);
+            assert!(!CONTENT.iter().any(|t| holds(&dock, *t)));
+            assert!(!holds_exactly(&dock, &tabs));
+            for _ in 0..2 {
+                show_content(&mut dock, true);
+                assert!(holds_exactly(&dock, &tabs));
+            }
+        }
     }
 
     #[test]

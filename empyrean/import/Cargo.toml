@@ -27,6 +27,8 @@ empyrean-dat.workspace = true
 base64.workspace = true
 dereth-rules.workspace = true
 dereth-pack.workspace = true
+# `world host`: the textures, models and looks a world brings of its own.
+dereth-artwork.workspace = true
 # `world host`: a month's base pair and captures, got from the archive when they aren't here.
 dereth-datfetch = { workspace = true, features = ["files"] }
 dereth-restore.workspace = true

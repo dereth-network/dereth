@@ -14,6 +14,9 @@ use crate::store::{ItemId, NameId, RowId, ValueId};
 pub struct Step {
     pub layer: u16,
     pub value: Option<ValueId>,
+    /// The first of the values it had without a break that differ in nothing a person reads
+    /// ([`Read::tells_same`]): where this is another, something happened to the field.
+    pub reads: Option<ValueId>,
     /// `None` when a known world lacks the item.
     pub row: Option<RowId>,
 }
@@ -48,12 +51,13 @@ impl Timeline {
         let mut turns: BTreeMap<u16, Vec<(NameId, Option<ValueId>, Step)>> = BTreeMap::new();
         let fields = self.fields.iter();
         for (name, steps) in fields.filter(|(n, _)| only.is_none_or(|o| o == **n)) {
-            let mut was = None;
+            let mut was: Option<&Step> = None;
             for s in steps {
-                if s.value != was {
+                if s.reads != was.and_then(|w| w.reads) {
+                    let was = was.and_then(|w| w.value);
                     turns.entry(s.layer).or_default().push((*name, was, *s));
                 }
-                was = s.value;
+                was = Some(s);
             }
         }
         for (l, _) in &self.present {
@@ -81,7 +85,7 @@ impl Timeline {
         }
         let stamp = stamps(read, item);
         read.fold_item(item, to, &mut State::default(), &mut |e| {
-            out.take(&e, &stamp);
+            out.take(read, &e, &stamp);
         });
         out.said.dedup();
         out
@@ -112,7 +116,7 @@ impl Timeline {
         let stamp = stamps(read, item);
         read.fold_item(item, to, &mut state, &mut |e| {
             find(read, item, &e, &mut findings, &mut acks);
-            out.take(&e, &stamp);
+            out.take(read, &e, &stamp);
         });
         out.said.dedup();
         (out, findings)
@@ -120,7 +124,7 @@ impl Timeline {
 
     /// What `e` does to the item. A `stamp`, a field that only says when a row was written, isn't
     /// something that happened to it.
-    fn take(&mut self, e: &Event, stamp: &impl Fn(NameId) -> bool) {
+    fn take(&mut self, read: &impl Read, e: &Event, stamp: &impl Fn(NameId) -> bool) {
         let mut step = |layer: u16, name: NameId, value, row| {
             self.said.push(layer);
             if stamp(name) {
@@ -131,7 +135,23 @@ impl Timeline {
             if steps.last().is_some_and(|s: &Step| s.layer == layer) {
                 steps.pop();
             }
-            steps.push(Step { layer, value, row });
+            let reads = match (steps.last(), value) {
+                (
+                    Some(&Step {
+                        value: Some(was),
+                        reads,
+                        ..
+                    }),
+                    Some(now),
+                ) if read.tells_same(was, now) => reads,
+                _ => value,
+            };
+            steps.push(Step {
+                layer,
+                value,
+                reads,
+                row,
+            });
         };
         match e {
             Event::Set { now, .. } => step(now.layer, now.name, Some(now.value), Some(now.row)),
@@ -186,11 +206,11 @@ impl Timeline {
     /// The field `name`'s next change after layer `at`, to another value than it has there.
     #[must_use]
     pub fn next(&self, name: NameId, at: usize) -> Option<&Step> {
-        let now = self.at(name, at).and_then(|s| s.value);
+        let now = self.at(name, at).and_then(|s| s.reads);
         self.fields
             .get(&name)?
             .iter()
-            .find(|s| usize::from(s.layer) > at && s.value != now)
+            .find(|s| usize::from(s.layer) > at && s.reads != now)
     }
 
     /// The layer the world first has the item at.
@@ -241,8 +261,8 @@ impl Timeline {
             .iter()
             .position(|s| usize::from(s.layer) == at)
             .is_some_and(|i| {
-                let was = i.checked_sub(1).and_then(|b| steps[b].value);
-                steps[i].value != was
+                let was = i.checked_sub(1).and_then(|b| steps[b].reads);
+                steps[i].reads != was
             })
     }
 
@@ -253,8 +273,9 @@ impl Timeline {
             .iter()
             .filter_map(|(n, steps)| {
                 let i = steps.iter().position(|s| usize::from(s.layer) == at)?;
-                let was = i.checked_sub(1).and_then(|b| steps[b].value);
-                (steps[i].value != was).then_some((*n, was, steps[i].value))
+                let was = i.checked_sub(1).map(|b| steps[b]);
+                (steps[i].reads != was.and_then(|w| w.reads))
+                    .then(|| (*n, was.and_then(|w| w.value), steps[i].value))
             })
             .collect()
     }
@@ -352,10 +373,14 @@ impl Seen {
             }
         });
         let since = through.map_or(0, |t| t.0);
+        let turned = |was: Option<ValueId>, now: Option<ValueId>| match (was, now) {
+            (Some(was), Some(now)) => was != now && !read.tells_same(was, now),
+            _ => was != now,
+        };
         match (before.is_some_and(|b| b.1), through.is_some_and(|t| t.1)) {
             (false, true) => Self::New,
             (true, false) => Self::Removed,
-            (true, true) if moved.iter().any(|m| m.1 != m.2) => Self::Changed,
+            (true, true) if moved.iter().any(|m| turned(m.1, m.2)) => Self::Changed,
             (true, true) => Self::Earlier(since),
             (false, false) => match (next, through) {
                 (Some(l), _) => Self::Later(l),

@@ -23,11 +23,13 @@
 use std::rc::Rc;
 
 use dereth_primitives::DataId;
+use lyceum_foundry::content::Schema;
 use lyceum_foundry::edit::Weenie;
-use lyceum_foundry::loot::{Group, LootKind, LootTable, LootUser, Whose, HERITAGE_MIXES, TIERS};
+use lyceum_foundry::loot::{Group, LootKind, LootTable, LootUser, Whose, HERITAGES, TIERS};
 use lyceum_foundry::sql_ids::{LootUse, Treasure, WieldedItem};
 use lyceum_foundry::wielded::{self, Refused, Wielded};
 
+use super::rows_edit::Removable;
 use super::{EditorApp, Selection, UiAction};
 
 /// A change the Loot tab asks for.
@@ -274,9 +276,19 @@ type UsesMade = ((LootKind, u32), Rc<Vec<LootTable>>, Rc<Vec<UseLine>>);
 /// How many draws a roll makes at most.
 const MOST_TIMES: u32 = 1000;
 
-/// A mix's share as its words show it: a whole percent, or a tenth.
-fn share_words(p: f32) -> String {
-    super::collections::percent_words(f64::from(p) * 100.0)
+/// The numbers a death treasure may name of the server's enum `of`, `now` among them, each with
+/// what it stands for, its number first; none when the server's words aren't read.
+fn stands_for(schema: Option<&Schema>, of: &str, now: i32) -> Vec<(i32, String)> {
+    let words = schema.into_iter().flat_map(|s| s.words(of));
+    let words = words.filter_map(|(n, w)| Some((i32::try_from(n).ok()?, w)));
+    let mut all: Vec<(i32, &str)> = words.collect();
+    // A number that has no words of its own is drawn as 0 is.
+    let any = all.iter().find(|(n, _)| *n == 0).map(|(_, w)| *w);
+    if let Some(any) = any.filter(|_| all.iter().all(|(n, _)| *n != now)) {
+        all.push((now, any));
+    }
+    let all = all.into_iter().map(|(n, w)| (n, format!("{n}: {w}")));
+    all.collect()
 }
 
 impl EditorApp {
@@ -357,6 +369,10 @@ impl EditorApp {
     fn loot_action_now(&mut self, a: LootAction) -> Result<(), String> {
         let refused = |e: lyceum_foundry::error::Error| e.to_string();
         match a {
+            // The list is hidden: Edit Content has it.
+            LootAction::Open(Some((kind, id))) if self.content.hides() => {
+                self.thing_in_content(&Removable::Loot(kind, id))
+            }
             LootAction::Open(at) => {
                 if at.is_some() {
                     self.show_tab(super::Tab::Loot);
@@ -786,57 +802,6 @@ impl EditorApp {
         None
     }
 
-    /// A mix's words: what it draws from, each with its share; its number first.
-    fn mix_words(&self, group: Group, n: i32) -> String {
-        let t = self.text.table();
-        if n == 0 {
-            return t.get("loot.mix_none").to_owned();
-        }
-        let Some(mix) = usize::try_from(n - 1)
-            .ok()
-            .and_then(|i| group.mixes().get(i))
-        else {
-            return t.fill("loot.mix_unknown", &[("n", &n)]);
-        };
-        let parts: Vec<String> = mix
-            .iter()
-            .map(|(k, p)| {
-                let key = format!("loot.kind_{}", k.key());
-                let name = t.get(&key);
-                if mix.len() == 1 {
-                    name.to_owned()
-                } else {
-                    format!("{name} {}%", share_words(*p))
-                }
-            })
-            .collect();
-        format!("{n}: {}", parts.join(", "))
-    }
-
-    /// A heritage mix's words: whom things are made for, each with its share; its number first.
-    fn heritage_words(&self, n: i32) -> String {
-        let t = self.text.table();
-        let Some(mix) = usize::try_from(n - 1)
-            .ok()
-            .and_then(|i| HERITAGE_MIXES.get(i))
-        else {
-            return t.fill("loot.heritage_any", &[("n", &n)]);
-        };
-        let parts: Vec<String> = mix
-            .iter()
-            .map(|(h, p)| {
-                let key = format!("loot.heritage_{}", h.key());
-                let name = t.get(&key);
-                if mix.len() == 1 {
-                    name.to_owned()
-                } else {
-                    format!("{name} {}%", share_words(*p))
-                }
-            })
-            .collect();
-        format!("{n}: {}", parts.join(", "))
-    }
-
     /// A choice of column `column` of death treasure `id` among `choices` (each value with its
     /// words), showing `now`; read only when not `editable`.
     #[allow(clippy::too_many_arguments)]
@@ -850,10 +815,8 @@ impl EditorApp {
         editable: bool,
         out: &mut Vec<UiAction>,
     ) {
-        let shown = choices
-            .iter()
-            .find(|(v, _)| *v == now)
-            .map_or_else(|| now.to_string(), |(_, w)| w.clone());
+        let shown = choices.iter().find(|(v, _)| *v == now);
+        let shown = shown.map_or_else(|| now.to_string(), |(_, w)| w.clone());
         if !editable {
             let r = ui.add(egui::Label::new(&shown).truncate());
             r.on_hover_text(&shown);
@@ -875,6 +838,26 @@ impl EditorApp {
                 }
             });
         self.loot.fields.push((column.to_owned(), r.response.rect));
+    }
+
+    /// The number column `column` of death treasure `id` names something by, `now`: a choice among
+    /// `choices`, or a number to type while what they stand for isn't known.
+    #[allow(clippy::too_many_arguments)]
+    fn death_named(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: u32,
+        column: &str,
+        now: i32,
+        choices: &[(i32, String)],
+        editable: bool,
+        out: &mut Vec<UiAction>,
+    ) {
+        if choices.is_empty() {
+            self.death_number(ui, id, column, &now.to_string(), "", editable, out);
+        } else {
+            self.death_choice(ui, id, column, now, choices, editable, out);
+        }
     }
 
     /// A number field of column `column` of death treasure `id`, showing `now`, with `after` beside
@@ -920,9 +903,7 @@ impl EditorApp {
     ) {
         let t = self.text.table();
         let tiers: Vec<(i32, String)> = TIERS.map(|n| (n, n.to_string())).collect();
-        let heritages: Vec<(i32, String)> = (1..=i32::try_from(HERITAGE_MIXES.len()).unwrap_or(0))
-            .map(|n| (n, self.heritage_words(n)))
-            .collect();
+        let heritages = stands_for(self.schema.as_ref(), HERITAGES, d.heritage);
         egui::Grid::new(("death fields", id))
             .num_columns(2)
             .spacing([10.0, 4.0])
@@ -935,7 +916,7 @@ impl EditorApp {
                 self.death_number(ui, id, "loot_Quality_Mod", &q, "", editable, out);
                 ui.end_row();
                 ui.label(t.get("loot.heritage"));
-                self.death_choice(
+                self.death_named(
                     ui,
                     id,
                     "unknown_Chances",
@@ -958,16 +939,13 @@ impl EditorApp {
                 ui.end_row();
                 for g in Group::ALL {
                     let (chance, lo, hi, mix) = g.of(d);
+                    let mixes = stands_for(self.schema.as_ref(), g.mixes(), mix);
                     let [c_col, lo_col, hi_col, mix_col] = g.columns();
                     ui.label(t.get(&format!("loot.{}", g.key())));
                     self.death_number(ui, id, c_col, &chance.to_string(), "%", editable, out);
                     self.death_number(ui, id, lo_col, &lo.to_string(), "", editable, out);
                     self.death_number(ui, id, hi_col, &hi.to_string(), "", editable, out);
-                    let choices: Vec<(i32, String)> = (0..=i32::try_from(g.mixes().len())
-                        .unwrap_or(0))
-                        .map(|n| (n, self.mix_words(g, n)))
-                        .collect();
-                    self.death_choice(ui, id, mix_col, mix, &choices, editable, out);
+                    self.death_named(ui, id, mix_col, mix, &mixes, editable, out);
                     ui.end_row();
                 }
             });
@@ -1488,6 +1466,29 @@ mod tests {
     //! Behaviour: none (tooling: the world editor's Loot tab)
     use super::*;
 
+    #[test]
+    fn a_number_a_death_treasure_names_says_what_it_stands_for() {
+        let schema = r#"{ "words": {
+            "LootItems": { "0": "nothing", "1": "weapons", "10": "30% weapons, 70% armor" },
+            "LootHeritages": { "0": "anyone", "2": "Gharu'ndim" } } }"#;
+        let schema = Schema::read(schema).unwrap();
+        let said = |of, now| {
+            let all = stands_for(Some(&schema), of, now);
+            all.into_iter().map(|(_, w)| w).collect::<Vec<_>>()
+        };
+        let items = ["0: nothing", "1: weapons", "10: 30% weapons, 70% armor"];
+        assert_eq!(said(Group::Items.mixes(), 10), items);
+        // One that stands for nothing of its own goes by what 0 does.
+        assert_eq!(said(HERITAGES, 2), ["0: anyone", "2: Gharu'ndim"]);
+        assert_eq!(
+            said(HERITAGES, 40),
+            ["0: anyone", "2: Gharu'ndim", "40: anyone"]
+        );
+        // With no words from the server, the numbers are typed.
+        assert!(said(Group::Magic.mixes(), 1).is_empty());
+        assert!(stands_for(None, HERITAGES, 1).is_empty());
+    }
+
     fn table(kind: LootKind, id: u32, whose: Whose, uses: Vec<LootUser>) -> LootTable {
         LootTable {
             kind,
@@ -1585,16 +1586,6 @@ mod tests {
         }
         for g in Group::ALL {
             need.push(format!("loot.{}", g.key()));
-            for mix in g.mixes() {
-                for (k, _) in *mix {
-                    need.push(format!("loot.kind_{}", k.key()));
-                }
-            }
-        }
-        for mix in HERITAGE_MIXES {
-            for (h, _) in *mix {
-                need.push(format!("loot.heritage_{}", h.key()));
-            }
         }
         for what in ["change_here", "put_back", "delete"] {
             need.push(format!("loot.{what}"));

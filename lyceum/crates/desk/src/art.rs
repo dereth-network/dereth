@@ -1,0 +1,251 @@
+//! The artwork of a world's own: the looks, textures and models its packs bring for the game's data
+//! files, by what a person calls them, and the changes that make and change them.
+//!
+//! Each is one file of its pack's `records/`, named as it is, so that what is done to one is undone
+//! by itself. What the rows in it mean to the game is known elsewhere; here is only whose they are,
+//! what they are called and which number each has.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use lyceum_annals::brought::{Numbers, Place, Says, RECORDS};
+use lyceum_annals::{Act, Record, View, What};
+use lyceum_foundry::clothing_edit::Named;
+use lyceum_looks::start::name_of;
+
+use crate::bring::number;
+use crate::doer::Picture;
+
+/// What a person can have of their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Sort {
+    Look,
+    Texture,
+    Model,
+}
+
+impl Sort {
+    pub const ALL: [Self; 3] = [Self::Look, Self::Texture, Self::Model];
+
+    /// The list its rows are in, and what the lockfile calls the records they make.
+    const fn row(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Look => ("clothing", "clothing"),
+            Self::Texture => ("surface-texture", "surface-texture"),
+            Self::Model => ("model", "setup"),
+        }
+    }
+}
+
+/// One of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Own {
+    pub sort: Sort,
+    pub place: Place,
+    /// What its row is called in the file, and what a person calls it.
+    pub name: String,
+    pub title: String,
+    /// The number of its record: nothing for one put there by hand that hasn't one yet.
+    pub id: Option<u32>,
+    pub text: Arc<str>,
+}
+
+/// All there are.
+#[derive(Debug, Default)]
+pub(crate) struct Art {
+    all: Vec<Own>,
+}
+
+/// What a record of the pack `pack` with the name `name` is called in the whole world.
+fn symbol(pack: &str, name: &str) -> String {
+    format!("{pack}:{name}")
+}
+
+impl Art {
+    pub fn of(view: &View<'_>) -> Self {
+        let places = view.places(usize::MAX);
+        if places.is_empty() {
+            return Self::default();
+        }
+        let numbers = view.numbers();
+        let mut all = Vec::new();
+        for place in places.iter().filter(|p| p.path.starts_with(RECORDS)) {
+            // One that can't be read is told of by whoever makes the records.
+            let Ok(Some(Says::Text(text))) = view.brought(place) else {
+                continue;
+            };
+            let Ok(rows) = text.parse::<toml::Table>() else {
+                continue;
+            };
+            let text: Arc<str> = text.into();
+            for sort in Sort::ALL {
+                let (row, kind) = sort.row();
+                let rows = rows.get(row).and_then(toml::Value::as_array);
+                for r in rows.into_iter().flatten() {
+                    let text_of = |k: &str| r.get(k).and_then(toml::Value::as_str);
+                    let Some(name) = text_of("name") else {
+                        continue;
+                    };
+                    let pack = &view.pack(place.pack).name;
+                    let id = numbers.get(kind).and_then(|n| n.get(&symbol(pack, name)));
+                    all.push(Own {
+                        sort,
+                        place: place.clone(),
+                        name: name.to_owned(),
+                        title: text_of("title").unwrap_or(name).to_owned(),
+                        id: id.copied(),
+                        text: Arc::clone(&text),
+                    });
+                }
+            }
+        }
+        all.sort_by_cached_key(|o| (o.sort, o.title.to_lowercase(), o.name.clone()));
+        Self { all }
+    }
+
+    /// The one of `sort` with the number `id`.
+    pub fn numbered(&self, sort: Sort, id: u32) -> Option<&Own> {
+        self.all.iter().find(|o| o.sort == sort && o.id == Some(id))
+    }
+
+    /// The month from which `record` is in the game's files for one of these: none, when it is of
+    /// none.
+    pub fn since(&self, record: Record) -> Option<u16> {
+        let Record::Portal(id) = record else {
+            return None;
+        };
+        let of = self.all.iter().filter(|o| o.id == Some(id));
+        of.map(|o| o.place.layer).min()
+    }
+
+    /// Those of `sort`, by what they are called.
+    pub fn sorted(&self, sort: Sort) -> impl Iterator<Item = &Own> {
+        self.all.iter().filter(move |o| o.sort == sort)
+    }
+
+    /// The one in the file at `place` with the name `name`.
+    pub fn named(&self, place: &Place, name: &str) -> Option<&Own> {
+        let is = |o: &&Own| o.place == *place && o.name == name;
+        self.all.iter().find(is)
+    }
+}
+
+/// A new one of a person's own: what it is named, and the file it is in.
+pub(crate) struct New {
+    pub name: String,
+    pub path: String,
+}
+
+/// The names in use in the pack a new file of the month at `at` goes to, and that pack's own: `pack`,
+/// or the one people write in there.
+fn home(view: &View<'_>, (at, pack): (usize, Option<u16>)) -> (Option<String>, BTreeSet<String>) {
+    let pack = pack.or_else(|| view.last_home(at));
+    let in_it = |p: &&Place| Some(p.pack) == pack && usize::from(p.layer) == at;
+    let places = view.places(at);
+    let files = places.iter().filter(in_it).filter_map(|p| {
+        let name = p.path.rsplit('/').next()?;
+        Some(name.rsplit_once('.')?.0.to_owned())
+    });
+    let name = pack.map(|p| view.pack(p).name.clone());
+    (name, files.collect())
+}
+
+impl New {
+    /// One called `words` in the month `to`, and there in the pack it says, or the one people write
+    /// in.
+    ///
+    /// # Errors
+    /// Words without a letter or a digit in them, as a sentence.
+    pub fn called(view: &View<'_>, to: (usize, Option<u16>), words: &str) -> Result<Self, String> {
+        let stem = name_of(words);
+        if stem.is_empty() {
+            return Err("The name needs a letter or a digit".to_owned());
+        }
+        let (_, taken) = home(view, to);
+        let mut name = stem.clone();
+        for n in 2.. {
+            if !taken.contains(&name) {
+                break;
+            }
+            name = format!("{stem}-{n}");
+        }
+        let path = format!("{RECORDS}/{name}.toml");
+        Ok(Self { name, path })
+    }
+
+    /// The number its record gets, among those of `sort`: the one the name had before, else one that
+    /// is free.
+    ///
+    /// # Errors
+    /// There are no more.
+    pub fn number(&self, view: &View<'_>, at: usize, sort: Sort) -> Result<(u32, Numbers), String> {
+        let (_, kind) = sort.row();
+        let (pack, _) = home(view, (at, None));
+        let pack = pack.unwrap_or_else(|| view.next_pack(at));
+        let symbol = symbol(&pack, &self.name);
+        let id = number(view, kind, &symbol)?;
+        let of = BTreeMap::from([(symbol, id)]);
+        Ok((id, BTreeMap::from([(kind.to_owned(), of)])))
+    }
+}
+
+/// The records of the world's own by their names, as the files of a pack name them.
+pub(crate) struct Names {
+    numbers: Numbers,
+    pack: String,
+}
+
+impl Names {
+    /// As the pack at `pack` names them.
+    pub fn of(view: &View<'_>, pack: u16) -> Self {
+        Self {
+            numbers: view.numbers(),
+            pack: view.pack(pack).name.clone(),
+        }
+    }
+
+    /// The number of the record of the kind `kind` that is called `name`.
+    pub fn id(&self, kind: &str, name: &Named) -> Option<u32> {
+        let symbol = match name {
+            Named::Id(id) => return Some(*id),
+            Named::Symbol(s) if s.contains(':') => s.clone(),
+            Named::Symbol(s) => symbol(&self.pack, s),
+        };
+        self.numbers.get(kind)?.get(&symbol).copied()
+    }
+
+    /// What the record `id` of the kind `kind` is called: by its name, when it is the world's own.
+    pub fn called(&self, kind: &str, id: u32) -> Named {
+        let all = self.numbers.get(kind).into_iter().flatten();
+        let Some((symbol, _)) = all.into_iter().find(|n| *n.1 == id) else {
+            return Named::Id(id);
+        };
+        let here = symbol.split_once(':').filter(|s| s.0 == self.pack);
+        Named::Symbol(here.map_or(symbol.as_str(), |s| s.1).to_owned())
+    }
+}
+
+impl Own {
+    /// What makes its file say `text`; without one it is gone.
+    pub fn change(&self, view: &View<'_>, text: Option<String>) -> Act {
+        let layer = &view.annals.layers[usize::from(self.place.layer)];
+        Act {
+            month: layer.id.clone(),
+            pack: Some(view.pack(self.place.pack).name.clone()),
+            what: What::File {
+                path: self.place.path.clone(),
+                was: None,
+                now: text.map(Says::Text),
+                numbers: Numbers::new(),
+            },
+            ..Act::default()
+        }
+    }
+}
+
+impl Picture {
+    /// The artwork of the world's own, with the changes in.
+    pub(crate) fn art(&self) -> &Art {
+        self.made.art(&self.view())
+    }
+}

@@ -12,7 +12,7 @@ use rayon::prelude::*;
 use crate::amend::became;
 use crate::draft::View;
 use crate::habits::ListOf;
-use crate::patterns::{shape, Alike, Changed, Shape};
+use crate::patterns::{settled, shape, Alike, Changed, Shape};
 use crate::refs::Refs;
 use crate::run::Read;
 use crate::shapes::Sayer;
@@ -71,17 +71,21 @@ impl Loss {
             Lost::Things { kind, of } => {
                 let is = does("is", "are");
                 let who = who(*kind, of.as_deref());
-                (format!("{who} {is} taken out"), String::new())
+                (format!("{who} {is} removed"), String::new())
             }
             Lost::Place { block, of } => {
                 let what = of.as_ref().map(|of| format!("No {}", of.to_lowercase()));
                 let what = what.unwrap_or_else(|| "Nothing".to_owned());
-                let words = format!("{what} stands in landblock {block:04X} any more");
+                let words = format!("{what} left in landblock {block:04X}");
                 (words, String::new())
             }
             Lost::Entries { kind, field, took } => {
                 let from = say.field(*kind, *field, self.at);
-                let words = format!("{} {} from {from}", who(*kind, None), does("loses", "lose"));
+                let words = format!(
+                    "{} {} entries from {from}",
+                    who(*kind, None),
+                    does("loses", "lose")
+                );
                 (words, say.entries(first.item, self.at, *field, took))
             }
             Lost::Value { kind, field } => {
@@ -100,7 +104,7 @@ impl Loss {
                     view.state(first.item, self.at),
                 ];
                 let were = say.were(&alike, &all, &states, *field);
-                (words, format!("It was {were}"))
+                (words, format!("was {were}"))
             }
         }
     }
@@ -208,8 +212,7 @@ fn within(view: &View<'_>, c: &Changed) -> Vec<Lost> {
                 out
             };
             let gone = became.gone.iter().filter_map(|(n, _)| all.get(*n));
-            let mut took: Vec<Vec<u8>> = gone.map(kept).collect();
-            took.sort_unstable();
+            let took = settled(gone.map(kept).collect());
             (!took.is_empty()).then_some(Lost::Entries { kind, field, took })
         }
         _ => None,

@@ -891,14 +891,9 @@ pub fn send_motion_as_commands(
     }
 }
 
-// ACE: Player.Teleport
-/// Not thread-safe (ACE: use `WorldManager.ThreadSafeTeleport` from a multi-threaded
-/// subsection). The player enters portal space: the teleport message, a "fake" update position
-/// at the destination so the client starts loading, the portal-space physics state, then the
-/// physics update to the destination. A fog colour still set first clears it and teleports a
-/// second later.
-pub fn teleport(w: &mut World, this: ObjectGuid, new_position_in: &Position, from_portal: bool) {
-    let mut new_position = Position::from_position(new_position_in);
+/// `spot` as a teleport asks for it: a little over the ground.
+fn over_the_ground(w: &World, this: ObjectGuid, spot: &Position) -> Position {
+    let mut new_position = Position::from_position(spot);
     //newPosition.PositionZ += 0.005f;
     let obj_scale = w
         .objects
@@ -907,6 +902,17 @@ pub fn teleport(w: &mut World, this: ObjectGuid, new_position_in: &Position, fro
         .obj_scale()
         .unwrap_or(1.0);
     new_position.position_z += 0.005 * obj_scale;
+    new_position
+}
+
+// ACE: Player.Teleport
+/// Not thread-safe (ACE: use `WorldManager.ThreadSafeTeleport` from a multi-threaded
+/// subsection). The player enters portal space: the teleport message, a "fake" update position
+/// at the destination so the client starts loading, the portal-space physics state, then the
+/// physics update to the destination. A fog colour still set first clears it and teleports a
+/// second later.
+pub fn teleport(w: &mut World, this: ObjectGuid, new_position_in: &Position, from_portal: bool) {
+    let new_position = over_the_ground(w, this, new_position_in);
 
     //Console.WriteLine($"{Name}.Teleport() - Sending to {newPosition.ToLOCString()}");
 
@@ -1020,6 +1026,121 @@ pub fn set_aside(w: &mut World, this: ObjectGuid, spot: &Position) -> Option<Pos
     let aside = dereth_primitives::position::get_offset(&asked, &place);
     (aside.x * aside.x + aside.y * aside.y > ON_THE_SPOT * ON_THE_SPOT)
         .then(|| player_tick::physics_position_to_location(&place))
+}
+
+/// How often a visit looks whether what it is to see is there yet, in seconds.
+const VISIT_LOOKS_EVERY: f64 = 0.1;
+
+/// How many times a visit looks again for what a generator is to bring: some bring nothing.
+const VISIT_LOOKS: u32 = 50;
+
+/// How far from a spot what a generator brings to it may be put, in meters.
+const BROUGHT_WITHIN: f32 = 0.5;
+
+/// Not ACE's: the player sent to `spot` to look at what stands there, once that is there: the first
+/// who comes to a landblock would else take the place of whoever belongs on it. Where it is set
+/// down beside something and no heading `is_said`, it faces that.
+pub fn visit(w: &mut World, this: ObjectGuid, spot: Position, is_said: bool) {
+    visit_when_there(w, this, spot, is_said, VISIT_LOOKS);
+}
+
+fn visit_when_there(w: &mut World, this: ObjectGuid, spot: Position, is_said: bool, looks: u32) {
+    if w.objects.get(this).is_none() {
+        return;
+    }
+    if looks > 0 && is_awaited(w, &spot) {
+        let mut later = ActionChain::new();
+        later.add_delay_seconds(w, VISIT_LOOKS_EVERY);
+        later.add_action(Actor::Object(this), move |w: &mut World| {
+            visit_when_there(w, this, spot, is_said, looks - 1);
+        });
+        later.enqueue_chain(w);
+        return;
+    }
+    let to = match is_said {
+        true => spot,
+        false => facing_what_stands_at(w, this, &spot),
+    };
+    teleport(w, this, &to, false);
+}
+
+/// Whether what belongs at `spot` may still come: its landblock's objects are not all there, or a
+/// generator that brings something to it has not yet.
+fn is_awaited(w: &mut World, spot: &Position) -> bool {
+    let id =
+        crate::managers::landblock_manager::get_landblock(w, spot.landblock_id(), false, false);
+    let Some(landblock) = w.landblock_manager.landblocks.get(id) else {
+        return false;
+    };
+    let is_to_bring = |guid: &ObjectGuid| {
+        let profiles = w.objects.get(*guid);
+        profiles.is_some_and(|o| {
+            let mut profiles = o.wo.world_object_generators.generator_profiles.iter();
+            profiles.any(|p| p.spawned.is_empty() && brings_to(&p.biota, spot))
+        })
+    };
+    !landblock.create_world_objects_completed()
+        || landblock.world_object_guids().any(is_to_bring)
+        || landblock.pending_addition_guids().any(is_to_bring)
+}
+
+/// Whether a generator's `entry` names `spot` as where it brings its object.
+fn brings_to(entry: &empyrean_entity::models::PropertiesGenerator, spot: &Position) -> bool {
+    let (Some(x), Some(y), Some(z)) = (entry.origin_x, entry.origin_y, entry.origin_z) else {
+        return false;
+    };
+    entry.obj_cell_id == Some(spot.cell()) && is_near(spot, [x, y, z])
+}
+
+fn is_near(spot: &Position, [x, y, z]: [f32; 3]) -> bool {
+    let (dx, dy, dz) = (
+        x - spot.position_x,
+        y - spot.position_y,
+        z - spot.position_z,
+    );
+    dx * dx + dy * dy + dz * dz < BROUGHT_WITHIN * BROUGHT_WITHIN
+}
+
+/// Where the object is that the world has at `spot`: one of its landblock's own, or one a generator
+/// has brought there. It need not stand on the spot: another may have been there before it.
+fn belongs_at(w: &World, spot: &Position) -> Option<Position> {
+    let id = spot.landblock_id();
+    let landblock = w.landblock_manager.landblocks.get(id)?;
+    let brought = landblock.world_object_guids().find_map(|guid| {
+        let profiles = &w.objects.get(*guid)?.wo.world_object_generators;
+        let mut profiles = profiles.generator_profiles.iter();
+        let profile = profiles.find(|p| brings_to(&p.biota, spot))?;
+        let (_, object) = profile.spawned.iter().next()?;
+        object.try_get_world_object(w)
+    });
+    let its_own = || {
+        let placed = w.content.get_cached_instances_by_landblock(id.landblock());
+        let mut placed = placed.iter().filter(|i| {
+            i.obj_cell_id == spot.cell() && is_near(spot, [i.origin_x, i.origin_y, i.origin_z])
+        });
+        placed.find_map(|i| Some(ObjectGuid::new(i.guid)).filter(|g| w.objects.get(*g).is_some()))
+    };
+    w.objects.get(brought.or_else(its_own)?)?.location()
+}
+
+/// Not ACE's: `spot` with the heading in which the player, sent there, faces who belongs there, or
+/// else what stands on it, from where it is set down. Where there is nobody that is `spot` as it is.
+fn facing_what_stands_at(w: &mut World, this: ObjectGuid, spot: &Position) -> Position {
+    let asked = over_the_ground(w, this, spot);
+    let from = set_aside(w, this, &asked).unwrap_or(asked);
+    let there = dereth_primitives::position::get_offset(
+        &phys_ext::to_physics_position(&from),
+        &phys_ext::to_physics_position(&belongs_at(w, spot).unwrap_or(*spot)),
+    );
+    if there.x * there.x + there.y * there.y <= ON_THE_SPOT * ON_THE_SPOT {
+        return *spot;
+    }
+    let heading = empyrean_common::math::atan2f(there.x, there.y).to_degrees();
+    let turn = dereth_primitives::space::Quat::from_heading(heading);
+    let mut to = *spot;
+    (to.rotation_w, to.rotation_x) = (turn.w, turn.x);
+    (to.rotation_y, to.rotation_z) = (turn.y, turn.z);
+    to
 }
 
 // ACE: Player.DoPreTeleportHide

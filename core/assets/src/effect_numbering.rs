@@ -3,8 +3,8 @@
 //! A physics script table and a sound table key their rows by a number, and a message or a spell
 //! names a row by that number. Two patches moved those numbers. Files from before May 2006 have no
 //! row for script 30 (the second black skill drop), so every later script from 31 up is one lower
-//! in them. July 2012 put 21 background sounds in at 0x76, the roar to the last thunder, so files
-//! from before it have every sound that came after those 0x15 lower. Neither patch is the one that replaced `portal.dat` with the `client_*.dat`
+//! in them. Files from before July 2012 have the sounds from raising a stat to the last trigger
+//! sounds 0x15 lower. Neither patch is the one that replaced `portal.dat` with the `client_*.dat`
 //! files, so the numbering of a set of files is told from its own human tables
 //! ([`EffectNumbering::of_store`]).
 //!
@@ -29,15 +29,11 @@ pub const HUMAN_SOUND_TABLE: DataId = DataId(0x2000_0001);
 const SCRIPT_MISSING: u32 = 30;
 /// The script that hides an object: the human table's last row before a gap in both numberings.
 const HIDE: u32 = 118;
-/// The first sound that sits lower in earlier files, and every later one does.
-///
-/// The files' tables show it for 0x8B to 0x9A and for 0xCA to 0xCC. No table of any month has a
-/// sound from 0x9B to 0xC9 by the later numbers, so those are taken to have moved with the rest.
+/// The sounds that sit lower in earlier files.
 const FIRST_MOVED_SOUND: u32 = 0x8B;
-/// How far lower they sit: as many as the sounds before them that earlier files don't have.
+const LAST_MOVED_SOUND: u32 = 0x9A;
+/// How far lower they sit.
 const SOUND_SHIFT: u32 = 0x15;
-/// The first of the sounds earlier files don't have.
-const FIRST_NEW_SOUND: u32 = FIRST_MOVED_SOUND - SOUND_SHIFT;
 
 /// How a set of files numbers its physics scripts and its sounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -77,7 +73,7 @@ impl EffectNumbering {
             earlier_scripts: earlier(HIDE, HIDE - 1, &|n| {
                 scripts.is_some_and(|t| t.script_table.contains_key(&n))
             }),
-            earlier_sounds: earlier(FIRST_MOVED_SOUND, FIRST_NEW_SOUND, &|n| {
+            earlier_sounds: earlier(FIRST_MOVED_SOUND, FIRST_MOVED_SOUND - SOUND_SHIFT, &|n| {
                 sounds.is_some_and(|t| t.nodes.iter().any(|row| row.key == n))
             }),
         }
@@ -126,23 +122,11 @@ impl EffectNumbering {
         }
     }
 
-    /// The number these files give the later sound `sound`; `None` when they have no such row.
+    /// The number these files give the later sound `sound`.
     #[must_use]
-    pub const fn sound_in_files(self, sound: u32) -> Option<u32> {
-        if !self.earlier_sounds || sound < FIRST_NEW_SOUND {
-            Some(sound)
-        } else if sound < FIRST_MOVED_SOUND {
-            None
-        } else {
-            Some(sound - SOUND_SHIFT)
-        }
-    }
-
-    /// The later number of the sound that these files number `sound`.
-    #[must_use]
-    pub const fn sound_from_files(self, sound: u32) -> u32 {
-        if self.earlier_sounds && sound >= FIRST_NEW_SOUND {
-            sound + SOUND_SHIFT
+    pub const fn sound_in_files(self, sound: u32) -> u32 {
+        if self.earlier_sounds && FIRST_MOVED_SOUND <= sound && sound <= LAST_MOVED_SOUND {
+            sound - SOUND_SHIFT
         } else {
             sound
         }
@@ -201,8 +185,7 @@ mod tests {
             let later = EffectNumbering::LATER;
             assert_eq!(later.script_in_files(n), Some(n));
             assert_eq!(later.script_from_files(n), n);
-            assert_eq!(later.sound_in_files(n), Some(n));
-            assert_eq!(later.sound_from_files(n), n);
+            assert_eq!(later.sound_in_files(n), n);
         }
     }
 
@@ -220,29 +203,14 @@ mod tests {
     }
 
     #[test]
-    fn older_files_lack_21_sounds_and_number_every_later_one_0x15_lower() {
+    fn older_files_number_the_stat_to_trigger_sounds_0x15_lower() {
         let earlier = EffectNumbering::EARLIER;
-        assert_eq!(earlier.sound_in_files(0x75), Some(0x75));
-        for new in [0x76, 0x80, 0x8A] {
-            assert_eq!(earlier.sound_in_files(new), None);
-        }
-        for (later, files) in [
-            (0x8B, 0x76),
-            (0x8F, 0x7A),
-            (0x97, 0x82),
-            (0x9A, 0x85),
-            // The three that came in December 2010.
-            (0xCA, 0xB5),
-            (0xCB, 0xB6),
-            (0xCC, 0xB7),
-            // In no table of any month: taken to have moved with those around them.
-            (0x9B, 0x86),
-            (0xC9, 0xB4),
-        ] {
-            assert_eq!(earlier.sound_in_files(later), Some(files), "{later:#X}");
-            assert_eq!(earlier.sound_from_files(files), later, "{files:#X}");
-        }
-        assert_eq!(earlier.sound_from_files(0x75), 0x75);
+        assert_eq!(earlier.sound_in_files(0x8A), 0x8A);
+        assert_eq!(earlier.sound_in_files(0x8B), 0x76);
+        assert_eq!(earlier.sound_in_files(0x8F), 0x7A);
+        assert_eq!(earlier.sound_in_files(0x97), 0x82);
+        assert_eq!(earlier.sound_in_files(0x9A), 0x85);
+        assert_eq!(earlier.sound_in_files(0x9B), 0x9B);
     }
 
     #[test]
@@ -258,7 +226,7 @@ mod tests {
         // May 2006 to June 2012: the scripts had moved and the sounds had not.
         let between = of(Modern, &new_scripts, &old_sounds);
         assert_eq!(between.script_in_files(118), Some(118));
-        assert_eq!(between.sound_in_files(0x8B), Some(0x76));
+        assert_eq!(between.sound_in_files(0x8B), 0x76);
     }
 
     #[test]

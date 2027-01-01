@@ -5838,8 +5838,14 @@ fn staging_refuses_a_pack_that_would_orphan_a_house_and_leaves_the_backup_alone(
     }
     let before = std::fs::read(&shard).unwrap();
     let target = dir.0.join("staged");
-    let stage = super::stage::Stage::new(target.clone(), "realm".into(), None, Some(shard.clone()))
-        .unwrap();
+    let stage = super::stage::Stage::new(
+        target.clone(),
+        "realm".into(),
+        None,
+        Some(shard.clone()),
+        dereth_artwork::own::Own::default(),
+    )
+    .unwrap();
     let why = stage
         .publish(&pack_of(&drawn()).unwrap())
         .expect_err("refused");
@@ -6165,6 +6171,7 @@ fn months_restored_side_by_side_each_keep_their_own_files() {
         Some(&Dats::scan(std::slice::from_ref(&dats)).expect("dats")),
         Some(&captures),
         &out,
+        &dereth_artwork::own::Own::default(),
     );
     assert_eq!(built.len(), months.len());
     for (n, (layer, _)) in months.iter().enumerate() {

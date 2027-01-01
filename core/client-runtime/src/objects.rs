@@ -2216,7 +2216,7 @@ impl ObjectStream {
                 let locked = self
                     .effect_numbering
                     .sound_in_files(SOUND_OPEN_FAIL_DUE_TO_LOCK.cast_unsigned());
-                if Some(m.sound_type.cast_unsigned()) == locked {
+                if m.sound_type.cast_unsigned() == locked {
                     self.lock_answers.push(m.id);
                     self.hook_lock_answers.push(m.id);
                 }

@@ -11,7 +11,7 @@ use crate::draft::View;
 use crate::ops::{Outlook, Until};
 use crate::patterns::Changed;
 use crate::run::Read;
-use crate::store::{ItemId, NameId};
+use crate::store::{ItemId, NameId, ValueId};
 use crate::tell::{called, count};
 use crate::timeline::Ripple;
 use crate::words::{month, Words};
@@ -24,6 +24,11 @@ pub struct Sum {
     pub did: Vec<Did>,
     /// Of each act, what it is behind of that.
     pub acts: Vec<Vec<Part>>,
+    /// Of each act, the things it was to do something to and that the world has by itself as it
+    /// makes them ([`Work::there`]): there is nothing left to do to them.
+    pub there: Vec<BTreeSet<ItemId>>,
+    /// Of each act, whether it does something and others say otherwise of all of it.
+    idle: Vec<bool>,
     /// The errors folding finds with them in that it didn't find without.
     pub wrong: Vec<(u16, Finding)>,
     /// The layers acts end at by themselves, each with a thing it does something to.
@@ -115,12 +120,48 @@ impl Sum {
                 }
             }
         }
+        let there = acts.par_iter().enumerate().map(|(n, parts)| {
+            let mut there = work.there(view.annals, n);
+            let does: BTreeSet<ItemId> = parts.iter().map(|p| p.changed.item).collect();
+            there.retain(|i| !does.contains(i));
+            there
+        });
+        let there: Vec<BTreeSet<ItemId>> = there.collect();
+        let idle = acts.iter().zip(&there).enumerate();
+        let idle = idle.map(|(n, (parts, there))| {
+            parts.is_empty()
+                && there.is_empty()
+                && work.refused(n).is_none()
+                && !work.items_of(n).is_empty()
+        });
         Self {
+            idle: idle.collect(),
+            there,
             did,
             acts,
             wrong,
             ends,
         }
+    }
+
+    /// Whether the world has all of act `n` already.
+    #[must_use]
+    pub fn is_there(&self, n: usize) -> bool {
+        self.acts.get(n).is_some_and(Vec::is_empty)
+            && self.there.get(n).is_some_and(|t| !t.is_empty())
+    }
+
+    /// Whether there is nothing in act `n` to decide: the world has all of it, or others say
+    /// otherwise of all of it.
+    #[must_use]
+    pub fn is_over(&self, n: usize) -> bool {
+        self.is_there(n) || self.is_idle(n)
+    }
+
+    /// Whether act `n` does nothing only because others say otherwise of all it does.
+    #[must_use]
+    pub fn is_idle(&self, n: usize) -> bool {
+        self.idle.get(n).copied().unwrap_or(false)
     }
 
     /// The things the changes touch, each once.
@@ -213,7 +254,7 @@ impl Open {
     pub fn said(&self, view: &View<'_>, words: &Words) -> (String, String) {
         match self {
             Self::Refused { act, why } => {
-                (format!("Change {} can't be done", act + 1), why.clone())
+                (format!("Change {} can't be applied", act + 1), why.clone())
             }
             Self::Since { at, item, turn, .. } => {
                 let Some(i) = view.item(item) else {
@@ -222,53 +263,149 @@ impl Open {
                 let field = words.field(view, view.kind_of(i), &turn.field, *at);
                 let reads =
                     |v: &Option<toml::Value>| words.reads(view, i, *at, &turn.field, v.as_ref());
-                let first = turn.since.as_ref().map(|s| reads(&s.was));
-                (
-                    format!("{}: {field}", called(view, words, i, *at)),
-                    format!(
-                        "it was {}, this makes it {}, and someone else has made it {} since",
-                        first.unwrap_or_default(),
-                        reads(&turn.now),
-                        reads(&turn.was)
-                    ),
-                )
+                let what = format!("{}: {field}", called(view, words, i, *at));
+                let (now, theirs) = (reads(&turn.now), reads(&turn.was));
+                let first = turn.since.as_ref().and_then(|s| s.was.as_ref());
+                let said = match first {
+                    // It came with the thing, or the thing had none before.
+                    None => format!("this change makes it {now}, but the world now has {theirs}"),
+                    Some(was) => {
+                        let was = reads(&Some(was.clone()));
+                        format!(
+                            "it was {was}, this change makes it {now}, but someone else changed \
+                             it to {theirs}"
+                        )
+                    }
+                };
+                (what, said)
             }
             Self::Wrong { at, what } => (
-                "The world doesn't fold with it".to_owned(),
+                "The world can't be built with this".to_owned(),
                 format!("{}: {what}", month(&view.annals.layers[*at])),
             ),
         }
     }
 }
 
-/// Tells `each` of every field `what` sets of a thing that is there.
+/// Tells `each` of every field `what` says something of.
 fn each_turn(what: &What, each: &mut dyn FnMut(&str, &Turn)) {
     match what {
-        What::Set { item, fields } => fields.iter().for_each(|t| each(item, t)),
+        What::Set { item, fields } | What::Make { item, fields, .. } => {
+            fields.iter().for_each(|t| each(item, t));
+        }
         What::Several(all) => all.iter().for_each(|w| each_turn(w, each)),
         _ => {}
     }
 }
 
-/// What each act is behind of `c`.
+/// What each act is behind of `c`: of a thing one of them makes, the others what they made of it
+/// from there.
 fn shares(view: &View<'_>, work: &Work, c: &Changed) -> Vec<(usize, Changed)> {
     let by = |f: Option<NameId>| act_behind(view, work, c, f);
-    if c.there != (true, true) {
-        return by(None).map(|n| (n, c.clone())).into_iter().collect();
-    }
-    let mut out: BTreeMap<usize, Vec<_>> = BTreeMap::new();
-    for f in &c.fields {
-        if let Some(n) = by(Some(f.0)) {
-            out.entry(n).or_default().push(*f);
+    let whole = c.there != (true, true);
+    let maker = whole.then(|| by(None)).flatten();
+    let mut out: BTreeMap<usize, Vec<Turned>> = BTreeMap::new();
+    match c.there {
+        (false, true) => {
+            for (n, f) in since_made(view, work, c, maker) {
+                out.entry(n).or_default().push(f);
+            }
         }
+        (true, true) => {
+            for f in &c.fields {
+                if let Some(n) = by(Some(f.0)) {
+                    out.entry(n).or_default().push(*f);
+                }
+            }
+        }
+        _ => {}
     }
     let share = |fields| Changed {
         item: c.item,
         at: c.at,
-        there: c.there,
+        there: (true, true),
         fields,
     };
-    out.into_iter().map(|(n, f)| (n, share(f))).collect()
+    let made = maker.map(|n| (n, c.clone()));
+    let shares = out.into_iter().map(|(n, f)| (n, share(f)));
+    made.into_iter().chain(shares).collect()
+}
+
+/// A field, with what it was and what it is.
+type Turned = (NameId, Option<ValueId>, Option<ValueId>);
+
+/// What acts after `maker` turned of the thing it makes, which is all that `c` is, in the same layer.
+fn since_made(
+    view: &View<'_>,
+    work: &Work,
+    c: &Changed,
+    maker: Option<usize>,
+) -> Vec<(usize, Turned)> {
+    let after = maker.map_or(0, |n| n + 1);
+    let name = view.item_name(c.item);
+    let here = |a: &&Act| view.annals.layer(&a.month) == Some(c.at);
+    let state = view.state(c.item, c.at);
+    // What it has, and what one of them took from it.
+    let mut fields: BTreeSet<NameId> = state.fields.iter().map(|f| f.name).collect();
+    for a in work.acts().skip(after).filter(here) {
+        each_turn(&a.what, &mut |item, t| {
+            fields.extend(view.name_id(&t.field).filter(|_| item == name));
+        });
+    }
+    let turned = |f: NameId| {
+        let n = work.act_of(c.item, c.at, Some(f)).filter(|n| *n >= after)?;
+        let now = state.get(f).map(|s| s.value);
+        let was = made_with(view, work, c, (n, f));
+        (was != now).then_some((n, (f, was, now)))
+    };
+    fields.into_iter().filter_map(turned).collect()
+}
+
+/// What the field `f` of the new thing `c` was before act `n` turned it: as that says itself, else
+/// as the act before it left it that says so, else as the thing it was made like has it.
+fn made_with(
+    view: &View<'_>,
+    work: &Work,
+    c: &Changed,
+    (n, f): (usize, NameId),
+) -> Option<ValueId> {
+    let (name, field) = (view.item_name(c.item), view.name(f));
+    let turn = |a: &Act| {
+        let mut found = None;
+        each_turn(&a.what, &mut |item, t| {
+            if item == name && t.field == field {
+                found = Some(t.clone());
+            }
+        });
+        found
+    };
+    if let Some(own) = work.act(n).and_then(turn) {
+        return view.value_id(&own.was?);
+    }
+    for m in (0..n).rev() {
+        let a = work
+            .act(m)
+            .filter(|a| view.annals.layer(&a.month) == Some(c.at));
+        let Some(a) = a else { continue };
+        if let Some(t) = turn(a) {
+            return view.value_id(&t.now?);
+        }
+        if let Some(like) = made_like(&a.what, name) {
+            let like = view.state(view.item(like?)?, c.at);
+            return Some(like.get(f)?.value);
+        }
+    }
+    None
+}
+
+/// The thing that `what` makes the one called `name` like, when it makes that; `Some(None)`, like
+/// none.
+fn made_like<'a>(what: &'a What, name: &str) -> Option<Option<&'a str>> {
+    match what {
+        What::Make { item, like, .. } if item == name => Some(like.as_deref()),
+        What::Several(all) => all.iter().find_map(|w| made_like(w, name)),
+        _ => None,
+    }
 }
 
 impl End {
@@ -368,24 +505,22 @@ impl Holds {
             _ => ends.split_off(same),
         };
         let ends = ends.into_iter().map(|(end, items)| {
-            let n = count(items.len(), "thing");
+            let n = count(items.len(), "entry");
             let words = match end {
-                End::Never => format!("{n} to the last month"),
-                End::Later(l) => format!("{n} until {}, which says something else", month(*l)),
+                End::Never => format!("{n} in all later months"),
+                End::Later(l) => format!("{n} until the next change in {}", month(*l)),
                 End::File(l) => {
                     let month = month(*l);
-                    format!("{n} until {month}, whose world on file has something else")
+                    format!("{n} until {month}, where the reference world has a different value")
                 }
                 End::Gone(l) => {
-                    let are = if items.len() == 1 {
-                        "it is"
-                    } else {
-                        "they are"
-                    };
-                    format!("{n} until {}, where {are} gone", month(*l))
+                    let are = if items.len() == 1 { "it's" } else { "they're" };
+                    format!("{n} until {}, when {are} removed", month(*l))
                 }
-                End::Same(l) => format!("{n} until {}, which says the same", month(*l)),
-                End::Own(l) => format!("{n} until {}, where the change ends", month(*l)),
+                End::Same(l) => {
+                    format!("{n} until {}, which already has the same value", month(*l))
+                }
+                End::Own(l) => format!("{n} until {}, when the change ends", month(*l)),
             };
             (words, items.clone())
         });
@@ -395,14 +530,17 @@ impl Holds {
             .map(|((first, _), (last, _))| {
                 let all = same.iter().flat_map(|(_, items)| items.iter());
                 let all: BTreeSet<ItemId> = all.copied().collect();
-                let n = count(all.len(), "thing");
+                let n = count(all.len(), "entry");
                 let [first, last] = [first, last].map(|e| month(e.at().unwrap_or(0)));
-                let words = format!("{n} until a later month says the same, {first} to {last}");
+                let words = format!(
+                    "{n} until a later month that already has the same value \
+                                     ({first} to {last})"
+                );
                 (words, all)
             });
         let carried = self.carried.iter().map(|(l, items)| {
-            let (n, month) = (count(items.len(), "thing"), month(*l));
-            let words = format!("{n} carried into {month}, whose files say the old again");
+            let (n, month) = (count(items.len(), "entry"), month(*l));
+            let words = format!("{n} also changed in {month}, which repeated the old value");
             (words, items.clone())
         });
         ends.chain(same).chain(carried).collect()

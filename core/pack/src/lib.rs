@@ -2,7 +2,7 @@
 //! keeps their ids, format versions and upgrades, and the conflicts between packs, each game's
 //! words supplied by its builder.
 //!
-//! **Depends on** `dereth-dat` (its errors and a land's portal overlay), `dereth-primitives` (the
+//! **Depends on** `dereth-dat` (its errors, a land's portal overlay and the iterations a month names), `dereth-primitives` (the
 //! overlay's record ids), `serde`, `toml` and `toml_edit`. **Used by** each world builder, which
 //! supplies its game's words for the format as a [`Dialect`]: Lyceum (`lyceum-foundry`) is one.
 //!
@@ -26,8 +26,11 @@
 //! world at any layer is the layers up to it folded, field by field, each field with its
 //! provenance ([`fold`]), and the fold lists what is wrong or worth knowing in each layer. A game
 //! whose rows are records of fields reads them from TOML tables as [`records`] says.
+//! A world can begin at a month of another, whose layers it reads where they are ([`begun`]).
+//! Programs that write into one world's folder take turns ([`turns`]).
 //! [`error`] is what any of that could not do.
 
+pub mod begun;
 pub mod conflict;
 pub mod dialect;
 pub mod error;
@@ -42,6 +45,7 @@ pub mod records;
 pub mod session;
 pub mod store;
 pub mod symbol;
+pub mod turns;
 pub mod world;
 
 pub use dialect::{Dialect, DEFAULT_GAME};

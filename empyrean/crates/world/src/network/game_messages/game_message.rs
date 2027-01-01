@@ -266,7 +266,7 @@ fn effect_in_world_files(files: EffectNumbering, msg: &mut GameMessage) -> bool 
     const NUMBER: std::ops::Range<usize> = 8..12;
     let in_files: fn(EffectNumbering, u32) -> Option<u32> = match msg.opcode {
         GameMessageOpcode::PlayEffect => EffectNumbering::script_in_files,
-        GameMessageOpcode::Sound => EffectNumbering::sound_in_files,
+        GameMessageOpcode::Sound => |files, n| Some(files.sound_in_files(n)),
         _ => return true,
     };
     let Some(number) = msg
@@ -300,7 +300,7 @@ pub fn enqueue_send_many(
 pub type SentMessage = (SessionId, GameMessageGroup, Vec<u8>);
 
 thread_local! {
-    /// Opt-in copy of every send on this thread, for tests: see [`start_capture`].
+    /// Opt-in copy of every send on this thread: see [`start_capture`].
     static CAPTURE: RefCell<Option<Vec<SentMessage>>> = const { RefCell::new(None) };
 }
 
@@ -318,9 +318,16 @@ fn send_bytes(w: &mut World, session: SessionId, group: GameMessageGroup, bytes:
     );
 }
 
-/// Starts (or restarts) capturing this thread's sends. Test support; not an ACE member.
+/// Starts (or restarts) capturing this thread's sends. For tests and tried conversations; not an
+/// ACE member.
 pub fn start_capture() {
     CAPTURE.with(|c| *c.borrow_mut() = Some(Vec::new()));
+}
+
+/// How many sends were captured since the capture was started or last drained.
+#[must_use]
+pub fn captured() -> usize {
+    CAPTURE.with(|c| c.borrow().as_ref().map_or(0, Vec::len))
 }
 
 /// Drains the capture started by [`start_capture`] (empty if none was started).

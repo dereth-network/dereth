@@ -55,6 +55,8 @@ struct Folder {
     writer: Option<OverlayWriter>,
     /// The scenery tiles painted since it was last written.
     pending_tiles: BTreeSet<(u16, u16)>,
+    /// The portal records changed since it was last written.
+    pending_records: BTreeSet<u32>,
     /// The spawns' stand-ins it holds.
     stand_ins: BTreeSet<u32>,
     /// Its portal container's writer, kept as the cell container's is.
@@ -91,6 +93,7 @@ impl Scratch {
             pending: BTreeSet::new(),
             writer: None,
             pending_tiles: BTreeSet::new(),
+            pending_records: BTreeSet::new(),
             stand_ins: BTreeSet::new(),
             portal_writer: None,
         };
@@ -124,6 +127,14 @@ impl Scratch {
     pub fn pend_tiles(&mut self, tiles: &BTreeSet<(u16, u16)>) {
         for f in &mut self.folders {
             f.pending_tiles.extend(tiles.iter().copied());
+        }
+    }
+
+    /// Have the portal records `ids` written with the next update: an edit that changed them
+    /// ([`crate::edit::Touched::clothing`]).
+    pub fn pend_records(&mut self, ids: &BTreeSet<u32>) {
+        for f in &mut self.folders {
+            f.pending_records.extend(ids);
         }
     }
 
@@ -171,6 +182,7 @@ impl Scratch {
         let dir = self.folders[which].dir.clone();
         let pending = std::mem::take(&mut self.folders[which].pending);
         let pending_tiles = std::mem::take(&mut self.folders[which].pending_tiles);
+        let pending_records = std::mem::take(&mut self.folders[which].pending_records);
         let mut written = Written {
             dir: dir.clone(),
             whole,
@@ -190,7 +202,7 @@ impl Scratch {
                 work: Work::Done(written),
             });
         }
-        if pending.is_empty() && pending_tiles.is_empty() {
+        if pending.is_empty() && pending_tiles.is_empty() && pending_records.is_empty() {
             return Ok(Writing {
                 which,
                 work: Work::Done(written),
@@ -229,40 +241,42 @@ impl Scratch {
                 0,
             )?,
         };
-        let portal = if pending_tiles.is_empty() && portal_puts.is_empty() {
-            None
-        } else {
-            let Some(file) = base.file(ModernDat::Portal) else {
-                return Err(Error::Dat("the files have no portal file".into()));
+        let portal =
+            if pending_tiles.is_empty() && pending_records.is_empty() && portal_puts.is_empty() {
+                None
+            } else {
+                let Some(file) = base.file(ModernDat::Portal) else {
+                    return Err(Error::Dat("the files have no portal file".into()));
+                };
+                let portal = session.compiled().records.get(&ModernDat::Portal);
+                let mut records = portal_puts;
+                records.extend(
+                    pending_tiles
+                        .iter()
+                        .filter_map(|t| {
+                            dereth_scenery::layer::tile_record(u32::from(t.0), u32::from(t.1))
+                        })
+                        .chain(pending_records)
+                        .map(|id| (id, portal.and_then(|r| r.get(&id)).cloned())),
+                );
+                let path = dir.join(container_name(ModernDat::Portal));
+                let w = match self.folders[which].portal_writer.take() {
+                    Some(w) => w,
+                    None => OverlayWriter::open_or_create(
+                        &path,
+                        file,
+                        ModernDat::Portal.file_name(),
+                        &session.world().key,
+                        0,
+                    )?,
+                };
+                Some(PortalPuts {
+                    w,
+                    path,
+                    records,
+                    revision: decompose::revision_over(file),
+                })
             };
-            let portal = session.compiled().records.get(&ModernDat::Portal);
-            let mut records = portal_puts;
-            records.extend(
-                pending_tiles
-                    .iter()
-                    .filter_map(|t| {
-                        dereth_scenery::layer::tile_record(u32::from(t.0), u32::from(t.1))
-                    })
-                    .map(|id| (id, portal.and_then(|r| r.get(&id)).cloned())),
-            );
-            let path = dir.join(container_name(ModernDat::Portal));
-            let w = match self.folders[which].portal_writer.take() {
-                Some(w) => w,
-                None => OverlayWriter::open_or_create(
-                    &path,
-                    file,
-                    ModernDat::Portal.file_name(),
-                    &session.world().key,
-                    0,
-                )?,
-            };
-            Some(PortalPuts {
-                w,
-                path,
-                records,
-                revision: decompose::revision_over(file),
-            })
-        };
         written.dir = dir;
         Ok(Writing {
             which,
@@ -376,7 +390,7 @@ struct Puts {
 }
 
 /// What a write puts in its folder's portal container: each scenery tile's record as the session
-/// compiles it, or none (the base's again), and each stand-in, or none for one no longer drawn.
+/// compiles it, or none (the base's again), each record changed likewise, and each stand-in, or none for one no longer drawn.
 struct PortalPuts {
     w: OverlayWriter,
     path: PathBuf,

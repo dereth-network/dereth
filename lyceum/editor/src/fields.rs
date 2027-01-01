@@ -2782,7 +2782,7 @@ pub fn plain_words(
                 .join(", ")
         }
         (Target::Attributes, _) => collections::attribute_words(doc, t),
-        (Target::Vitals, _) => collections::vital_words(doc, t),
+        (Target::Vitals, _) => collections::vital_words(doc, &super::sums::Sums::default(), t),
         (Target::Destination | Target::List(_), _) => String::new(),
     }
 }
@@ -2964,7 +2964,7 @@ impl EditorApp {
                 }
             });
         egui::CentralPanel::no_frame().show(ui, |ui| {
-            egui::ScrollArea::vertical()
+            let shown = egui::ScrollArea::vertical()
                 .id_salt(("weenie form", self.editor.page))
                 .auto_shrink(false)
                 .show(ui, |ui| {
@@ -2989,6 +2989,7 @@ impl EditorApp {
                             }
                         });
                 });
+            self.editor.page_view = Some(shown.inner_rect);
         });
     }
 
@@ -3129,6 +3130,7 @@ impl EditorApp {
             Drill::Skills => self.skills_editor(ui, w, doc, out),
             Drill::BodyParts => self.body_parts_editor(ui, w, doc, out),
             Drill::Emotes => {
+                self.talk_section(ui, w, doc, out);
                 self.emote_editor(ui, w, doc, out);
                 ui.add_space(8.0);
                 self.quests_section(ui, w, doc, true, out);

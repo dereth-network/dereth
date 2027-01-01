@@ -1,0 +1,145 @@
+//! A look of the world's own is seen as it is changed, before anything of it is saved.
+
+use egui::{vec2, Key, Modifiers};
+
+use crate::dressed::{choose, open, toy, world, GOLD, PLAIN, SEA};
+use crate::files::of;
+use crate::looks::{card, of_hue, points_of};
+use crate::own_models::blocks;
+use crate::own_textures::plain;
+use crate::small::{press, put, rest, Scratch, Window};
+
+const MOSS: [u8; 3] = [10, 220, 40];
+
+fn picture(w: &Window, of: &str) -> Vec<[u8; 4]> {
+    let at = w.find(&format!("Picture of {of}")).expect("it is seen");
+    points_of(w, at.shrink(8.0))
+}
+
+fn seen(w: &Window) -> Vec<[u8; 4]> {
+    picture(w, "Short Axe")
+}
+
+/// How light what is of the hue of the sea is, all together. The gray behind it is a little blue too,
+/// and isn't meant.
+fn light(points: &[[u8; 4]]) -> u64 {
+    let blue = points.iter().filter(|p| p[2] / 2 > p[0].max(p[1]));
+    blue.map(|p| u64::from(p[2])).sum()
+}
+
+fn dims(w: &mut Window) {
+    let words = w.find("Brightness").expect("its line");
+    let at = words.right_center() + vec2(60.0, 0.0);
+    w.drag(at, at - vec2(30.0, 0.0));
+    rest(w);
+}
+
+#[test]
+fn a_look_is_seen_in_its_colors_as_they_are_changed_and_after_the_window_was_closed() {
+    let s = Scratch::new();
+    let places = world(&s);
+    let mut w = open(&card(), &s, Some(places));
+    choose(&mut w, "thing 1");
+    press(&mut w, "Edit Look");
+    press(&mut w, "Make a Copy");
+    let gold = seen(&w);
+    assert!(of_hue(&gold, GOLD[0]) > 500 && of_hue(&gold, PLAIN) == 0);
+    press(&mut w, "Deep Sea");
+    let sea = seen(&w);
+    assert!(of_hue(&sea, SEA[0]) > 500 && of_hue(&sea, GOLD[0]) == 0);
+    w.close();
+    drop(w);
+    let mut w = open(&card(), &s, Some(of(&s, &toy())));
+    press(&mut w, "Deep Sea");
+    assert_eq!(light(&seen(&w)), light(&sea));
+    // The first change is seen as any other.
+    dims(&mut w);
+    let dim = light(&seen(&w));
+    assert!(dim < light(&sea) * 3 / 4, "{dim} of {}", light(&sea));
+}
+
+#[test]
+fn a_picture_of_ones_own_is_seen_on_the_part_it_is_laid_on() {
+    let s = Scratch::new();
+    let places = world(&s);
+    let mut w = open(&card(), &s, Some(places));
+    choose(&mut w, "thing 1");
+    press(&mut w, "Edit Look");
+    press(&mut w, "Make a Copy");
+    let before = of_hue(&seen(&w), GOLD[0]);
+    press(&mut w, "Import Texture…");
+    put(&mut w, "File", &plain(&s, "moss.png", (8, 8), MOSS));
+    press(&mut w, "Import");
+    let after = seen(&w);
+    assert!(of_hue(&after, MOSS) > 500, "{}", of_hue(&after, MOSS));
+    // The other part is as it was.
+    let gold = of_hue(&after, GOLD[0]);
+    assert!(gold > 500 && gold < before, "{gold} of {before}");
+    w.key_with(Modifiers::COMMAND, Key::Z);
+    rest(&mut w);
+    assert_eq!(of_hue(&seen(&w), MOSS), 0);
+}
+
+#[test]
+fn a_model_of_ones_own_is_seen_before_it_is_imported_and_on_the_thing_after() {
+    let s = Scratch::new();
+    let places = world(&s);
+    plain(&s, "moss.png", (8, 8), MOSS);
+    let file = blocks(&s, "block", &[("base", 0.5)], "moss.png");
+    let mut w = open(&card(), &s, Some(places));
+    choose(&mut w, "thing 1");
+    assert_eq!(of_hue(&seen(&w), MOSS), 0);
+    press(&mut w, "Import Model");
+    put(&mut w, "File", &file);
+    let tried = picture(&w, "Model");
+    assert!(of_hue(&tried, MOSS) > 500, "{}", of_hue(&tried, MOSS));
+    press(&mut w, "Import");
+    choose(&mut w, "thing 1");
+    let after = seen(&w);
+    assert!(of_hue(&after, MOSS) > 500, "{}", of_hue(&after, MOSS));
+    w.key_with(Modifiers::COMMAND, Key::Z);
+    rest(&mut w);
+    assert_eq!(of_hue(&seen(&w), MOSS), 0);
+}
+
+#[test]
+fn the_parts_of_a_model_are_seen_on_the_body_as_each_is_said() {
+    let s = Scratch::new();
+    let places = world(&s);
+    plain(&s, "moss.png", (8, 8), MOSS);
+    let nodes = [("part_01", 3.5), ("Cuirass", 0.5)];
+    let file = blocks(&s, "plate", &nodes, "moss.png");
+    let mut w = open(&card(), &s, Some(places));
+    choose(&mut w, "thing 1");
+    press(&mut w, "Edit Look");
+    press(&mut w, "Make a Copy");
+    press(&mut w, "Import Model…");
+    put(&mut w, "File", &file);
+    let one = picture(&w, "Model");
+    let (moss, gold) = (of_hue(&one, MOSS), of_hue(&one, GOLD[0]));
+    assert!(moss > 500 && gold > 100, "{moss} and {gold}");
+    press(&mut w, "Cuirass");
+    press(&mut w, "Part 0");
+    let both = picture(&w, "Model");
+    assert_eq!(of_hue(&both, GOLD[0]), 0);
+    press(&mut w, "Import");
+    let after = seen(&w);
+    assert!(of_hue(&after, MOSS) > 500 && of_hue(&after, GOLD[0]) == 0);
+}
+
+#[test]
+fn there_is_no_picture_of_a_model_with_more_parts_than_the_body() {
+    let s = Scratch::new();
+    let places = world(&s);
+    plain(&s, "moss.png", (8, 8), MOSS);
+    let nodes = [("one", 0.5), ("two", 1.5), ("three", 2.5)];
+    let many = blocks(&s, "many", &nodes, "moss.png");
+    let mut w = open(&card(), &s, Some(places));
+    choose(&mut w, "thing 1");
+    press(&mut w, "Edit Look");
+    press(&mut w, "Make a Copy");
+    press(&mut w, "Import Model…");
+    put(&mut w, "File", &many);
+    let has = |of: &str| w.find(&format!("Picture of {of}")).is_some();
+    assert!(!has("Model") && has("Short Axe"));
+}

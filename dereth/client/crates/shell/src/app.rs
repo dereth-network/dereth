@@ -174,6 +174,11 @@ impl<H: Host> App<H> {
         self.core.run(&mut self.shell)
     }
 
+    /// The main loop as [`Self::run`] runs it, left as Exit Game leaves it once `over` says so.
+    pub fn run_until(&mut self, over: impl Fn() -> bool) -> u64 {
+        self.core.run_until(&mut self.shell, over)
+    }
+
     /// The main loop as [`Self::run`] runs it, calling `at` once, after the frame in which the
     /// character has been in the world `secs` seconds: a scripted run's moment to look at the
     /// world before `--linger` logs it off.

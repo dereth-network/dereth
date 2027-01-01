@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::draft::View;
-use crate::faults::{Fault, Wrong};
+use crate::faults::{no_model, unfinished, ungiven, Fault, Wrong};
 use crate::refs::Refs;
 use crate::run::Read;
 use crate::tell::{called, count_of, number};
@@ -31,7 +31,12 @@ pub fn gathered(view: &View<'_>, all: Vec<Fault>) -> Vec<Vec<Fault>> {
     }
     let mut by: BTreeMap<_, Vec<Fault>> = BTreeMap::new();
     for f in alike.into_iter().flatten() {
-        let key = (view.kind_of(f.item), f.field, way(&f.wrong));
+        // Of what may be lacking each is told by itself.
+        let lacks = match f.wrong {
+            Wrong::Unfinished { need } => need,
+            _ => 0,
+        };
+        let key = (view.kind_of(f.item), f.field, way(&f.wrong), lacks);
         by.entry(key).or_default().push(f);
     }
     let mut out: Vec<Vec<Fault>> = by.into_values().collect();
@@ -56,12 +61,15 @@ pub fn said(view: &View<'_>, refs: &Refs, words: &Words, all: &[Fault]) -> (Stri
         let layers = &view.annals.layers;
         first.months.said(layers.len(), |l| month(&layers[l]))
     } else {
-        "each from a month of its own on".to_owned()
+        "starting in different months".to_owned()
     };
-    if all
-        .iter()
-        .all(|f| (f.field, &f.wrong) == (first.field, &first.wrong))
-    {
+    // What is wrong with each of several by itself is said of them all.
+    let each = all.len() > 1 && {
+        use Wrong::{NoModel, Unfinished, Ungiven};
+        matches!(first.wrong, Ungiven | NoModel | Unfinished { .. })
+    };
+    let alike = |f: &Fault| (f.field, &f.wrong) == (first.field, &first.wrong);
+    if !each && all.iter().all(alike) {
         return (format!("{who}: {}", first.say(view, refs, words)), when);
     }
     let field = first
@@ -70,19 +78,27 @@ pub fn said(view: &View<'_>, refs: &Refs, words: &Words, all: &[Fault]) -> (Stri
     let field = field.unwrap_or_else(|| "it".to_owned());
     let what: BTreeSet<&Wrong> = all.iter().map(|f| &f.wrong).collect();
     let things = match what.len() {
-        1 => "a thing that isn't".to_owned(),
-        n => format!("{} things that aren't", number(n)),
+        1 => "missing content".to_owned(),
+        n => format!("{} missing entries", number(n)),
     };
     let what = match first.wrong {
-        Wrong::NotThere { .. } => format!("{field} names {things} there then"),
-        Wrong::NotInGame { .. } => format!("{field} says what the game hasn't got then"),
+        Wrong::NotThere { .. } => format!("{field} refers to {things}"),
+        Wrong::NotInGame { .. } => format!(
+            "{field} is set to something that isn't in the game at \
+                                            that time"
+        ),
         Wrong::NotInFiles { .. } => {
-            format!("{field} says what the client's files haven't got then")
+            format!("{field} is set to something that isn't in the DAT files at that time")
         }
-        Wrong::Apart { .. } => format!("{field} links to things in another landblock"),
-        Wrong::Misnamed { .. } => format!("{field} doesn't say what they are called after"),
-        Wrong::Twice { .. } => "another of the same stands on the same spot".to_owned(),
-        Wrong::Ungiven => "nothing gives, sells, drops, makes or places them".to_owned(),
+        Wrong::Apart { .. } => format!("{field} links to other landblocks"),
+        Wrong::Misnamed { .. } => format!(
+            "{field} doesn't match the name of the content it \
+                                           belongs to"
+        ),
+        Wrong::Twice { .. } => "duplicates at the same position".to_owned(),
+        Wrong::Ungiven => ungiven(&view.annals.schema, kind, true).to_owned(),
+        Wrong::NoModel => no_model(view, words, (kind, at), true),
+        Wrong::Unfinished { need } => unfinished(view, words, (kind, at), need, true),
     };
     (format!("{who}: {what}"), when)
 }
@@ -97,5 +113,7 @@ const fn way(wrong: &Wrong) -> u8 {
         Wrong::Twice { .. } => 4,
         Wrong::Ungiven => 5,
         Wrong::NotInFiles { .. } => 6,
+        Wrong::NoModel => 7,
+        Wrong::Unfinished { .. } => 8,
     }
 }

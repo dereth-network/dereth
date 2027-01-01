@@ -93,8 +93,7 @@ fn a_later_sound_number_goes_out_as_the_1999_row_with_the_same_waves() {
         Sound::ItemManaDepleted,
     ] {
         let (a, b) = (table(then, PLAYER), table(&later, PLAYER));
-        let files = EffectNumbering::EARLIER.sound_in_files(sound.0);
-        let raw = files.and_then(|n| row(&a, n));
+        let raw = row(&a, EffectNumbering::EARLIER.sound_in_files(sound.0));
         assert!(raw.is_some(), "{:x} has a 1999 row", sound.0);
         assert_eq!(raw, row(&b, sound.0), "{:x}", sound.0);
         assert!(
@@ -117,8 +116,7 @@ fn a_later_sound_number_goes_out_as_the_1999_row_with_the_same_waves() {
             Sound::LockSuccess,
             Sound::OpenFailDueToLock,
         ] {
-            let files = EffectNumbering::EARLIER.sound_in_files(sound.0);
-            if let Some(waves) = files.and_then(|n| row(&a, n)) {
+            if let Some(waves) = row(&a, EffectNumbering::EARLIER.sound_in_files(sound.0)) {
                 locks += 1;
                 assert_eq!(Some(waves), row(&b, sound.0), "{id:x} {:x}", sound.0);
             }

@@ -27,6 +27,8 @@
 //!   brought into an account here, when the operator allows it.
 //! - [`treasure`]: `import-treasure` and `roll-treasure`, new names: a world builder's loot tables
 //!   imported into the running world, and one drawn without anything made in it.
+//! - [`conversation`]: `try-conversation`, a new name: what a character says and does to a player,
+//!   tried in a world of its own.
 //! - [`command_table`]: no command of its own: ACE's rows that are left out of the table, and
 //!   those given a description, usage, flags or parameter count of our own.
 //!
@@ -38,6 +40,7 @@
 
 pub mod character_file;
 pub mod command_table;
+pub mod conversation;
 pub mod dn;
 pub mod help_commands;
 pub mod playtest_character;
@@ -63,5 +66,6 @@ pub fn command_handlers() -> Vec<CommandHandlerInfo> {
     all.extend(reset_property::command_handlers());
     all.extend(character_file::command_handlers());
     all.extend(treasure::command_handlers());
+    all.extend(conversation::command_handlers());
     all
 }

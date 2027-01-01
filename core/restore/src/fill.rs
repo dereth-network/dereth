@@ -24,11 +24,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dereth_assets::{Decode as _, EnvCell, GfxObj, Setup, Surface, SurfaceTexture};
-use dereth_dat::overlay::{base_iterations, record_hash};
-use dereth_dat::{ContainerEra, DatError, DatFile};
+use dereth_dat::overlay::record_hash;
+use dereth_dat::{ContainerEra, DatError};
 use dereth_primitives::DataId;
 
-use crate::{is_info, land_of, Composer, Held};
+use crate::{is_info, land_of, Capture, Composer, Held};
 
 /// The first room of a landblock, by the low half of its id.
 const FIRST_ROOM: u32 = 0x100;
@@ -191,7 +191,7 @@ fn of_room(era: ContainerEra, id: DataId, bytes: &[u8]) -> Vec<(DataId, DataId)>
 
 /// The files a gap can be filled from, the base last, each with its iteration.
 struct Sources<'a, 'n> {
-    files: Vec<(Option<&'n str>, &'a DatFile, u32)>,
+    files: Vec<(Option<&'n str>, &'a dyn Capture, u32)>,
     /// The hash of each file's info for a block, read as asked for.
     infos: BTreeMap<(usize, u32), Option<[u8; 32]>>,
 }
@@ -206,7 +206,7 @@ impl<'a> Sources<'a, '_> {
     ) -> Result<Option<(usize, bool)>, DatError> {
         let mut best = None;
         for (at, (_, f, file_iteration)) in self.files.iter().enumerate() {
-            let Some(entry) = f.base_entry(id) else {
+            let Some(entry) = f.entry(id) else {
                 continue;
             };
             let other = match info {
@@ -216,8 +216,8 @@ impl<'a> Sources<'a, '_> {
                         Some(h) => *h,
                         None => {
                             let block_info = DataId(block);
-                            let h = match f.base_entry(block_info) {
-                                Some(_) => Some(record_hash(&f.read(block_info)?)),
+                            let h = match f.entry(block_info) {
+                                Some(_) => Some(f.hash(block_info)?),
                                 None => None,
                             };
                             self.infos.insert((at, block), h);
@@ -245,19 +245,19 @@ impl<'a> Composer<'a> {
     /// A record that will not read.
     pub fn fill(
         &mut self,
-        files: &[(&str, &'a DatFile)],
+        files: &[(&str, &'a dyn Capture)],
         named: &[(DataId, DataId)],
     ) -> Result<Fill, DatError> {
         let first = self.files.len();
         for (_, f) in files {
-            self.add_file(f);
+            self.add_file(*f);
         }
         let mut sources = Sources {
             files: files
                 .iter()
                 .map(|&(name, f)| (Some(name), f))
-                .chain([(None, self.base)])
-                .map(|(name, f)| (name, f, base_iterations(f).into_iter().max().unwrap_or(0)))
+                .chain([(None, self.base as &dyn Capture)])
+                .map(|(name, f)| (name, f, f.iteration()))
                 .collect(),
             infos: BTreeMap::new(),
         };

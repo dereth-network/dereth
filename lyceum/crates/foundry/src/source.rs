@@ -139,8 +139,12 @@ use toml::Spanned;
 
 use dereth_pack::provenance::{Provenance, Rows};
 
+use dereth_artwork::records::{self, id_of, parse_toml, record_ref};
+
+pub use dereth_artwork::records::{Located, NewRecord, PixelFormat, RecordRef, Target};
+
 use crate::error::{Error, Loc};
-use crate::symbol::{self, Kind};
+use crate::symbol;
 
 /// A pack, read.
 #[derive(Clone, Debug)]
@@ -176,117 +180,6 @@ impl Pack {
     pub fn provenance(&self, at: &Loc) -> &Provenance {
         let edits = self.edits.iter().find(|e| e.file == at.file);
         edits.map_or_else(|| self.provenance.of(at), |e| e.provenance.of(at))
-    }
-}
-
-/// Something read from a source, and where.
-#[derive(Clone, Debug)]
-pub struct Located<T> {
-    pub at: Loc,
-    pub item: T,
-}
-
-/// Where a new record goes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Target {
-    /// A new id, numbered for the world: the record's full symbol.
-    New(String),
-    /// An id the base holds, written over.
-    Replace(DataId),
-}
-
-/// A record a record names: an id, or a symbol (in full).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RecordRef {
-    Id(DataId),
-    Symbol(String),
-}
-
-/// A picture record's pixel format.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PixelFormat {
-    /// Four bytes a pixel, blue, green, red, alpha (`D3DFMT_A8R8G8B8`).
-    A8R8G8B8,
-    /// Three bytes a pixel, blue, green, red (`D3DFMT_R8G8B8`).
-    R8G8B8,
-}
-
-impl PixelFormat {
-    /// The format's id in the record.
-    #[must_use]
-    pub const fn id(self) -> u32 {
-        match self {
-            Self::A8R8G8B8 => 21,
-            Self::R8G8B8 => 20,
-        }
-    }
-}
-
-/// A new record, as its source describes it.
-#[derive(Clone, Debug, PartialEq)]
-pub enum NewRecord {
-    Geometry {
-        target: Target,
-        record: Box<crate::model_import::Record>,
-    },
-    RenderSurface {
-        target: Target,
-        /// The picture's path.
-        picture: PathBuf,
-        format: PixelFormat,
-        category: u32,
-    },
-    SurfaceTexture {
-        target: Target,
-        levels: Vec<RecordRef>,
-        category: u32,
-    },
-    Surface {
-        target: Target,
-        surface_type: u32,
-        texture: Option<RecordRef>,
-        palette: Option<RecordRef>,
-        color: Option<u32>,
-        translucency: f32,
-        luminosity: f32,
-        diffuse: f32,
-    },
-}
-
-impl NewRecord {
-    #[must_use]
-    pub fn kind(&self) -> Kind {
-        match self {
-            Self::Geometry { record, .. } => record.kind(),
-            Self::RenderSurface { .. } => Kind::RenderSurface,
-            Self::SurfaceTexture { .. } => Kind::SurfaceTexture,
-            Self::Surface { .. } => Kind::Surface,
-        }
-    }
-
-    #[must_use]
-    pub fn target(&self) -> &Target {
-        match self {
-            Self::Geometry { target, .. }
-            | Self::RenderSurface { target, .. }
-            | Self::SurfaceTexture { target, .. }
-            | Self::Surface { target, .. } => target,
-        }
-    }
-
-    /// The records this one names, with the kind each must be.
-    #[must_use]
-    pub fn references(&self) -> Vec<(Kind, &RecordRef)> {
-        match self {
-            Self::Geometry { record, .. } => record.references(),
-            Self::RenderSurface { .. } => Vec::new(),
-            Self::SurfaceTexture { levels, .. } => {
-                levels.iter().map(|l| (Kind::RenderSurface, l)).collect()
-            }
-            Self::Surface { texture, .. } => {
-                texture.iter().map(|t| (Kind::SurfaceTexture, t)).collect()
-            }
-        }
     }
 }
 
@@ -670,15 +563,21 @@ impl SqlFile {
 #[serde(deny_unknown_fields)]
 struct RecordsFile {
     #[serde(default)]
-    piece: Vec<Spanned<PieceRow>>,
+    piece: Vec<Spanned<records::PieceRow>>,
     #[serde(default)]
-    model: Vec<Spanned<ModelRow>>,
+    model: Vec<Spanned<records::ModelRow>>,
     #[serde(default, rename = "render-surface")]
-    render_surface: Vec<Spanned<RenderSurfaceRow>>,
+    render_surface: Vec<Spanned<records::RenderSurfaceRow>>,
     #[serde(default, rename = "surface-texture")]
-    surface_texture: Vec<Spanned<SurfaceTextureRow>>,
+    surface_texture: Vec<Spanned<records::SurfaceTextureRow>>,
     #[serde(default)]
-    surface: Vec<Spanned<SurfaceRow>>,
+    surface: Vec<Spanned<records::SurfaceRow>>,
+    #[serde(default)]
+    palette: Vec<Spanned<records::PaletteRow>>,
+    #[serde(default, rename = "palette-set")]
+    palette_set: Vec<Spanned<records::PaletteSetRow>>,
+    #[serde(default)]
+    clothing: Vec<Spanned<records::ClothingRow>>,
     #[serde(default, rename = "ac2-kit")]
     ac2_kit: Vec<Spanned<Ac2KitRow>>,
     #[serde(default)]
@@ -707,74 +606,6 @@ struct RecordsFile {
 #[serde(deny_unknown_fields)]
 struct Ac2KitRow {
     kit: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PieceRow {
-    name: String,
-    file: String,
-    /// Where the row came from; left out, a person wrote it.
-    #[serde(default)]
-    prov: Option<Provenance>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ModelRow {
-    name: String,
-    replace: Option<u32>,
-    file: String,
-    #[serde(default)]
-    collision: crate::model_import::Collision,
-    #[serde(default)]
-    distances: Vec<f32>,
-    /// Where the row came from; left out, a person wrote it.
-    #[serde(default)]
-    prov: Option<Provenance>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RenderSurfaceRow {
-    name: Option<String>,
-    replace: Option<i64>,
-    picture: String,
-    format: Option<String>,
-    category: Option<u32>,
-    /// Where the row came from; left out, a person wrote it.
-    #[serde(default)]
-    prov: Option<Provenance>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SurfaceTextureRow {
-    name: Option<String>,
-    replace: Option<i64>,
-    levels: Vec<toml::Value>,
-    category: Option<u32>,
-    /// Where the row came from; left out, a person wrote it.
-    #[serde(default)]
-    prov: Option<Provenance>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SurfaceRow {
-    name: Option<String>,
-    replace: Option<i64>,
-    #[serde(rename = "type")]
-    surface_type: Option<u32>,
-    texture: Option<toml::Value>,
-    palette: Option<toml::Value>,
-    color: Option<i64>,
-    translucency: Option<f32>,
-    luminosity: Option<f32>,
-    diffuse: Option<f32>,
-    /// Where the row came from; left out, a person wrote it.
-    #[serde(default)]
-    prov: Option<Provenance>,
 }
 
 #[derive(Deserialize)]
@@ -1030,15 +861,6 @@ fn read_text(path: &Path) -> Result<String, Error> {
     std::fs::read_to_string(path).map_err(|e| Error::io(path, e))
 }
 
-fn parse_toml<T: serde::de::DeserializeOwned>(path: &Path, text: &str) -> Result<T, Error> {
-    toml::from_str(text).map_err(|e| {
-        let at = e
-            .span()
-            .map_or_else(|| Loc::new(path, 0), |s| Loc::at(path, text, s.start));
-        Error::source(&at, e.message().to_owned())
-    })
-}
-
 /// The files directly in `dir` whose extension is `ext`, sorted by name; none when `dir` is not
 /// there.
 fn files_in(dir: &Path, ext: &str) -> Result<Vec<PathBuf>, Error> {
@@ -1090,42 +912,19 @@ fn sql_files(dir: &Path) -> Result<Vec<(PathBuf, PathBuf)>, Error> {
     Ok(out.into_iter().map(|(_, rel, p)| (rel, p)).collect())
 }
 
-/// An id written as a TOML integer, which holds the whole `u32` range.
-fn id_of(at: &Loc, v: i64, what: &str) -> Result<DataId, Error> {
-    u32::try_from(v)
-        .map(DataId)
-        .map_err(|_| Error::source(at, format!("{what} {v:#x} is not a data id")))
-}
-
-fn record_ref(at: &Loc, pack: &str, v: &toml::Value) -> Result<RecordRef, Error> {
-    match v {
-        toml::Value::Integer(i) => Ok(RecordRef::Id(id_of(at, *i, "the record")?)),
-        toml::Value::String(s) => symbol::qualify(pack, s)
-            .map(RecordRef::Symbol)
-            .map_err(|why| Error::source(at, why)),
-        _ => Err(Error::source(at, "a record is named by a symbol or an id")),
-    }
-}
-
-/// The file of `pack` that a row names.
-fn own_file(pack: &Pack, at: &Loc, name: &str) -> Result<PathBuf, Error> {
-    if dereth_pack::symbol::leads_out(name) {
-        let why = format!("{name} isn't in the pack: copy the file there, and name it from there");
-        return Err(Error::source(at, why));
-    }
-    Ok(pack.dir.join(name))
-}
-
-fn target(at: &Loc, pack: &str, name: Option<&str>, replace: Option<i64>) -> Result<Target, Error> {
-    match (name, replace) {
-        (Some(n), None) => symbol::qualify(pack, n)
-            .map(Target::New)
-            .map_err(|why| Error::source(at, why)),
-        (None, Some(id)) => Ok(Target::Replace(id_of(at, id, "replace")?)),
-        _ => Err(Error::source(
-            at,
-            "a new record has a name or a replace, and not both",
-        )),
+impl RecordsFile {
+    /// Its rows of the client's records.
+    fn rows(&self) -> records::RecordRows<'_> {
+        records::RecordRows {
+            piece: &self.piece,
+            model: &self.model,
+            render_surface: &self.render_surface,
+            surface_texture: &self.surface_texture,
+            surface: &self.surface,
+            palette: &self.palette,
+            palette_set: &self.palette_set,
+            clothing: &self.clothing,
+        }
     }
 }
 
@@ -1168,18 +967,24 @@ fn table_rows_of(file: &RecordsFile) -> Vec<(usize, crate::tables::TableRow)> {
     table_rows
 }
 
-/// The rows of the game's tables in `text`, records file `path`, which holds nothing else: what
-/// the world builder's table tabs write.
+/// The kinds of row of a pack's own clothing a records file may hold ([`crate::clothing`]).
+pub const CLOTHING_KINDS: [&str; 3] = ["palette", "palette-set", "clothing"];
+
+/// The rows of the game's tables in `text`, records file `path`, which holds those and rows of
+/// the pack's clothing ([`clothing_rows`]) and nothing else: what the world builder's tabs write.
 ///
 /// # Errors
-/// Text that isn't a records file, or one holding anything but the tables' rows.
+/// Text that isn't a records file, or one holding any other row.
 pub fn table_rows(path: &Path, text: &str) -> Result<Vec<Located<crate::tables::TableRow>>, Error> {
     let all: toml::Table =
         toml::from_str(text).map_err(|e| Error::source(&Loc::new(path, 0), e.to_string()))?;
-    if let Some(k) = all.keys().find(|k| !TABLE_KINDS.contains(&k.as_str())) {
+    if let Some(k) = all
+        .keys()
+        .find(|k| !TABLE_KINDS.contains(&k.as_str()) && !CLOTHING_KINDS.contains(&k.as_str()))
+    {
         return Err(Error::source(
             &Loc::new(path, 0),
-            format!("[[{k}]] is not a row of the game's tables: the table tabs write a file of their rows only"),
+            format!("[[{k}]] is not a row of the game's tables or of clothing: the tabs write a file of their rows only"),
         ));
     }
     let file: RecordsFile = parse_toml(path, text)?;
@@ -1192,6 +997,22 @@ pub fn table_rows(path: &Path, text: &str) -> Result<Vec<Located<crate::tables::
         .collect())
 }
 
+/// The palettes, palette sets and clothing tables in `text`, records file `path` of pack `pack`, in
+/// the file's order.
+///
+/// # Errors
+/// Text that isn't a records file, or a row that can't be read.
+pub fn clothing_rows(
+    pack: &str,
+    path: &Path,
+    text: &str,
+) -> Result<Vec<Located<NewRecord>>, Error> {
+    let file: RecordsFile = parse_toml(path, text)?;
+    let mut out = records::read_clothing(&file.rows(), pack, (path, text), &mut Rows::default())?;
+    out.sort_by_key(|(start, _)| *start);
+    Ok(out.into_iter().map(|(_, r)| r).collect())
+}
+
 fn read_records(
     pack: &Pack,
     path: &Path,
@@ -1201,7 +1022,6 @@ fn read_records(
 ) -> Result<Vec<Located<NewRecord>>, Error> {
     let text = read_text(path)?;
     let file: RecordsFile = parse_toml(path, &text)?;
-    let mut out: Vec<(usize, Located<NewRecord>)> = Vec::new();
     let loc = |start: usize| Loc::at(path, &text, start);
     for (start, item) in table_rows_of(&file) {
         let at = loc(start);
@@ -1221,127 +1041,13 @@ fn read_records(
         })?;
         kits.push(Located { at, item });
     }
-    for row in &file.piece {
-        let at = loc(row.span().start);
-        rows.note(&at, row.get_ref().prov.as_ref());
-        let r = row.get_ref();
-        let name = symbol::qualify(&pack.name, &r.name).map_err(|s| Error::source(&at, s))?;
-        for record in crate::model_import::piece::records(
-            &pack.dir,
-            &own_file(pack, &at, &r.file)?,
-            &at,
-            &name,
-        )? {
-            out.push((row.span().start, record));
-        }
-    }
-    for row in &file.model {
-        let at = loc(row.span().start);
-        rows.note(&at, row.get_ref().prov.as_ref());
-        let r = row.get_ref();
-        let name = symbol::qualify(&pack.name, &r.name).map_err(|s| Error::source(&at, s))?;
-        for record in crate::model_import::records(
-            &pack.dir,
-            &own_file(pack, &at, &r.file)?,
-            &at,
-            &name,
-            r.replace.map(DataId),
-            r.collision,
-            &r.distances,
-        )? {
-            out.push((row.span().start, record));
-        }
-    }
-    for row in &file.render_surface {
-        let at = loc(row.span().start);
-        rows.note(&at, row.get_ref().prov.as_ref());
-        let r = row.get_ref();
-        let format = match r.format.as_deref() {
-            None | Some("a8r8g8b8") => PixelFormat::A8R8G8B8,
-            Some("r8g8b8") => PixelFormat::R8G8B8,
-            Some(other) => {
-                return Err(Error::source(
-                    &at,
-                    format!("{other:?} is not a format: a8r8g8b8 or r8g8b8"),
-                ))
-            }
-        };
-        let item = NewRecord::RenderSurface {
-            target: target(&at, &pack.name, r.name.as_deref(), r.replace)?,
-            picture: own_file(pack, &at, &r.picture)?,
-            format,
-            category: r.category.unwrap_or(4),
-        };
-        out.push((row.span().start, Located { at, item }));
-    }
-    for row in &file.surface_texture {
-        let at = loc(row.span().start);
-        rows.note(&at, row.get_ref().prov.as_ref());
-        let r = row.get_ref();
-        if r.levels.is_empty() {
-            return Err(Error::source(
-                &at,
-                "a surface texture has at least one level",
-            ));
-        }
-        let levels = r
-            .levels
-            .iter()
-            .map(|v| record_ref(&at, &pack.name, v))
-            .collect::<Result<_, _>>()?;
-        let item = NewRecord::SurfaceTexture {
-            target: target(&at, &pack.name, r.name.as_deref(), r.replace)?,
-            levels,
-            category: r.category.unwrap_or(0),
-        };
-        out.push((row.span().start, Located { at, item }));
-    }
-    for row in &file.surface {
-        let at = loc(row.span().start);
-        rows.note(&at, row.get_ref().prov.as_ref());
-        let r = row.get_ref();
-        let surface_type = r.surface_type.unwrap_or(2);
-        let textured = surface_type & 6 != 0;
-        let texture = r
-            .texture
-            .as_ref()
-            .map(|v| record_ref(&at, &pack.name, v))
-            .transpose()?;
-        let palette = r
-            .palette
-            .as_ref()
-            .map(|v| record_ref(&at, &pack.name, v))
-            .transpose()?;
-        if textured != texture.is_some() {
-            return Err(Error::source(
-                &at,
-                "a surface whose type lays a texture (bits 2 or 4) names its texture, and one that \
-                 does not names none",
-            ));
-        }
-        if !textured && palette.is_some() {
-            return Err(Error::source(&at, "a colour surface has no palette"));
-        }
-        let color = r
-            .color
-            .map(|c| u32::try_from(c).map_err(|_| Error::source(&at, "a colour is 0xAARRGGBB")))
-            .transpose()?;
-        let item = NewRecord::Surface {
-            target: target(&at, &pack.name, r.name.as_deref(), r.replace)?,
-            surface_type,
-            texture,
-            palette,
-            color: if textured {
-                None
-            } else {
-                Some(color.unwrap_or(0))
-            },
-            translucency: r.translucency.unwrap_or(0.0),
-            luminosity: r.luminosity.unwrap_or(0.0),
-            diffuse: r.diffuse.unwrap_or(1.0),
-        };
-        out.push((row.span().start, Located { at, item }));
-    }
+    let mut out = records::read(
+        &file.rows(),
+        &pack.name,
+        (&pack.dir, &dereth_artwork::make::DiskResources),
+        (path, &text),
+        rows,
+    )?;
     out.sort_by_key(|(start, _)| *start);
     Ok(out.into_iter().map(|(_, r)| r).collect())
 }

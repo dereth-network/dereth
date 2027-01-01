@@ -6,7 +6,10 @@
 //! the application menu), opens the start screen: the recent worlds, "Open a world…", "New world
 //! from the sample", and the client folder the worlds are drawn over, each chosen in a folder
 //! picker of its own. Choosing a world starts the editor again on it, with that client folder, and
-//! the start screen ends: one run opens one window.
+//! the start screen ends: one run opens one window. A world of months opens at them
+//! (`lyceum-editor --months`), which takes no client folder. One on a land of its own opens as
+//! any other world. Below them are the files that someone sent, changes to such a world and answers;
+//! one opens over the world it was made for (`--open`).
 //!
 //! `--list-recent` prints what the start screen would show and opens no window, which is how a
 //! build without a display checks it.
@@ -14,8 +17,12 @@
 use std::path::{Path, PathBuf};
 
 use dereth_desktop::Product as _;
+use dereth_pack::land;
+use lyceum_annals::{parcel, repository, Answer, Change};
+use lyceum_desk::{arrivals, Arrival};
 use lyceum_editor::text::{Table, Text};
 use lyceum_editor::Lyceum;
+use lyceum_foundry::repo_world::is_repository;
 
 /// What `lyceum-editor --version` prints: the version, and the commit and target a release build
 /// was made from (`unknown` in a build that did not say).
@@ -67,6 +74,9 @@ pub const RECENT_FILE: &str = "recent-worlds.toml";
 
 /// How many recent worlds are kept.
 const RECENT_KEPT: usize = 10;
+
+/// How many files that someone sent are shown, the newest.
+const SENT_SHOWN: usize = 5;
 
 /// The worlds opened last, newest first, and the client folder they were drawn over.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -129,14 +139,16 @@ impl Recent {
             .unwrap_or_default()
     }
 
-    /// `world`, opened over `dats`, as the newest, once.
-    pub fn remember(&mut self, world: &Path, dats: &Path) {
+    /// `world`, opened over `dats` when it was over any, as the newest, once.
+    pub fn remember(&mut self, world: &Path, dats: Option<&Path>) {
         let world = plain_path(&std::path::absolute(world).unwrap_or_else(|_| world.to_path_buf()));
         let same = identity(&world);
         self.worlds.retain(|w| identity(w) != same);
         self.worlds.insert(0, world);
         self.worlds.truncate(RECENT_KEPT);
-        self.dats = Some(std::path::absolute(dats).unwrap_or_else(|_| dats.to_path_buf()));
+        if let Some(dats) = dats {
+            self.dats = Some(std::path::absolute(dats).unwrap_or_else(|_| dats.to_path_buf()));
+        }
     }
 
     /// The recent worlds that are still there.
@@ -171,9 +183,9 @@ fn identity(path: &Path) -> PathBuf {
         .map_or_else(|_| plain_path(path), |p| plain_path(&p))
 }
 
-/// Keep `world`, opened over the client folder `dats`, as the newest recent world. A file that
-/// will not write is said in the log, and the world opens all the same.
-pub fn remember(world: &Path, dats: &Path) {
+/// Keep `world`, opened over the client folder `dats` when it was over one, as the newest recent
+/// world. A file that will not write is said in the log, and the world opens all the same.
+pub fn remember(world: &Path, dats: Option<&Path>) {
     let Some(dir) = settings_dir() else {
         return;
     };
@@ -184,6 +196,19 @@ pub fn remember(world: &Path, dats: &Path) {
     if let Err(e) = std::fs::write(&file, recent.text()) {
         tracing::warn!("{}: {e}", file.display());
     }
+}
+
+/// The folders of data files the editor knows of: the one worlds were last opened over, and the one
+/// the client would find.
+pub fn data_folders() -> Vec<PathBuf> {
+    let last = settings_dir().and_then(|s| Recent::load(&s.join(RECENT_FILE)).dats);
+    still_there([last, Some(dereth_client_runtime::config::default_dat_dir())])
+}
+
+/// Those of `folders` that are still there: one that was moved since is nobody's to miss.
+fn still_there(folders: [Option<PathBuf>; 2]) -> Vec<PathBuf> {
+    let folders = folders.into_iter().flatten();
+    folders.filter(|d| d.is_dir()).collect()
 }
 
 /// Whether `dir` holds the client's files.
@@ -345,6 +370,10 @@ pub enum Note {
     Taken(String),
     NoClientHere,
     ChooseClient,
+    /// The world that the file called so is for isn't known.
+    SentFor(String),
+    /// The file called so can't be opened, and why.
+    SentBad(String, String),
     Failed(String),
 }
 
@@ -358,6 +387,8 @@ impl Note {
             Self::Taken(n) => t.fill("start.taken", &[("name", n)]),
             Self::NoClientHere => t.get("start.no_client_here").to_owned(),
             Self::ChooseClient => t.get("start.choose_client").to_owned(),
+            Self::SentFor(name) => t.fill("start.sent_for", &[("name", name)]),
+            Self::SentBad(name, why) => t.fill("start.sent_bad", &[("name", name), ("why", why)]),
             Self::Failed(why) => t.fill("start.failed", &[("why", why)]),
         }
     }
@@ -368,6 +399,10 @@ impl Note {
 pub enum Action {
     /// Open a recent world.
     Recent(PathBuf),
+    /// Open a recent world of months that has a land of its own at its months.
+    Months(PathBuf),
+    /// Open what someone sent, by its place among [`Screen::sent`].
+    Sent(usize),
     /// Pick a world to open, a place for a new one, or the client folder.
     Pick(Purpose),
     /// The picker: up a folder, into one, to a drive or the root, its new world's name.
@@ -384,11 +419,13 @@ pub enum Action {
     Cancel,
 }
 
-/// A world chosen, and the client folder it is drawn over.
+/// A world chosen, and the client folder it is drawn over; none for a world opened at its months.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Choice {
     pub world: PathBuf,
-    pub dats: PathBuf,
+    pub dats: Option<PathBuf>,
+    /// The file to open with it that someone sent.
+    pub sent: Option<PathBuf>,
 }
 
 /// The start screen: the recent worlds, the client folder, an open picker, and what it says.
@@ -410,6 +447,14 @@ pub struct Screen {
     /// Where a picker may start over, looked for once: a drive that does not answer is not asked
     /// again every frame.
     roots: Vec<PathBuf>,
+    /// The recent worlds that are worlds of months, looked at once.
+    months: Vec<PathBuf>,
+    /// Those of them on a land of their own.
+    landed: Vec<PathBuf>,
+    /// The files that someone sent.
+    pub sent: Vec<Arrival>,
+    /// The one of them that is opened with the next world of months.
+    opens: Option<PathBuf>,
 }
 
 impl Screen {
@@ -424,8 +469,13 @@ impl Screen {
                 dereth_client_runtime::config::default_dat_dir(),
             ))
             .find(|d| holds_client(d));
+        let mut months = recent.present();
+        months.retain(|w| is_repository(w));
+        let landed = months.iter().filter(|w| land::is_own(w)).cloned();
         Self {
             recent,
+            landed: landed.collect(),
+            months,
             dats,
             picker: None,
             note: None,
@@ -435,7 +485,17 @@ impl Screen {
             worlds: None,
             parked: None,
             roots: roots(),
+            sent: Vec::new(),
+            opens: None,
         }
+    }
+
+    /// The same, with the files that someone sent, looked for in `folders`.
+    #[must_use]
+    pub fn with_sent(mut self, folders: &[PathBuf]) -> Self {
+        self.sent = arrivals(folders);
+        self.sent.truncate(SENT_SHOWN);
+        self
     }
 
     /// The same, with `worlds` the folder new worlds go in when nothing better is known.
@@ -462,13 +522,59 @@ impl Screen {
             .unwrap_or_else(|| self.home.clone())
     }
 
-    /// `world` chosen: opened over the client folder, or held until there is one.
+    /// `world` chosen: opened at its months when it has any on the game's land, else over the client
+    /// folder, where a land of its own is seen and shaped.
     fn choose(&mut self, world: PathBuf) {
+        if is_repository(&world) && !land::is_own(&world) {
+            self.open_months(world);
+        } else {
+            self.draw_over(world);
+        }
+    }
+
+    /// `world` opened at its months, with a file that someone sent when one was chosen.
+    fn open_months(&mut self, world: PathBuf) {
+        self.chosen = Some(Choice {
+            world,
+            dats: None,
+            sent: self.opens.take(),
+        });
+        self.picker = None;
+        self.note = None;
+    }
+
+    /// `file` chosen, which someone sent: opened over the world it was made for, or held until
+    /// that is chosen.
+    fn open_sent(&mut self, file: &Arrival) {
+        let world = parcel::bytes(&file.path).and_then(|bytes| {
+            if Answer::is_in(&bytes) {
+                Answer::read(&bytes).map(|a| a.about.world)
+            } else {
+                Change::read(&bytes).map(|c| c.about.world)
+            }
+        });
+        let name = file.name.clone();
+        match world {
+            Err(why) => self.note = Some(Note::SentBad(name, why)),
+            Ok(key) => {
+                self.opens = Some(file.path.clone());
+                let is = |w: &&PathBuf| !key.is_empty() && repository::home(w).key == key;
+                match self.months.iter().find(is).cloned() {
+                    Some(world) => self.open_months(world),
+                    None => self.note = Some(Note::SentFor(name)),
+                }
+            }
+        }
+    }
+
+    /// `world` chosen: opened over the client folder, or held until there is one.
+    fn draw_over(&mut self, world: PathBuf) {
         match &self.dats {
             Some(dats) => {
                 self.chosen = Some(Choice {
                     world,
-                    dats: dats.clone(),
+                    dats: Some(dats.clone()),
+                    sent: None,
                 });
                 self.picker = None;
                 self.note = None;
@@ -488,6 +594,12 @@ impl Screen {
     pub fn act(&mut self, action: Action) {
         match action {
             Action::Recent(world) => self.choose(world),
+            Action::Months(world) => self.open_months(world),
+            Action::Sent(n) => {
+                if let Some(file) = self.sent.get(n).cloned() {
+                    self.open_sent(&file);
+                }
+            }
             Action::Pick(purpose) => {
                 // The first new world makes the worlds folder, so the picker starts in it.
                 if let (Purpose::New, Some(worlds)) = (purpose, &self.worlds) {
@@ -583,7 +695,7 @@ impl Screen {
                     self.picker = None;
                     self.note = None;
                     if let Some(world) = self.waiting.take() {
-                        self.choose(world);
+                        self.draw_over(world);
                     }
                 } else {
                     self.note = Some(Note::NoClientHere);
@@ -646,12 +758,27 @@ impl Screen {
                 || w.display().to_string(),
                 |n| n.to_string_lossy().into_owned(),
             );
-            if ui
-                .button(name)
-                .on_hover_text(w.display().to_string())
-                .clicked()
-            {
-                actions.push(Action::Recent(w.clone()));
+            ui.horizontal(|ui| {
+                let world = ui.button(name).on_hover_text(w.display().to_string());
+                if world.clicked() {
+                    actions.push(Action::Recent(w.clone()));
+                }
+                if self.landed.contains(&w) {
+                    let months = ui.small_button(t.get("start.months"));
+                    if months.on_hover_text(t.get("start.months_hint")).clicked() {
+                        actions.push(Action::Months(w.clone()));
+                    }
+                }
+            });
+        }
+        if !self.sent.is_empty() {
+            ui.add_space(10.0);
+            ui.label(egui::RichText::new(t.get("start.sent")).strong());
+        }
+        for (n, f) in self.sent.iter().enumerate() {
+            let hint = t.fill("start.sent_hint", &[("folder", &f.folder)]);
+            if ui.button(&f.name).on_hover_text(hint).clicked() {
+                actions.push(Action::Sent(n));
             }
         }
         ui.add_space(10.0);
@@ -761,7 +888,7 @@ fn picker_ui(
 }
 
 /// The editor's text: the file beside its settings when there is one, else its own.
-fn text() -> Text {
+pub fn text() -> Text {
     match settings_dir().map(|d| d.join(lyceum_editor::text::FILE_NAME)) {
         Some(f) if f.is_file() => Text::open(&f),
         _ => Text::built_in(),
@@ -785,11 +912,18 @@ pub const STARTED_BY_SCREEN: &str = "LYCEUM_STARTED_BY_SCREEN";
 
 /// The editor's command line for `choice`.
 pub fn editor_argv(choice: &Choice) -> Vec<String> {
-    vec![
-        choice.world.display().to_string(),
-        "--dats".to_owned(),
-        choice.dats.display().to_string(),
-    ]
+    let world = choice.world.display().to_string();
+    match &choice.dats {
+        Some(dats) => vec![world, "--dats".to_owned(), dats.display().to_string()],
+        None => {
+            let sent = choice.sent.iter();
+            let sent = sent.flat_map(|f| ["--open".to_owned(), f.display().to_string()]);
+            ["--months".to_owned(), world]
+                .into_iter()
+                .chain(sent)
+                .collect()
+        }
+    }
 }
 
 /// Start the editor on `choice`, a process of its own, and leave it running.
@@ -839,8 +973,9 @@ pub fn screen(dats: Option<PathBuf>) -> Result<(), String> {
     let _log = dereth_desktop::logging::install::<Lyceum>(&cfg);
     let text = text();
     let recent_file = settings.join(RECENT_FILE);
-    let mut screen =
-        Screen::new(Recent::load(&recent_file), dats, home()).with_worlds(worlds_home());
+    let mut screen = Screen::new(Recent::load(&recent_file), dats, home())
+        .with_worlds(worlds_home())
+        .with_sent(&lyceum_editor::months::looks());
     let events: dereth_client_shell::platform::window::WindowEvents = Default::default();
     let opened = dereth_desktop::launch::open_platform::<Lyceum>(&cfg, std::rc::Rc::clone(&events))
         .map_err(|e| e.to_string())?;
@@ -881,7 +1016,7 @@ pub fn screen(dats: Option<PathBuf>) -> Result<(), String> {
             match start_editor(&choice) {
                 Ok(()) => {
                     let mut recent = Recent::load(&recent_file);
-                    recent.remember(&choice.world, &choice.dats);
+                    recent.remember(&choice.world, choice.dats.as_deref());
                     if let Err(e) = std::fs::write(&recent_file, recent.text()) {
                         tracing::warn!("{}: {e}", recent_file.display());
                     }
@@ -981,6 +1116,13 @@ mod tests {
     }
 
     #[test]
+    fn a_data_folder_that_was_moved_is_not_asked_for_again() {
+        let here = std::env::temp_dir();
+        let gone = here.join("lyceum-no-such-folder");
+        assert_eq!(still_there([Some(gone), Some(here.clone())]), [here]);
+    }
+
+    #[test]
     fn a_run_with_no_world_opens_the_start_screen_and_one_with_a_world_does_not() {
         assert_eq!(no_world(&[]), Some(NoWorld::Screen { dats: None }));
         assert_eq!(
@@ -1018,10 +1160,10 @@ mod tests {
         for i in 0..12 {
             r.remember(
                 &PathBuf::from(format!("/w/{i}/world.toml")),
-                Path::new("/ac"),
+                Some(Path::new("/ac")),
             );
         }
-        r.remember(Path::new("/w/5/world.toml"), Path::new("/ac2"));
+        r.remember(Path::new("/w/5/world.toml"), Some(Path::new("/ac2")));
         assert_eq!(r.worlds.len(), RECENT_KEPT);
         assert!(r.worlds[0].ends_with("5/world.toml"), "{:?}", r.worlds);
         assert_eq!(
@@ -1056,7 +1198,7 @@ mod tests {
             worlds: vec![plain.clone(), other.clone()],
             dats: None,
         };
-        r.remember(&canonical, &d);
+        r.remember(&canonical, Some(&d));
         assert_eq!(r.worlds, [plain, other]);
         assert_eq!(
             plain_path(Path::new(r"\\?\UNC\nas\worlds\world.toml")),
@@ -1089,7 +1231,8 @@ mod tests {
             s.chosen,
             Some(Choice {
                 world: world.clone(),
-                dats: client
+                dats: Some(client),
+                sent: None,
             })
         );
         let toml = std::fs::read_to_string(&world).unwrap();
@@ -1195,7 +1338,7 @@ mod tests {
         std::fs::create_dir_all(elsewhere.parent().unwrap()).unwrap();
         std::fs::write(&elsewhere, "key = \"vale\"").unwrap();
         let mut recent = Recent::default();
-        recent.remember(&elsewhere, &d);
+        recent.remember(&elsewhere, Some(&d));
         let mut s = Screen::new(recent, None, home.clone()).with_worlds(Some(worlds.clone()));
         s.act(Action::Pick(Purpose::New));
         assert_eq!(
@@ -1242,7 +1385,8 @@ mod tests {
             s.chosen,
             Some(Choice {
                 world: world_dir.join("world.toml"),
-                dats: client
+                dats: Some(client),
+                sent: None,
             })
         );
     }
@@ -1255,8 +1399,8 @@ mod tests {
         std::fs::create_dir_all(world.parent().unwrap()).unwrap();
         std::fs::write(&world, "").unwrap();
         let mut recent = Recent::default();
-        recent.remember(&d.join("gone").join("world.toml"), &client);
-        recent.remember(&world, &client);
+        recent.remember(&d.join("gone").join("world.toml"), Some(&client));
+        recent.remember(&world, Some(&client));
         let mut s = Screen::new(recent, None, d.clone());
         assert_eq!(
             s.recent.present(),
@@ -1289,13 +1433,110 @@ mod tests {
             s.chosen,
             Some(Choice {
                 world,
-                dats: client.clone()
+                dats: Some(client.clone()),
+                sent: None,
             })
         );
         assert_eq!(
             editor_argv(s.chosen.as_ref().unwrap())[1..],
             ["--dats".to_owned(), client.display().to_string()]
         );
+    }
+
+    #[test]
+    fn a_world_of_months_opens_at_them_and_one_on_its_own_land_over_the_client_folder() {
+        let d = scratch("months");
+        let world = d.join("months").join("world.toml");
+        std::fs::create_dir_all(world.parent().unwrap()).unwrap();
+        std::fs::write(&world, "key = \"months\"\npacks = []\nlineage = []\n").unwrap();
+        let mut recent = Recent::default();
+        recent.remember(&d.join("other").join("world.toml"), Some(&d));
+        recent.remember(&world, None);
+        assert_eq!(recent.dats, Some(std::path::absolute(&*d).unwrap()));
+        let mut s = Screen::new(recent, None, d.clone());
+        s.dats = None;
+        s.act(Action::Recent(world.clone()));
+        let chosen = s.chosen.take().expect("it needs nothing more");
+        assert_eq!(chosen.dats, None);
+        assert_eq!(
+            editor_argv(&chosen),
+            ["--months".to_owned(), world.display().to_string()]
+        );
+        // The land it names is the game's own, by its files' versions and hashes.
+        let text = "key = \"months\"\npacks = []\nlineage = []\n[land]\n";
+        std::fs::write(&world, format!("{text}cell_iteration = 1593\n")).unwrap();
+        s.act(Action::Recent(world.clone()));
+        assert_eq!(s.chosen.take().expect("as before").dats, None);
+
+        // On a land of its own it is a world to be seen and shaped; its months are asked for.
+        for land in ["land_format = 1", "cell_overlay_sha256 = \"00\""] {
+            std::fs::write(&world, format!("{text}{land}\n")).unwrap();
+            s.act(Action::Months(world.clone()));
+            assert_eq!(s.chosen.take().expect("its months").dats, None);
+        }
+        let landed = Screen::new(s.recent.clone(), None, d.clone()).landed;
+        assert_eq!(landed, [std::path::absolute(&world).unwrap()]);
+        s.act(Action::Recent(world.clone()));
+        assert_eq!((&s.chosen, &s.note), (&None, &Some(Note::ChooseClient)));
+        let client = client_folder(&d);
+        s.act(Action::Root(client.clone()));
+        s.act(Action::Here);
+        assert_eq!(
+            s.chosen,
+            Some(Choice {
+                world,
+                dats: Some(client),
+                sent: None,
+            })
+        );
+    }
+
+    #[test]
+    fn what_someone_sent_opens_over_the_world_it_was_made_for() {
+        let d = scratch("sent");
+        let world = d.join("here").join("world.toml");
+        std::fs::create_dir_all(world.parent().unwrap()).unwrap();
+        std::fs::write(&world, "key = \"here\"\npacks = []\nlineage = []\n").unwrap();
+        let mut recent = Recent::default();
+        recent.remember(&world, None);
+        let came = d.join("came");
+        std::fs::create_dir_all(&came).unwrap();
+        let file = |name: &str, key: &str| {
+            let about = lyceum_annals::change::About {
+                world: key.to_owned(),
+                ..Default::default()
+            };
+            let change = Change {
+                about,
+                work: lyceum_annals::Work::default().table(),
+                ..Change::default()
+            };
+            let path = came.join(name);
+            std::fs::write(&path, change.file().unwrap()).unwrap();
+            path
+        };
+        let here = file("a.world-change.zip", "here");
+        let there = file("b.world-change.zip", "there");
+        std::fs::write(came.join("c.world-change.zip"), "no zip").unwrap();
+        std::fs::write(came.join("pictures.zip"), "no change").unwrap();
+        let mut s = Screen::new(recent, None, d.clone()).with_sent(std::slice::from_ref(&came));
+        assert_eq!(s.sent.len(), 3);
+        let of = |s: &Screen, name: &str| s.sent.iter().position(|f| f.name == name).unwrap();
+        let n = of(&s, "c.world-change.zip");
+        s.act(Action::Sent(n));
+        assert!(matches!(s.note, Some(Note::SentBad(..))), "{:?}", s.note);
+        let n = of(&s, "a.world-change.zip");
+        s.act(Action::Sent(n));
+        let chosen = s.chosen.take().expect("its world is known");
+        let [w, f] = [&world, &here].map(|p| p.display().to_string());
+        assert_eq!(editor_argv(&chosen), ["--months", &w, "--open", &f]);
+        // One for a world that isn't known waits for the world that is opened next.
+        let n = of(&s, "b.world-change.zip");
+        s.act(Action::Sent(n));
+        assert_eq!(s.note, Some(Note::SentFor("b.world-change.zip".to_owned())));
+        assert_eq!(s.chosen, None);
+        s.act(Action::Recent(world.clone()));
+        assert_eq!(s.chosen.take().and_then(|c| c.sent), Some(there));
     }
 
     #[test]

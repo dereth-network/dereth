@@ -6027,6 +6027,14 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-testkit::all::inventory::trade::an_accept_that_crosses_a_change_is_refused`",
     },
     Divergence {
+        id: "V-tried-conversations",
+        kind: "dereth",
+        headline: "The console can try a conversation for a world builder: what a character says \
+                   and does to a player of a chosen level, quests and items. It is tried in a \
+                   world of its own, and nothing of it is kept.",
+        tests: "`empyrean-command::all::commands::conversation::*`",
+    },
+    Divergence {
         id: "V-umbraen-void-clothing",
         kind: "fix",
         headline: "An Umbraen woman's void body wears what her usual body does, as in retail. ACE \

@@ -25,6 +25,7 @@ use crate::compile::{Does, NONE};
 use crate::draft::{Draft, Hand, Held, Refused, Spot, View, Why, ROW};
 use crate::run::{fold_rows, named, Event, Read, State};
 use crate::store::{layer_place, nowhere, Annals, ItemId, NameId, Pack, Row, RowId, ValueId};
+use crate::work::Turn;
 
 /// How the name of a pack ends that holds what people change of a layer whose other packs programs
 /// write.
@@ -340,7 +341,7 @@ impl Draft {
             draft: self,
         };
         Err(format!(
-            "{} can't be made to read so in {}: the world says another pack wins there",
+            "{} can't be changed in {}: another pack has priority there",
             view.item_name(item),
             crate::words::month(&annals.layers[at])
         ))
@@ -384,31 +385,15 @@ impl Draft {
         Ok(p)
     }
 
-    /// A pack for what people write in layer `at`, called as the layer is without its date, by the
-    /// world's own author, under its license.
+    /// A pack for what people write in layer `at`, called as the layer is without its date, by whoever
+    /// the world is of ([`Annals::author`]), under its base's license.
     pub(crate) fn new_pack(&mut self, annals: &Annals, at: usize) -> Result<u16, Refused> {
         let view = View {
             annals,
             draft: self,
         };
         let layer = &annals.layers[at];
-        let dated = |c: char| c.is_ascii_digit() || c == '-';
-        let plain = layer.id.trim_start_matches(dated);
-        let own = if plain.is_empty() { &layer.id } else { plain };
-        let end = if annals.apart { EDITS } else { "" };
-        let taken: BTreeSet<&str> = annals
-            .packs
-            .iter()
-            .chain(view.draft.packs(annals).map(|p| p.1))
-            .map(|p| p.name.as_str())
-            .collect();
-        let name = (1..)
-            .map(|n| match n {
-                1 => format!("{own}{end}"),
-                n => format!("{own}-{n}{end}"),
-            })
-            .find(|n| !taken.contains(n.as_str()))
-            .unwrap_or_default();
+        let name = view.next_pack(at);
         let base = &annals.packs[usize::from(annals.base_pack())];
         let mut header = toml::Table::new();
         header.insert("format_version".into(), toml::Value::Integer(1));
@@ -419,7 +404,7 @@ impl Draft {
                 header.insert(k.into(), v.clone());
             }
         }
-        if let Some(by) = base.author() {
+        if let Some(by) = annals.author.as_deref() {
             header.insert("authors".into(), vec![toml::Value::from(by)].into());
         }
         let title = if layer.title.is_empty() {
@@ -428,7 +413,7 @@ impl Draft {
             &layer.title
         };
         let said = if annals.apart {
-            format!("{title}: what people changed by hand.")
+            format!("{title}: manual changes.")
         } else {
             title.clone()
         };
@@ -514,7 +499,7 @@ impl Draft {
                     draft: self,
                 };
                 return Err(format!(
-                    "{} can't be taken out in {}: the world says another pack keeps it",
+                    "{} can't be removed in {}: another pack has priority there",
                     view.item_name(item),
                     crate::words::month(&annals.layers[at])
                 ));
@@ -633,15 +618,43 @@ impl View<'_> {
     /// its kind are, else the last. `None`: the layer has none of theirs yet.
     #[must_use]
     pub fn home(&self, item: ItemId, at: usize) -> Option<u16> {
-        self.annals.home(self.kind_of(item), at).or_else(|| {
-            let mine = self.draft.packs(self.annals);
-            let theirs = self.annals.layers.get(at)?.packs.clone();
-            let theirs = theirs.filter_map(|p| u16::try_from(p).ok());
-            mine.filter(|(_, p)| p.layer == at)
-                .map(|p| p.0)
-                .last()
-                .or_else(|| theirs.rev().find(|p| self.by_hand(*p)))
-        })
+        let most = self.annals.home(self.kind_of(item), at);
+        most.or_else(|| self.last_home(at))
+    }
+
+    /// What a pack for what people write in layer `at` is called when it has none yet.
+    #[must_use]
+    pub fn next_pack(&self, at: usize) -> String {
+        let annals = self.annals;
+        let layer = &annals.layers[at];
+        let dated = |c: char| c.is_ascii_digit() || c == '-';
+        let plain = layer.id.trim_start_matches(dated);
+        let own = if plain.is_empty() { &layer.id } else { plain };
+        let end = if annals.apart { EDITS } else { "" };
+        let taken: BTreeSet<&str> = annals
+            .packs
+            .iter()
+            .chain(self.draft.packs(annals).map(|p| p.1))
+            .map(|p| p.name.as_str())
+            .collect();
+        let named = (1..).map(|n| match n {
+            1 => format!("{own}{end}"),
+            n => format!("{own}-{n}{end}"),
+        });
+        let mut free = named.filter(|n| !taken.contains(n.as_str()));
+        free.next().unwrap_or_default()
+    }
+
+    /// The last pack of layer `at` that people write in; `None` when it has none yet.
+    #[must_use]
+    pub fn last_home(&self, at: usize) -> Option<u16> {
+        let mine = self.draft.packs(self.annals);
+        let theirs = self.annals.layers.get(at)?.packs.clone();
+        let theirs = theirs.filter_map(|p| u16::try_from(p).ok());
+        mine.filter(|(_, p)| p.layer == at)
+            .map(|p| p.0)
+            .last()
+            .or_else(|| theirs.rev().find(|p| self.by_hand(*p)))
     }
 
     /// The first number of `among` that nothing of the kind at `kind` has, had or will have, in any
@@ -709,6 +722,52 @@ impl View<'_> {
             }
         }
         self.free_number(kind, own)
+    }
+
+    /// `fields` of the new thing `item`, which is made in the month at `at` and is `like` another
+    /// in what it doesn't say; with a name of its own for the game to find it by, where its kind
+    /// has one: `bogstalker-1881922`, of what it is called and its number. As a copy of the other
+    /// it would have that one's, and the game would take one of the two for both.
+    #[must_use]
+    pub fn named_apart(
+        &self,
+        item: &str,
+        like: Option<&str>,
+        at: usize,
+        mut fields: Vec<Turn>,
+    ) -> Vec<Turn> {
+        let schema = &self.annals.schema;
+        let (word, number) = item.split_once(' ').unwrap_or((item, ""));
+        let kind = schema.kind_said(word);
+        let own = kind.and_then(|k| schema.meaning.kind(k)?.own_name.as_deref());
+        let (Some(kind), Some(own)) = (kind, own) else {
+            return fields;
+        };
+        if fields.iter().any(|t| t.field == own) {
+            return fields;
+        }
+        let called = schema.names_by(kind);
+        let said = fields.iter().find(|t| Some(t.field.as_str()) == called);
+        let said = said.and_then(|t| t.now.as_ref()?.as_str().map(str::to_owned));
+        let title = said.or_else(|| {
+            let (like, name) = (self.item(like?)?, self.find_name(called?)?);
+            // As the copy is made: as the other stands there, or stood last.
+            let mut months = (0..=at).rev().map(|k| self.state(like, k));
+            let value = months.find(|s| s.present)?.get(name)?.value;
+            self.value(value).str().map(str::to_owned)
+        });
+        let plain = |text: &str| -> String {
+            let all = text.chars().filter(char::is_ascii_alphanumeric);
+            all.map(|c| c.to_ascii_lowercase()).collect()
+        };
+        let title = title.map(|t| plain(&t)).filter(|t| !t.is_empty());
+        let title = title.unwrap_or_else(|| plain(word));
+        fields.push(Turn {
+            field: own.to_owned(),
+            now: Some(format!("{title}-{}", plain(number)).into()),
+            ..Turn::default()
+        });
+        fields
     }
 
     /// Whether two values, or none, are alike.
@@ -816,7 +875,7 @@ impl View<'_> {
             .map(|k| {
                 self.name_id(k)
                     .and_then(|id| Some((id.0, goal.get(&id)?.0)))
-                    .ok_or_else(|| format!("{} needs its {k}", self.item_name(item)))
+                    .ok_or_else(|| format!("{} is missing its {k}", self.item_name(item)))
             })
             .collect()
     }
