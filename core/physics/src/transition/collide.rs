@@ -412,8 +412,8 @@ pub fn collide_with_point(
 /// `sum` carries the epsilon the branch needs: **`r1 + r2 - 0.0002` for the overlap tests**,
 /// with `+ 0.0002` applied inside the swept helpers.
 ///
-/// The two-sphere branch operand order is not yet known; the ordering below follows ACE's
-/// `Sphere.intersects_sphere`.
+/// A mover is tested by its first sphere, and, in the tests that take a second, by its second only
+/// where the first meets nothing. Both are tested against the same `sum`, the first sphere's.
 pub fn sphere_intersects_sphere(
     ctx: &TransitionCtx<'_>,
     t: &mut Transition,
@@ -437,7 +437,6 @@ pub fn sphere_intersects_sphere(
         if t.sphere_path.num_sphere < 2 {
             return TransitionState::Ok;
         }
-        // the second-sphere operand order here follows ACE.
         return if second_hits() {
             TransitionState::Collided
         } else {
@@ -860,9 +859,9 @@ pub fn env_find_env_collisions(
 
 /// The BSP tree's collision search.
 ///
-/// the two-sphere branch operand order is not yet known; the flow below follows
-/// ACE's `BSPTree.find_collisions`. Every constant (the `0.0871557` landing allowance), branch
-/// predicate and callee in it *is* verified against the client.
+/// A mover is tested by its first sphere, and, in the tests that take a second, by its second with
+/// the first's movement, only where the first meets nothing. That order, every constant (the
+/// `0.0871557` landing allowance), branch predicate and callee are verified against the client.
 pub fn bsp_find_collisions(
     ctx: &TransitionCtx<'_>,
     t: &mut Transition,
@@ -937,7 +936,6 @@ fn bsp_find_collisions_on(
         if tree.sphere_intersects_solid(&local, clear_cell) {
             return TransitionState::Collided;
         }
-        // the second-sphere operand order here follows ACE.
         if t.sphere_path.num_sphere > 1
             && tree.sphere_intersects_solid(&t.sphere_path.localspace_sphere[1], clear_cell)
         {
@@ -1073,7 +1071,6 @@ fn bsp_find_collisions_on(
             return step_sphere_up_from_normal(ctx, t, to_world_for_slide(n, t));
         }
         let poly0 = hit_poly;
-        // the second-sphere operand order here follows ACE.
         if t.sphere_path.num_sphere > 1 {
             let s2 = t.sphere_path.localspace_sphere[1];
             let mut poly1 = None;
@@ -1166,7 +1163,6 @@ fn bsp_find_collisions_on(
         t.sphere_path.walkable_allowance = LANDING_Z;
         return TransitionState::Adjusted;
     }
-    // the second-sphere operand order here follows ACE.
     if t.sphere_path.num_sphere > 1 {
         let s2 = t.sphere_path.localspace_sphere[1];
         // the second sphere reuses the **same** polygon slot, and the gate is again
