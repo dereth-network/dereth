@@ -379,3 +379,63 @@ fn clothing_for_people_stays_in_the_palette_of_their_body() {
     println!("in a palette of their own, in people's: {textures:?}");
     assert!(textures[1] > textures[0]);
 }
+
+/// A garment's row may name all that its weenie does: the model that lies on the ground, which its
+/// clothing has too, and the palette, which for most is people's own.
+#[test]
+fn a_garment_with_its_model_and_palette_is_worn_as_it_is_without_them() {
+    const PEOPLE: DataId = DataId(0x0200_0001);
+    const PALETTE: DataId = DataId(0x0400_007E);
+    let (older, later) = (older(), later());
+    let mut seen = 0;
+    for (from, to) in [(&later, &older), (&older, &later)] {
+        let (from, to) = (from.portal(), to.portal());
+        let table = |f: &DatFile, id, bytes: &[u8]| {
+            ClothingTable::decode_payload_in(f.era(), id, bytes).unwrap()
+        };
+        for id in ids(from, 0x10) {
+            let t = table(from, id, &from.read(id).unwrap());
+            let lies = |id: &&DataId| {
+                let setup = from.read(**id).ok();
+                let setup = setup.map(|b| Setup::decode_payload_in(from.era(), **id, &b).unwrap());
+                setup.is_some_and(|s| s.parts.len() == 1)
+            };
+            let Some(model) = t.clothing_bases.keys().find(lies) else {
+                continue;
+            };
+            if !t.clothing_bases.contains_key(&PEOPLE) {
+                continue;
+            }
+            seen += 1;
+            let worn = |named: &[DataId]| {
+                let (made, lock, _) = bring(from, to, named);
+                stands(&made, from, to, named);
+                let its = |kind| lock.get(kind, "test:guard").map(DataId);
+                let id = its(Kind::Clothing).unwrap();
+                let bytes = |id| made.iter().find(|m| m.id == id).map(|m| m.bytes.clone());
+                let t = table(to, id, &bytes(id).unwrap());
+                let (own, palette) = (its(Kind::Setup), its(Kind::Palette));
+                let in_it = made.iter().filter(|m| m.id.raw() >> 24 == 5);
+                let in_it = in_it.filter(|m| {
+                    to.era() == ContainerEra::Classic && {
+                        let i = RenderSurface::from_classic_texture(m.id, &m.bytes).unwrap();
+                        i.default_palette_id.is_some() && i.default_palette_id == palette
+                    }
+                });
+                let parts = t.clothing_bases.get(&PEOPLE).map(Vec::len);
+                let ground = own.map(|o| t.clothing_bases.contains_key(&o));
+                let mut bodies = t.clothing_bases.into_keys().collect::<BTreeSet<_>>();
+                bodies.retain(|b| Some(*b) != own && b != model);
+                (bodies, parts, ground, in_it.count())
+            };
+            let (bodies, parts, _, _) = worn(&[id]);
+            assert_eq!(
+                worn(&[id, *model, PALETTE]),
+                (bodies, parts, Some(true), 0),
+                "{id:?} with {model:?}"
+            );
+        }
+    }
+    println!("garments with a model of their own: {seen}");
+    assert!(seen > 1000);
+}

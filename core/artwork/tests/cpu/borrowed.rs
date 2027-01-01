@@ -87,12 +87,16 @@ fn head(id: DataId, format: u32, side: (u32, u32), palette: Option<DataId>) -> R
 
 /// A body of one part that no file has.
 fn body(era: EraId, part: u32) -> Vec<u8> {
+    body_of(era, BODY, part)
+}
+
+fn body_of(era: EraId, id: DataId, part: u32) -> Vec<u8> {
     let sphere = || dereth_assets::Sphere {
         center: dereth_primitives::Vec3::ZERO,
         radius: 1.0,
     };
     let setup = Setup {
-        id: BODY,
+        id,
         flags: 0,
         parts: vec![DataId(part)],
         parent_index: None,
@@ -380,6 +384,56 @@ fn clothing_isn_t_put_on_another_body_of_the_same_number() {
     let table = to.see::<ClothingTable>(id(&own, Kind::Clothing, "looks:coat"));
     assert!(table.clothing_bases.is_empty());
     assert!(left.iter().any(|l| l.what == What::Bodies(1)));
+}
+
+/// The bodies of a man, and of one that only the later month has.
+const PEOPLE: DataId = DataId(0x0200_0001);
+const TALL: DataId = DataId(0x0200_0031);
+
+/// The month of [`coat`], whose coat is for the bodies `worn` too.
+fn coat_for(worn: &[DataId]) -> Files {
+    let era = EraId::Eor;
+    let mut from = coat(era, &[0, 16]);
+    let mut table = from.see::<ClothingTable>(COAT);
+    for body in worn {
+        from.held.insert(*body, body_of(era, *body, 0x0100_0001));
+        let of_part = table.clothing_bases[&BODY][..1].to_vec();
+        table.clothing_bases.insert(*body, of_part);
+    }
+    from.held.insert(COAT, table.encode_for(era).unwrap());
+    from
+}
+
+#[test]
+fn a_garment_borrowed_with_its_own_model_is_still_worn_by_the_month_s_people() {
+    let era = EraId::Infiltration;
+    let row = ROW.replace("0x04000001", "0x02000009");
+    let month = || Files {
+        era,
+        held: BTreeMap::from([(PEOPLE, body_of(era, PEOPLE, 0x0100_0001))]),
+    };
+    let bodies = |from: &Files| {
+        let own = pinned(&row, from);
+        let (to, left) = brought(&own, from, month());
+        let table = to.see::<ClothingTable>(id(&own, Kind::Clothing, "looks:coat"));
+        let lacks = left.iter().filter(|l| matches!(l.what, What::Bodies(_)));
+        let lacks: Vec<What> = lacks.map(|l| l.what).collect();
+        let its = id(&own, Kind::Setup, "looks:coat");
+        let all: Vec<DataId> = table.clothing_bases.into_keys().collect();
+        (all, its, lacks)
+    };
+    let (all, its, lacks) = bodies(&coat_for(&[PEOPLE, TALL]));
+    assert_eq!(all, [PEOPLE, its]);
+    assert_eq!(
+        lacks,
+        [What::Bodies(1)],
+        "one body isn't there, and it is said"
+    );
+
+    // What no person wears is a creature's, and for the body it has alone.
+    let (all, its, lacks) = bodies(&coat_for(&[TALL]));
+    assert_eq!(all, [its]);
+    assert_eq!(lacks, []);
 }
 
 #[test]

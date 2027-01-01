@@ -188,11 +188,13 @@ pub fn pin(b: &Borrow, month: Month<'_>) -> Result<Borrowed, String> {
     };
     let (mut seen, mut todo) = (BTreeSet::new(), b.named.clone());
     let mut bodies = BTreeSet::new();
+    let mut garment = false;
     let mut plays = None;
     loop {
         let Some(id) = todo.pop() else {
             // The bodies its clothing is for are only looked at: whether the month has them too.
-            if b.named.iter().any(|id| bodies.contains(id)) {
+            // A creature's is for the body it has.
+            if !garment && b.named.iter().any(|id| bodies.contains(id)) {
                 break;
             }
             let Some(body) = bodies.pop_first() else {
@@ -222,6 +224,7 @@ pub fn pin(b: &Borrow, month: Month<'_>) -> Result<Borrowed, String> {
         }
         if let Thing::Clothing(t) = &thing {
             bodies.extend(t.clothing_bases.keys());
+            garment = is_garment(t, &b.named);
         }
         file(id, found);
     }
@@ -676,6 +679,8 @@ struct Colors {
     worn: BTreeSet<DataId>,
     /// The palette the row names.
     named: Option<DataId>,
+    /// Whether the clothing is for people to wear.
+    garment: bool,
     /// Whether a scheme may be laid over any: a body is brought with clothing that has some, and no
     /// palette is named.
     any: bool,
@@ -692,6 +697,7 @@ impl Colors {
             older: to.era.container_era() == ContainerEra::Classic,
             worn: BTreeSet::new(),
             named: named(Kind::Palette),
+            garment: false,
             any: false,
             used: Used::default(),
         };
@@ -699,7 +705,10 @@ impl Colors {
         if let Some(Thing::Clothing(t)) = clothing.map(|was| &was.thing) {
             let mut templates = t.palette_templates.values();
             let schemes = templates.any(|t| !t.subpalette_effects.is_empty());
-            out.any = schemes && named(Kind::Setup).is_some() && out.named.is_none();
+            let all: Vec<DataId> = pinned.named.iter().copied().map(DataId).collect();
+            out.garment = is_garment(t, &all);
+            let body = named(Kind::Setup).is_some() && !out.garment;
+            out.any = schemes && body && out.named.is_none();
             let bodies = t.clothing_bases.keys().copied().chain([PEOPLE]);
             out.worn = bodies.flat_map(|b| palettes_of(b, to)).collect();
             out.worn.retain(|p| (to.below)(*p).is_some());
@@ -729,6 +738,14 @@ impl Colors {
 
 /// The body of the month's people.
 const PEOPLE: DataId = DataId(0x0200_0001);
+
+/// Whether the clothing `t` of a thing whose row names `named` is for people to wear, so that a body
+/// the row names is its own, as it lies on the ground. A creature is known by its motion table: one
+/// that has people's body has their clothing too.
+fn is_garment(t: &ClothingTable, named: &[DataId]) -> bool {
+    let moves = |id: &DataId| kind_of(*id) == Some(Kind::MotionTable);
+    t.clothing_bases.contains_key(&PEOPLE) && !named.iter().any(moves)
+}
 
 /// The palettes that a record of a body's looks is laid over, for the month's own body `body`: of
 /// each part the one of its first surface that has one.
@@ -785,6 +802,10 @@ impl Work<'_> {
     /// there.
     fn there(&mut self, record: DataId, named: DataId) -> Option<DataId> {
         if named.raw() == 0 || self.same.contains(&named) {
+            return Some(named);
+        }
+        if self.colors.garment && self.colors.worn.contains(&named) {
+            // What people wear stays in the palette they have, also when the row names it.
             return Some(named);
         }
         if let Some(new) = self.ids.get(&named) {
@@ -1094,13 +1115,13 @@ impl Work<'_> {
     fn clothing(&mut self, old: DataId, new: DataId, t: &ClothingTable) -> ClothingTable {
         let mut t = t.clone();
         t.id = new;
-        let own = |id: &DataId| self.ids.contains_key(id);
+        let own = |id: &DataId| self.ids.contains_key(id) && !self.colors.garment;
         let only = t.clothing_bases.keys().copied().find(|b| own(b));
         let mut without = 0;
         for (body, mut effects) in std::mem::take(&mut t.clothing_bases) {
             let parts = match (self.ids.get(&body), only) {
                 (Some(new), _) => Some((*new, None)),
-                // The table is for the body that is brought with it.
+                // A creature's table is for the body that is brought with it.
                 (None, Some(_)) => continue,
                 (None, None) => self.parts_of(body).map(|n| (body, Some(n))),
             };

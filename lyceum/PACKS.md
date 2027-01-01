@@ -191,7 +191,9 @@ comes along: models, textures, pictures, palettes, animations, sounds, scripts a
 - **For a creature,** name all that its weenie names: the setup (data id 1), the motion table (2), the
   combat table (4), the palette (6), the clothing table (7), the sound table (3) and the script
   table (22). Without its palette and its clothing it can't have other colors.
-- **For armor or clothing,** name the clothing table.
+- **For armor or clothing,** name the clothing table, and the setup, which is how it lies on the
+  ground. People in that month wear it too. Name its palette only when it isn't `0x0400007E`, the one
+  people are in: with that one, leave the weenie's palette as it is.
 
 Then number the world, which looks up where each of these is:
 
