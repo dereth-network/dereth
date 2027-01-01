@@ -25,9 +25,10 @@ use empyrean_dat::dat_manager::file_id;
 use empyrean_dat::file_types::{SecondaryAttributeTable, SkillTable, XpTable};
 use empyrean_dat::{DatManager, FakeDats};
 use empyrean_entity::enums::{
-    CompareType, ConfirmationType, ItemType, MaterialType, PropertyAttribute, PropertyAttribute2nd,
-    PropertyBool, PropertyDataId, PropertyFloat, PropertyInstanceId, PropertyInt, PropertyString,
-    RequirementType, Skill, SkillAdvancementClass, WeenieType,
+    CompareType, ConfirmationType, ItemType, MaterialType, ModificationOperation,
+    PropertyAttribute, PropertyAttribute2nd, PropertyBool, PropertyDataId, PropertyFloat,
+    PropertyInstanceId, PropertyInt, PropertyString, RecipeSourceType, RequirementType, Skill,
+    SkillAdvancementClass, WeenieType,
 };
 use empyrean_entity::models::properties_attribute::PropertiesAttribute;
 use empyrean_entity::models::properties_skill::PropertiesSkill;
@@ -1616,6 +1617,75 @@ fn create_destroy_items_follows_the_recipe_chances() {
     );
     // the source's removal and burden, its destroy message, then the recipe's message
     assert_eq!(sent_kinds(), [0x0024, 0x02CD, 0xF7E0, 0xF7E0]);
+}
+
+/// A dye pot is used up before its color is copied to the armor: the recipe copies what the pot was.
+#[test]
+fn a_recipe_copies_the_properties_of_a_source_it_uses_up() {
+    let (mut w, p) = flow_world();
+    let pot = give(&mut w, p, COAT);
+    let armor = give(&mut w, p, SHIRT);
+    let o = w.objects.get_mut(pot).expect("the pot");
+    o.set_property(PropertyInt::PaletteTemplate, 85);
+    o.set_property(PropertyFloat::Shade, 0.5);
+    o.set_property(PropertyDataId::ClothingBase, 0x1000_0244);
+    o.set_property(PropertyString::Name, "Hennacin Dye Pot".to_owned());
+    o.set_property(PropertyInstanceId::Monarch, 77);
+    let source = RecipeSourceType::Source.0;
+    let r#enum = ModificationOperation::CopyFromSourceToTarget.0;
+    let recipe = Recipe {
+        id: 3844,
+        success_destroy_source_chance: 1.0,
+        success_destroy_source_amount: 1,
+        recipe_mod: vec![RecipeMod {
+            executes_on_success: true,
+            recipe_mods_int: vec![RecipeModsInt {
+                stat: PropertyInt::PaletteTemplate.0.into(),
+                r#enum,
+                source,
+                ..RecipeModsInt::default()
+            }],
+            recipe_mods_float: vec![RecipeModsFloat {
+                stat: PropertyFloat::Shade.0.into(),
+                r#enum,
+                source,
+                ..RecipeModsFloat::default()
+            }],
+            recipe_mods_did: vec![RecipeModsDID {
+                stat: PropertyDataId::ClothingBase.0.into(),
+                r#enum,
+                source,
+                ..RecipeModsDID::default()
+            }],
+            recipe_mods_iid: vec![RecipeModsIID {
+                stat: PropertyInstanceId::Monarch.0.into(),
+                r#enum,
+                source,
+                ..RecipeModsIID::default()
+            }],
+            recipe_mods_string: vec![RecipeModsString {
+                // The pot has none of its own: its name stands in.
+                stat: PropertyString::TinkerName.0.into(),
+                r#enum,
+                source,
+                ..RecipeModsString::default()
+            }],
+            ..RecipeMod::default()
+        }],
+        ..Recipe::default()
+    };
+    let modified = rm::create_destroy_items(&mut w, p, &recipe, pot, armor, 1.0, true)
+        .expect("no product to miss");
+    assert!(w.objects.get(pot).is_none(), "the pot is used up");
+    assert!(modified.contains(&armor.full()));
+    let o = w.objects.get(armor).expect("the armor");
+    assert_eq!(o.get_property(PropertyInt::PaletteTemplate), Some(85));
+    assert_eq!(o.get_property(PropertyFloat::Shade), Some(0.5));
+    let base = o.get_property(PropertyDataId::ClothingBase);
+    assert_eq!(base, Some(0x1000_0244));
+    assert_eq!(o.get_property(PropertyInstanceId::Monarch), Some(77));
+    let name = o.get_property(PropertyString::TinkerName);
+    assert_eq!(name.as_deref(), Some("Hennacin Dye Pot"));
 }
 
 fn vital_recipe_flow(

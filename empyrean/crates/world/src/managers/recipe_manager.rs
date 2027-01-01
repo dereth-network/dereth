@@ -9,8 +9,9 @@
 //! **Objects.** ACE's `WorldObject` arguments are guids of objects in `World.objects`. A recipe can
 //! destroy its source or target (`DestroyItem`) and still name it afterwards: ACE keeps using the
 //! destroyed object in memory. Here a destroyed object has left the store, so the names it is
-//! mentioned by later are taken just before it is destroyed ([`Tombstones`]), and the property
-//! writes and `UpdateObject` sends ACE still makes to it are skipped (`DIVERGE` markers).
+//! mentioned by later and the properties that are still read of it are taken just before it is
+//! destroyed ([`Tombstones`], [`RecipeManagerState::consumed`]), and the property writes and
+//! `UpdateObject` sends ACE still makes to it are skipped (`DIVERGE` markers).
 //!
 //! Members ported in other files are reached through [`shims`], by ACE's names.
 
@@ -31,6 +32,7 @@ use empyrean_entity::enums::{
     RecipeSourceType, RequirementType, Skill, SkillAdvancementClass, SpellId, UiEffects, Usable,
     WeenieClassName, WeenieError,
 };
+use empyrean_entity::models::biota::Biota;
 use empyrean_entity::ObjectGuid;
 use empyrean_net::SessionId;
 
@@ -51,6 +53,7 @@ use crate::sessions::SessionData;
 use crate::world_objects::managers::confirmation_manager;
 use crate::world_objects::player_inventory::{self, DequipObjectAction, SearchLocations};
 use crate::world_objects::world_object::WorldObject;
+use crate::world_objects::world_object_properties::WoPropertyKey;
 use crate::world_objects::{
     creature_combat, player, player_character, player_combat, player_properties,
     world_object_networking,
@@ -65,10 +68,11 @@ pub struct RecipeManagerState {
     // ACE: RecipeManager.Precursors
     pub precursors: Option<DotNetDict<u32, DotNetDict<u32, u32>>>,
 
-    /// `(uint?)MaterialType ?? WeenieClassId` of each object the current `CreateDestroyItems` has
-    /// destroyed: `HandleTinkerLog` reads a consumed salvage bag's material (ACE keeps the
-    /// destroyed object in memory).
-    pub consumed_sources: HashMap<ObjectGuid, u32>,
+    /// What the source and the target of the last `CreateDestroyItems` were before it: a recipe's
+    /// mods copy the properties of a source that is used up, such as a dye pot's color, and
+    /// `HandleTinkerLog` reads a consumed salvage bag's material (ACE keeps the destroyed object in
+    /// memory).
+    pub consumed: HashMap<ObjectGuid, Biota>,
 }
 
 // ================================================================================ helpers
@@ -1608,11 +1612,10 @@ pub fn create_destroy_items(
     }
 
     let mut tombstones = Tombstones::default();
-    w.recipe_manager.consumed_sources.clear();
+    w.recipe_manager.consumed.clear();
     for g in [target, source] {
         if let Some(o) = w.objects.get(g) {
-            let v = material_or_wcid(o);
-            w.recipe_manager.consumed_sources.insert(g, v);
+            w.recipe_manager.consumed.insert(g, o.biota.clone());
         }
     }
 
@@ -2106,16 +2109,13 @@ pub fn modify_bool(
     modified.insert(target_mod.full());
 }
 
-fn int_prop(w: &World, g: ObjectGuid, prop: PropertyInt) -> Option<i32> {
-    w.objects.get(g).and_then(|o| o.get_property(prop))
-}
-
-fn float_prop(w: &World, g: ObjectGuid, prop: PropertyFloat) -> Option<f64> {
-    w.objects.get(g).and_then(|o| o.get_property(prop))
-}
-
-fn did_prop(w: &World, g: ObjectGuid, prop: PropertyDataId) -> Option<u32> {
-    w.objects.get(g).and_then(|o| o.get_property(prop))
+/// `obj.GetProperty(prop)`, live or as it was when this recipe used it up
+/// ([`RecipeManagerState::consumed`]).
+fn prop_of<K: WoPropertyKey>(w: &World, g: ObjectGuid, prop: K) -> Option<K::Value> {
+    match w.objects.get(g) {
+        Some(o) => o.get_property(prop),
+        None => w.recipe_manager.consumed.get(&g)?.get_property(prop),
+    }
 }
 
 /// ACE's `null` result on a `CopyFromSourceToResult` (NullReferenceException).
@@ -2168,7 +2168,7 @@ pub fn modify_int(
         }
         ModificationOperation::Add => {
             if live(w, target_mod) {
-                let v = int_prop(w, target_mod, prop)
+                let v = prop_of(w, target_mod, prop)
                     .unwrap_or(0)
                     .wrapping_add(value);
                 player_properties::update_property_int(w, player, target_mod, prop, Some(v), false);
@@ -2176,7 +2176,7 @@ pub fn modify_int(
             modified.insert(target_mod.full());
         }
         ModificationOperation::CopyFromSourceToTarget => {
-            let v = int_prop(w, source_or_nre(source_mod), prop).unwrap_or(0);
+            let v = prop_of(w, source_or_nre(source_mod), prop).unwrap_or(0);
             if live(w, target) {
                 player_properties::update_property_int(w, player, target, prop, Some(v), false);
             }
@@ -2184,7 +2184,7 @@ pub fn modify_int(
         }
         ModificationOperation::CopyFromSourceToResult => {
             let result = result_or_nre(result);
-            let v = int_prop(w, player, prop).unwrap_or(0); // ??
+            let v = prop_of(w, player, prop).unwrap_or(0); // ??
             if live(w, result) {
                 player_properties::update_property_int(w, player, result, prop, Some(v), false);
             }
@@ -2205,7 +2205,7 @@ pub fn modify_int(
         }
         ModificationOperation::SetBitsOn => {
             if live(w, target_mod) {
-                let mut bits = int_prop(w, target_mod, prop).unwrap_or(0);
+                let mut bits = prop_of(w, target_mod, prop).unwrap_or(0);
                 bits |= value;
                 player_properties::update_property_int(
                     w,
@@ -2220,7 +2220,7 @@ pub fn modify_int(
         }
         ModificationOperation::SetBitsOff => {
             if live(w, target_mod) {
-                let mut bits = int_prop(w, target_mod, prop).unwrap_or(0);
+                let mut bits = prop_of(w, target_mod, prop).unwrap_or(0);
                 bits &= !value;
                 player_properties::update_property_int(
                     w,
@@ -2284,7 +2284,7 @@ pub fn modify_float(
         }
         ModificationOperation::Add => {
             if live(w, target_mod) {
-                let v = float_prop(w, target_mod, prop).unwrap_or(0.0) + value;
+                let v = prop_of(w, target_mod, prop).unwrap_or(0.0) + value;
                 player_properties::update_property_float(
                     w,
                     player,
@@ -2297,7 +2297,7 @@ pub fn modify_float(
             modified.insert(target_mod.full());
         }
         ModificationOperation::CopyFromSourceToTarget => {
-            let v = float_prop(w, source_or_nre(source_mod), prop).unwrap_or(0.0);
+            let v = prop_of(w, source_or_nre(source_mod), prop).unwrap_or(0.0);
             if live(w, target) {
                 player_properties::update_property_float(w, player, target, prop, Some(v), false);
             }
@@ -2305,7 +2305,7 @@ pub fn modify_float(
         }
         ModificationOperation::CopyFromSourceToResult => {
             let result = result_or_nre(result);
-            let v = float_prop(w, player, prop).unwrap_or(0.0);
+            let v = prop_of(w, player, prop).unwrap_or(0.0);
             if live(w, result) {
                 player_properties::update_property_float(w, player, result, prop, Some(v), false);
             }
@@ -2363,11 +2363,10 @@ pub fn modify_string(
         ModificationOperation::CopyFromSourceToTarget => {
             let sm = source_or_nre(source_mod);
             // `sourceMod.GetProperty(prop) ?? sourceMod.Name`: both may be null (then the property is removed).
-            let v = w
-                .objects
-                .get(sm)
-                .and_then(|o| o.get_property(prop))
-                .or_else(|| dispatch::name::name(w, sm));
+            let v = prop_of(w, sm, prop).or_else(|| match w.objects.get(sm) {
+                Some(_) => dispatch::name::name(w, sm),
+                None => prop_of(w, sm, PropertyString::Name),
+            });
             if live(w, target) {
                 player_properties::update_property_string(
                     w,
@@ -2501,10 +2500,7 @@ fn modify_instance_id_rule_set(
         _ => {}
     }
 
-    w.objects
-        .get(source_mod)
-        .and_then(|o| o.get_property(property))
-        .unwrap_or(0)
+    prop_of(w, source_mod, property).unwrap_or(0)
 }
 
 // ACE: RecipeManager.ModifyDataID
@@ -2546,7 +2542,7 @@ pub fn modify_data_id(
             modified.insert(target_mod.full());
         }
         ModificationOperation::CopyFromSourceToTarget => {
-            let v = did_prop(w, source_or_nre(source_mod), prop).unwrap_or(0);
+            let v = prop_of(w, source_or_nre(source_mod), prop).unwrap_or(0);
             if live(w, target) {
                 player_properties::update_property_data_id(w, player, target, prop, Some(v), false);
             }
@@ -2554,7 +2550,7 @@ pub fn modify_data_id(
         }
         ModificationOperation::CopyFromSourceToResult => {
             let result = result_or_nre(result);
-            let v = did_prop(w, player, prop).unwrap_or(0);
+            let v = prop_of(w, player, prop).unwrap_or(0);
             if live(w, result) {
                 player_properties::update_property_data_id(w, player, result, prop, Some(v), false);
             }
@@ -2636,19 +2632,15 @@ fn handle_tinker_log(w: &mut World, source: ObjectGuid, target: ObjectGuid) {
 }
 
 /// `(uint?)source.MaterialType ?? source.WeenieClassId`, for a live source or one this recipe has
-/// just consumed (remembered by `CreateDestroyItems` in `RecipeManagerState::consumed_sources`).
+/// just consumed ([`RecipeManagerState::consumed`]).
 fn source_material_or_wcid(w: &World, source: ObjectGuid) -> u32 {
     if let Some(s) = w.objects.get(source) {
-        return material_or_wcid(s);
+        return s.material_type().map_or(s.biota.weenie_class_id, |m| m.0);
     }
-    *w.recipe_manager
-        .consumed_sources
-        .get(&source)
-        .expect("ACE: the tinkering source is read after it is destroyed")
-}
-
-fn material_or_wcid(s: &WorldObject) -> u32 {
-    s.material_type().map_or(s.biota.weenie_class_id, |m| m.0)
+    let s = (w.recipe_manager.consumed.get(&source))
+        .expect("ACE: the tinkering source is read after it is destroyed");
+    s.get_property(PropertyInt::MaterialType)
+        .map_or(s.weenie_class_id, i32::cast_unsigned)
 }
 
 // ACE: RecipeManager.MaterialDualDID
