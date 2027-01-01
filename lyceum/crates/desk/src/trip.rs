@@ -1,6 +1,7 @@
 //! What a person has with them in a month they play: how many of their changes are in it, and the
 //! things that come along, which a character can carry. Those they made or changed in the month come
-//! by themselves; others are taken along from where they are looked at.
+//! by themselves, and so do those a world of their own has in it; others are taken along from where
+//! they are looked at.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -103,7 +104,7 @@ pub(crate) struct Carried {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Trip {
     /// What can come along: what the person took, what they made, and what they changed, the last
-    /// of each first.
+    /// of each first; then what the month of a world of their own has already.
     pub things: Vec<Carried>,
     /// How many of their changes are in the month, and how many are only in later ones.
     pub changes: usize,
@@ -128,9 +129,16 @@ impl Trip {
             own.extend(items.filter(|i| here(i) && known.insert(*i)));
         }
         let (new, changed): (Vec<_>, Vec<_>) = own.iter().partition(|i| made.contains(i));
+        // A world that starts from a month of another one is the person's: what they saved in a
+        // month of it is as much theirs as what they just changed.
+        let begun = annals.layers.iter().any(|l| l.others);
+        let month = annals.layers.get(at).filter(|l| begun && !l.others);
+        let packs = month.into_iter().flat_map(|l| l.packs.clone());
+        let packs = packs.filter_map(|p| u16::try_from(p).ok());
+        let saved = packs.flat_map(|p| annals.items_in(p));
         let taken: Vec<ItemId> = added.iter().filter_map(|a| view.item(a)).collect();
         let mut put: HashSet<ItemId> = HashSet::new();
-        let all = taken.into_iter().chain(new).chain(changed);
+        let all = taken.into_iter().chain(new).chain(changed).chain(saved);
         let things = all.filter(|i| put.insert(*i)).filter_map(|item| {
             let kind = view.kind_of(item);
             if annals.schema.classes() != Some(kind)

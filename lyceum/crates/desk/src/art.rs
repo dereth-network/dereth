@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use lyceum_annals::brought::{Numbers, Place, Says, RECORDS};
+use lyceum_annals::tell::untitled;
 use lyceum_annals::{Act, Record, View, What};
 use lyceum_foundry::clothing_edit::{self as edit, Named};
 use lyceum_looks::start::name_of;
@@ -61,7 +62,7 @@ pub(crate) struct Art {
 }
 
 /// What a record of the pack `pack` with the name `name` is called in the whole world.
-fn symbol(pack: &str, name: &str) -> String {
+pub(crate) fn symbol(pack: &str, name: &str) -> String {
     format!("{pack}:{name}")
 }
 
@@ -96,7 +97,7 @@ impl Art {
                         sort,
                         place: place.clone(),
                         name: name.to_owned(),
-                        title: text_of("title").unwrap_or(name).to_owned(),
+                        title: text_of("title").map_or_else(|| untitled(name), str::to_owned),
                         id: id.copied(),
                         text: Arc::clone(&text),
                     });
@@ -154,7 +155,15 @@ fn home(view: &View<'_>, (at, pack): (usize, Option<u16>)) -> (Option<String>, B
     (name, files.collect())
 }
 
+/// What the file of a texture's dye areas has after its name.
+const DYES: &str = "-dye";
+
 impl New {
+    /// The file where dyes color it.
+    pub fn dyes(&self) -> String {
+        format!("art/{}{DYES}.png", self.name)
+    }
+
     /// One called `words` in the month `to`, and there in the pack it says, or the one people write
     /// in.
     ///
@@ -168,7 +177,8 @@ impl New {
         let (_, taken) = home(view, to);
         let mut name = stem.clone();
         for n in 2.. {
-            if !taken.contains(&name) {
+            // A texture may have its dye areas beside it.
+            if !taken.contains(&name) && !taken.contains(&format!("{name}{DYES}")) {
                 break;
             }
             name = format!("{stem}-{n}");

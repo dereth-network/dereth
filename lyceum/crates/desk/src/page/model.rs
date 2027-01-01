@@ -12,17 +12,19 @@ use lyceum_annals::brought::{Numbers, Place, Says};
 use lyceum_annals::tell::{count, number};
 use lyceum_annals::{Act, ItemId, What};
 use lyceum_foundry::clothing_edit::{self as edit, Named, PartChange};
-use lyceum_foundry::picture_import::LONGEST;
+use lyceum_foundry::picture_import::{Picture, LONGEST};
 use lyceum_foundry::scene_import::Model;
 use lyceum_looks::start::Colors;
 use lyceum_widgets::field::{Field, FormState};
 use lyceum_widgets::theme::{self, Look, PAD};
 use lyceum_window::Browse;
 
+use super::dye::{self, Areas};
 use super::look::{self, says};
 use super::send::note;
 use super::take::path;
 use super::texture::{line, name_of};
+use super::tried::{Seen, Trial};
 use crate::art::{New, Own, Sort};
 use crate::doer::Order;
 use crate::draw;
@@ -34,7 +36,7 @@ use crate::thing::Thing;
 
 mod seen;
 
-use seen::{Asked, Seen};
+use seen::{Asked, Worn};
 
 /// How wide the names of the fields are, and the column they are in beside the picture.
 const NAMES: f32 = 100.0;
@@ -45,6 +47,8 @@ const NARROW: f32 = 760.0;
 const HIGH: f32 = 560.0;
 /// The largest file that is read.
 const LARGEST: u64 = 64 << 20;
+/// The pack one is in for its picture that is for no look; no world has one of that name.
+const TRIED: &str = "model-that-is-tried";
 /// What the files of models end in.
 const ENDS: [&str; 2] = ["glb", "gltf"];
 /// What of a model is in the way, by what a person calls it.
@@ -91,8 +95,16 @@ pub struct Wear {
 }
 
 /// What a picture of it is of: the file, how often it was read, the picture of the world, the files,
-/// what of it is in the way, and the parts its meshes are for.
-type Key = (PathBuf, u32, u64, u32, usize, BTreeMap<String, u32>);
+/// what of it is in the way, the parts its meshes are for, and where dyes color it.
+type Key = (
+    PathBuf,
+    u32,
+    u64,
+    u32,
+    usize,
+    BTreeMap<String, u32>,
+    Option<(PathBuf, u32)>,
+);
 
 /// The page of it.
 pub(crate) struct Importing {
@@ -107,6 +119,7 @@ pub(crate) struct Importing {
     collision: usize,
     /// The part each mesh is for that the person said it of.
     parts: BTreeMap<String, u32>,
+    dyes: Areas,
     seen: Slot<Key, Result<Arc<Seen>, String>>,
     form: FormState,
 }
@@ -142,6 +155,24 @@ fn parts_of(given: &Given, setup: u32) -> Vec<(u32, String)> {
     all.into_iter().map(name).collect()
 }
 
+/// Where the fields of a page go, and the picture in three dimensions beside them.
+pub(super) fn halves(ui: &Ui) -> (Rect, Rect) {
+    let rest = ui.available_rect_before_wrap();
+    let (fields, picture) = match rest.width() >= NARROW {
+        true => {
+            let middle = rest.min.x + COLUMN;
+            (rest.with_max_x(middle), rest.with_min_x(middle + PAD * 2.0))
+        }
+        false => {
+            let (above, below) = draw::cut(rest, rest.height() * 0.55);
+            (above, below.with_min_y(below.min.y + PAD))
+        }
+    };
+    let high = picture.height().min(HIGH);
+    let picture = Rect::from_min_size(picture.min, vec2(picture.width(), high));
+    (fields, picture)
+}
+
 impl Importing {
     pub fn new(file: Option<PathBuf>, what: Option<For>) -> Self {
         Self {
@@ -152,6 +183,7 @@ impl Importing {
             read: Slot::default(),
             collision: 0,
             parts: BTreeMap::new(),
+            dyes: Areas::default(),
             seen: Slot::default(),
             form: FormState::default(),
         }
@@ -160,12 +192,14 @@ impl Importing {
     /// Has the file read again: someone may have worked on.
     pub fn ask_again(&mut self) {
         self.again += 1;
+        self.dyes.ask_again();
     }
 
     /// Another file, or none.
     fn takes(&mut self, file: Option<PathBuf>) {
         (self.file, self.called) = (file, None);
         self.parts.clear();
+        self.dyes.file = None;
     }
 
     /// The part the mesh `node` of `model` is for, as far as that is known.
@@ -192,20 +226,7 @@ impl Importing {
             Ok(given) => given,
             Err(said) => return says(ui, now, &said),
         };
-        let rest = ui.available_rect_before_wrap();
-        let beside = rest.width() >= NARROW;
-        let (fields, picture) = match beside {
-            true => {
-                let middle = rest.min.x + COLUMN;
-                (rest.with_max_x(middle), rest.with_min_x(middle + PAD * 2.0))
-            }
-            false => {
-                let (above, below) = draw::cut(rest, rest.height() * 0.55);
-                (above, below.with_min_y(below.min.y + PAD))
-            }
-        };
-        let high = picture.height().min(HIGH);
-        let picture = Rect::from_min_size(picture.min, vec2(picture.width(), high));
+        let (fields, picture) = halves(ui);
         let mut column = draw::area(ui, fields);
         ScrollArea::vertical()
             .id_salt("import model")
@@ -316,6 +337,22 @@ impl Importing {
             );
             note(ui, &words);
         }
+        // What a thing looks like by itself has no color schemes.
+        let dyes = match (&what, model.dyed) {
+            (Some(For::Thing(_)), _) => None,
+            (Some(For::Look(wear)), _) if wear.colors.scheme.is_none() => {
+                line(ui, "Dye Areas", dye::NO_COLORS);
+                None
+            }
+            (_, Ok(size)) => match self.dyes.show(ui, now, &mut self.form, size) {
+                Ok(dyes) => dyes,
+                Err(()) => return,
+            },
+            (_, Err(why)) => {
+                line(ui, "Dye Areas", why);
+                None
+            }
+        };
         if wear.is_none() {
             let names = COLLISIONS.map(|c| c.1);
             let field = Field::new("collision", "Collision");
@@ -336,16 +373,36 @@ impl Importing {
             given.n,
             self.collision,
             parts.clone(),
+            dyes.as_ref().and(self.dyes.key()),
         );
         if let Some(months) = now.files.months(now) {
+            let view = now.view();
+            let pack = match wear {
+                Some(wear) => {
+                    let pack = view.pack(wear.place.pack);
+                    (pack.name.clone(), pack.dir.clone())
+                }
+                None => (TRIED.to_owned(), PathBuf::from(TRIED)),
+            };
             let asked = Asked {
-                months,
-                picture: Arc::clone(now.picture),
-                at: now.at,
+                trial: Trial {
+                    months,
+                    picture: Arc::clone(now.picture),
+                    at: now.at,
+                    pack,
+                    given: Arc::clone(given),
+                },
                 model: Arc::clone(&model),
+                dyes: dyes.clone(),
                 collision: self.collides(),
-                worn: wear.and_then(|w| Some((w.clone(), look?.id?, parts.clone()))),
-                given: Arc::clone(given),
+                worn: wear.zip(look).and_then(|(wear, look)| {
+                    Some(Worn {
+                        wear: wear.clone(),
+                        text: Arc::from(&*look.text),
+                        table: look.id?,
+                        parts: parts.clone(),
+                    })
+                }),
             };
             let make = move || asked.make().map(Arc::new);
             self.seen.want(now.jobs, &key, make);
@@ -367,7 +424,8 @@ impl Importing {
         if !button.inner || !ready {
             return;
         }
-        match act(now, &model, (&name, self.collides()), (&what, &parts)) {
+        let made = (&*model, dyes.as_deref());
+        match act(now, made, (&name, self.collides()), (&what, &parts)) {
             Ok(act) => {
                 now.order(Order::Do(act), what.is_none());
                 match what {
@@ -439,11 +497,31 @@ impl Importing {
     }
 }
 
-/// What brings `model` into the world, called `called`, and has `what` look like it: with `parts`, the
+/// What the file of the look `wear` is of says, which says `text`, with the meshes of the model
+/// `name` on `parts` of each of its bodies.
+fn worn_by(
+    text: &str,
+    wear: &Wear,
+    name: &str,
+    parts: &BTreeMap<String, u32>,
+) -> Result<String, String> {
+    let mut text = Some(text.to_owned());
+    for (node, part) in parts {
+        let model = Named::Symbol(node_model(name, node)?);
+        let wears = PartChange::Wears(model, Vec::new());
+        for setup in std::iter::once(wear.setup).chain(wear.others.iter().copied()) {
+            let put = Some(&wears);
+            text = edit::set_part(text.as_deref(), &wear.name, setup, *part, put)?;
+        }
+    }
+    text.ok_or_else(|| "nothing would be left of it".to_owned())
+}
+
+/// What brings `model` into the world with its dye areas, called `called`, and has `what` look like it: with `parts`, the
 /// part of the body each of its meshes is for.
 fn act(
     now: &Now<'_>,
-    model: &Model,
+    (model, dyes): (&Model, Option<&Picture>),
     (called, collision): (&str, Collision),
     (what, parts): (&Option<For>, &BTreeMap<String, u32>),
 ) -> Result<Act, String> {
@@ -462,8 +540,13 @@ fn act(
     let new = New::called(&view, (at, pack), called)?;
     let file = format!("art/{}.glb", new.name);
     let sha256 = store.keep(&model.glb)?;
+    let dyes = match dyes {
+        Some(areas) => Some((new.dyes(), store.keep(&areas.png()?)?)),
+        None => None,
+    };
     let body = wear.map(|w| (w.setup, parts));
-    let row = model.row((&new.name, called.trim(), &file), collision, body);
+    let dye = dyes.as_ref().map(|d| d.0.as_str());
+    let row = model.row((&new.name, called.trim(), &file, dye), collision, body);
     let brings = |path: String, says: Says, numbers: Numbers| What::File {
         path,
         was: None,
@@ -483,16 +566,7 @@ fn act(
         }
         Some(For::Look(wear)) => {
             let own = look_of(now, wear).ok_or("The look isn't there any more.")?;
-            let mut text = Some(own.text.to_string());
-            for (node, part) in parts {
-                let model = Named::Symbol(node_model(&new.name, node)?);
-                let wears = PartChange::Wears(model, Vec::new());
-                for setup in std::iter::once(wear.setup).chain(wear.others.iter().copied()) {
-                    let put = Some(&wears);
-                    text = edit::set_part(text.as_deref(), &own.name, setup, *part, put)?;
-                }
-            }
-            let text = text.ok_or("nothing would be left of it")?;
+            let text = worn_by(&own.text, wear, &new.name, parts)?;
             let path = wear.place.path.clone();
             more.push(brings(path, Says::Text(text), Numbers::new()));
         }
@@ -502,6 +576,8 @@ fn act(
         brings(new.path, Says::Text(row), numbers),
         brings(file, Says::Bytes(sha256), Numbers::new()),
     ];
+    let dyes = dyes.map(|(file, sha256)| brings(file, Says::Bytes(sha256), Numbers::new()));
+    all.extend(dyes);
     all.extend(more);
     Ok(Act {
         month: now.world.annals.layers[at].id.clone(),

@@ -264,7 +264,7 @@ fn of_artwork(picture: &Picture, all: &[Flaw]) -> Vec<Row> {
             known: false,
             title: match own {
                 Some(own) => own.title.clone(),
-                None => file.unwrap_or("Your artwork").to_owned(),
+                None => file.unwrap_or("Artwork").to_owned(),
             },
             said: draw::capital(&w.said),
         }

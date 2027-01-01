@@ -2,11 +2,11 @@
 
 use egui::{vec2, Key, Modifiers};
 
-use crate::dressed::{choose, open, toy, world, GOLD, PLAIN, SEA};
+use crate::dressed::{choose, open, toy, with_drudges, world, GOLD, PLAIN, SEA};
 use crate::files::of;
 use crate::looks::{card, of_hue, points_of};
 use crate::own_models::blocks;
-use crate::own_textures::plain;
+use crate::own_textures::{half, plain};
 use crate::small::{press, put, rest, Scratch, Window};
 
 const MOSS: [u8; 3] = [10, 220, 40];
@@ -78,6 +78,81 @@ fn a_picture_of_ones_own_is_seen_on_the_part_it_is_laid_on() {
     w.key_with(Modifiers::COMMAND, Key::Z);
     rest(&mut w);
     assert_eq!(of_hue(&seen(&w), MOSS), 0);
+}
+
+/// On the page of a copy of the axe's look.
+fn copied(s: &Scratch) -> Window {
+    let mut w = open(&card(), s, Some(world(s)));
+    choose(&mut w, "thing 1");
+    press(&mut w, "Edit Look");
+    press(&mut w, "Make a Copy");
+    w
+}
+
+#[test]
+fn a_texture_of_ones_own_is_in_the_color_of_the_dye_where_its_dye_areas_are_white() {
+    let s = Scratch::new();
+    let mut w = copied(&s);
+    press(&mut w, "Import Texture…");
+    put(&mut w, "File", &plain(&s, "moss.png", (8, 8), MOSS));
+    let without = of_hue(&picture(&w, "Texture"), MOSS);
+    assert!(without > 500, "{without}");
+    // Before it is imported. The boxes show one place of their picture.
+    put(
+        &mut w,
+        "Dye Areas",
+        &plain(&s, "where.png", (8, 8), [255; 3]),
+    );
+    assert_eq!(of_hue(&picture(&w, "Texture"), MOSS), 0);
+    press(&mut w, "Import");
+    let gold = of_hue(&seen(&w), GOLD[0]);
+    assert!(gold > 500 && of_hue(&seen(&w), MOSS) == 0, "{gold}");
+    press(&mut w, "Deep Sea");
+    let after = seen(&w);
+    assert!(of_hue(&after, GOLD[0]) == 0 && of_hue(&after, MOSS) == 0);
+    assert!(of_hue(&after, SEA[0]) > 500);
+}
+
+#[test]
+fn a_look_that_starts_as_a_model_is_seen_with_what_is_laid_on_it() {
+    let s = Scratch::new();
+    let places = with_drudges(&s);
+    let mut w = open(&card(), &s, Some(places));
+    choose(&mut w, "thing 11");
+    let before = of_hue(&picture(&w, "Drudge"), PLAIN);
+    press(&mut w, "Edit Look");
+    press(&mut w, "Add Look");
+    let same = of_hue(&picture(&w, "Drudge"), PLAIN);
+    assert!(before > 500 && same > 500, "{before} and {same}");
+    press(&mut w, "Import Texture…");
+    put(&mut w, "File", &plain(&s, "moss.png", (8, 8), MOSS));
+    assert!(of_hue(&picture(&w, "Texture"), MOSS) > 500);
+    press(&mut w, "Import");
+    let after = picture(&w, "Drudge");
+    assert!(of_hue(&after, MOSS) > 500 && of_hue(&after, PLAIN) > 500);
+}
+
+#[test]
+fn another_color_changes_the_dye_areas_of_a_model_and_leaves_the_rest_of_it() {
+    let s = Scratch::new();
+    let mut w = copied(&s);
+    plain(&s, "moss.png", (8, 8), MOSS);
+    let nodes = [("part_00", 0.5), ("part_01", 3.5)];
+    press(&mut w, "Import Model…");
+    put(&mut w, "File", &blocks(&s, "plate", &nodes, "moss.png"));
+    let without = of_hue(&picture(&w, "Model"), MOSS);
+    put(&mut w, "Dye Areas", &half(&s, "where.png", (8, 8)));
+    let moss = of_hue(&picture(&w, "Model"), MOSS);
+    assert!(moss > 200 && moss < without * 9 / 10, "{moss} of {without}");
+    press(&mut w, "Import");
+    let gold = seen(&w);
+    let moss = of_hue(&gold, MOSS);
+    assert!(moss > 200 && of_hue(&gold, GOLD[0]) > 200);
+    press(&mut w, "Deep Sea");
+    let sea = seen(&w);
+    assert!(of_hue(&sea, SEA[0]) > 200 && of_hue(&sea, GOLD[0]) == 0);
+    let after = of_hue(&sea, MOSS);
+    assert!(after.abs_diff(moss) < moss / 20, "{after} and {moss}");
 }
 
 #[test]

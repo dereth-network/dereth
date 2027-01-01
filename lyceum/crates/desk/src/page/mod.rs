@@ -17,6 +17,7 @@ pub(crate) mod art;
 pub(crate) mod cast;
 pub(crate) mod change;
 pub(crate) mod changes;
+mod dye;
 pub(crate) mod finish;
 pub(crate) mod game;
 pub(crate) mod groups;
@@ -42,6 +43,7 @@ pub(crate) mod sets;
 pub(crate) mod take;
 pub(crate) mod talk;
 pub(crate) mod texture;
+mod tried;
 pub(crate) mod wrong;
 
 pub use game::Which as Rules;
@@ -102,7 +104,7 @@ pub enum Page {
     /// The look of this thing, to be changed, or a look of the world's own.
     Look(Looked),
     /// This picture, to be a texture of the world's own, laid here.
-    Texture(Option<PathBuf>, Option<Lay>),
+    Texture(Option<PathBuf>, Option<Box<Lay>>),
     /// This model, to be one of the world's own, for this.
     Model(Option<PathBuf>, Option<For>),
     /// The world's own artwork of this sort.

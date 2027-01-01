@@ -14,11 +14,12 @@ use lyceum_play::Stage as At;
 use toml::Value;
 
 use crate::common::plays;
-use crate::land::dressed::{choose, open, toy, world, CLOAK, DUMMY, SPARE};
+use crate::land::dressed::{choose, open, toy, with_drudges, world, CLOAK, DUMMY, SPARE};
 use crate::land::files::of;
+use crate::land::own_textures::plain as plain_picture;
 use crate::played::Stage;
 use crate::small::{
-    acts, at, nothing, open_as, opening_dressed, press, reads, rest, Scratch, Window, FORGED,
+    acts, at, nothing, open_as, opening_dressed, press, put, reads, rest, Scratch, Window, FORGED,
 };
 use crate::toy::BOX;
 
@@ -152,6 +153,94 @@ fn a_brightness_is_written_once_when_the_pointer_lets_go_and_the_next_color_begi
 }
 
 /// Every number the world's own records have with the changes in, by their kinds and names.
+#[test]
+fn what_has_only_a_model_gets_a_look_that_starts_as_the_model_is() {
+    let s = Scratch::new();
+    let places = with_drudges(&s);
+    let mut w = open(&nothing(), &s, Some(places));
+    choose(&mut w, "thing 11");
+    press(&mut w, "Edit Look");
+    let said = |w: &Window, what: &str| w.names().iter().any(|n| n.contains(what));
+    assert!(said(&w, "has only a model"), "{:?}", w.names());
+    press(&mut w, "All 2 with this model");
+    press(&mut w, "Add Look");
+    assert_eq!(acts(&w), 1, "{:?}", w.names());
+    let id = clothes(&w, "thing 11");
+    assert!(id.is_some() && id == clothes(&w, "thing 12"));
+    let text = |w: &Window| brought(w).into_iter().next().expect("the look").1;
+    let plain = text(&w);
+    assert!(
+        !plain.contains("like") && plain.contains("part = 1"),
+        "{plain}"
+    );
+    // Its parts are those of the model, and none of them is changed.
+    assert!(w.has("Part 0") && w.has("Part 1"), "{:?}", w.names());
+    assert!(!w.has("Reset Part") && !w.has("Remove Part"));
+    assert!(w.has("This look has no colors to choose from."));
+    // A texture is laid on one, which nobody can dye.
+    press(&mut w, "Import Texture…");
+    put(
+        &mut w,
+        "File",
+        &plain_picture(&s, "moss.png", (8, 8), [9, 200, 9]),
+    );
+    assert!(
+        w.has("This look has no colors to take the dyes from."),
+        "{:?}",
+        w.names()
+    );
+    press(&mut w, "Import");
+    assert!(
+        w.has("Reset Part") && !w.has("Remove Part"),
+        "{:?}",
+        w.names()
+    );
+    press(&mut w, "Reset Part");
+    let look = |w: &Window| {
+        let all = brought(w).into_iter();
+        let mut all = all.filter(|b| b.0 == "records/drudge.toml");
+        all.next().expect("the look").1
+    };
+    let parsed = |text: &str| text.parse::<toml::Table>().expect("TOML");
+    let sorted = |text: &str| {
+        let mut all = parsed(text)["clothing"][0]["body"][0]["parts"].clone();
+        let all = all.as_array_mut().expect("parts");
+        all.sort_by_key(|p| p["part"].as_integer());
+        all.clone()
+    };
+    assert_eq!(sorted(&look(&w)), sorted(&plain));
+    assert!(!w.has("Reset Part"));
+    for _ in 0..3 {
+        undo(&mut w);
+    }
+    assert!(brought(&w).is_empty() && clothes(&w, "thing 11").is_none());
+}
+
+#[test]
+fn a_texture_that_many_parts_have_is_changed_on_all_of_them_in_one_step() {
+    let s = Scratch::new();
+    let places = with_drudges(&s);
+    let mut w = open(&nothing(), &s, Some(places));
+    choose(&mut w, "thing 11");
+    press(&mut w, "Edit Look");
+    press(&mut w, "Add Look");
+    let before = brought(&w);
+    press(&mut w, "Change on all 2 parts with this texture");
+    press(&mut w, "Import Texture…");
+    put(
+        &mut w,
+        "File",
+        &plain_picture(&s, "moss.png", (8, 8), [9, 200, 9]),
+    );
+    press(&mut w, "Import");
+    let all = brought(&w);
+    let look = all.iter().find(|b| b.0 == "records/drudge.toml");
+    let look = &look.expect("the look").1;
+    assert_eq!(look.matches("\"moss\"").count(), 2, "{look}");
+    undo(&mut w);
+    assert_eq!(brought(&w), before);
+}
+
 fn numbers(w: &Window) -> BTreeMap<(String, String), u32> {
     let room = w.app().room().expect("a world is open");
     let all = room.picture().view().numbers();

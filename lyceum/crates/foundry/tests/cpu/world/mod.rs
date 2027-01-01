@@ -10,6 +10,7 @@ pub mod dyes;
 mod format;
 mod import;
 mod layer_rows;
+mod looks;
 mod model_import;
 mod piece;
 mod publish;

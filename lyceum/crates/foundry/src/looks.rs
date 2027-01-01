@@ -616,6 +616,30 @@ pub(crate) fn description(
     od
 }
 
+/// Dresses `out`, a description of the body `setup`, in `table` and its color `scheme`, as
+/// [`build_obj_desc`] does. Scheme 0 of a pack's table is its own colors. The rule for making a
+/// character takes 0 for no color at all, so here they are laid on as any other scheme.
+pub fn dress(
+    table: &ClothingTable,
+    setup: DataId,
+    scheme: u32,
+    shade: f64,
+    palettes: &mut dyn FnMut(DataId) -> Vec<DataId>,
+    out: &mut ObjDesc,
+) -> bool {
+    const OWN: u32 = u32::MAX;
+    match table.palette_templates.get(&0).filter(|_| scheme == 0) {
+        None => build_obj_desc(table, setup, scheme, shade, palettes, out),
+        Some(own) => {
+            let table = ClothingTable {
+                palette_templates: BTreeMap::from([(OWN, own.clone())]),
+                ..table.clone()
+            };
+            build_obj_desc(&table, setup, OWN, shade, palettes, out)
+        }
+    }
+}
+
 /// Look `l` in the parts of its own, for where no server says what it wears: a creature in its
 /// setup's parts and its own changes, and anything else in its clothing look, as the client dresses
 /// a body in a clothing table.
@@ -631,7 +655,7 @@ pub fn plain(l: &Look, files: &dyn LookFiles) -> ObjDesc {
     let clothing = l.clothing_base.filter(|_| !l.is_creature());
     if let (Some(table), Some(setup)) = (clothing.and_then(|t| files.clothing(t)), l.setup) {
         let scheme = l.palette_template.and_then(|t| u32::try_from(t).ok());
-        build_obj_desc(
+        dress(
             &table,
             DataId(setup),
             scheme.unwrap_or(0),

@@ -31,45 +31,76 @@ fn side(n: u32) -> u32 {
     }
 }
 
+/// The points of the PNG `bytes`, and its size.
+fn points(bytes: &[u8]) -> Result<(Vec<u8>, (u32, u32)), String> {
+    let bad = |e: png::DecodingError| match e {
+        png::DecodingError::Format(_) => "it isn't a PNG picture, or is damaged".to_owned(),
+        e => format!("it can't be read: {e}"),
+    };
+    let mut decoder = png::Decoder::new(bytes);
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let (w, h) = {
+        let header = decoder.read_header_info().map_err(bad)?;
+        (header.width, header.height)
+    };
+    if w > MOST || h > MOST {
+        return Err(format!(
+            "it is {w} × {h} pixels, and {MOST} × {MOST} is the most"
+        ));
+    }
+    let mut reader = decoder.read_info().map_err(bad)?;
+    let mut all = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut all).map_err(bad)?;
+    let points = &all[..info.buffer_size()];
+    let rgba: Vec<u8> = match info.color_type {
+        png::ColorType::Grayscale => points.iter().flat_map(|v| [*v, *v, *v, 255]).collect(),
+        png::ColorType::GrayscaleAlpha => {
+            let all = points.as_chunks::<2>().0.iter();
+            all.flat_map(|[v, a]| [*v, *v, *v, *a]).collect()
+        }
+        png::ColorType::Rgb => {
+            let all = points.as_chunks::<3>().0.iter();
+            all.flat_map(|[r, g, b]| [*r, *g, *b, 255]).collect()
+        }
+        png::ColorType::Rgba => points.to_vec(),
+        png::ColorType::Indexed => return Err("its palette can't be read".to_owned()),
+    };
+    Ok((rgba, (w, h)))
+}
+
 impl Picture {
     /// Reads the PNG `bytes`, and brings it to the nearest size a texture can have.
     ///
     /// # Errors
     /// It isn't a PNG, is damaged, or is larger than anyone draws.
     pub fn read(bytes: &[u8]) -> Result<Self, String> {
-        let bad = |e: png::DecodingError| match e {
-            png::DecodingError::Format(_) => "it isn't a PNG picture, or is damaged".to_owned(),
-            e => format!("it can't be read: {e}"),
+        let (rgba, was) = points(bytes)?;
+        Ok(Self::sized(rgba, was))
+    }
+
+    /// Reads the PNG `bytes` that says where dyes color a texture of the size `size`, in that size:
+    /// white there, black elsewhere.
+    ///
+    /// # Errors
+    /// As [`Self::read`], and one with nothing white in it.
+    pub fn dye_areas(bytes: &[u8], size: (u32, u32)) -> Result<Self, String> {
+        let (rgba, was) = points(bytes)?;
+        let rgba = sized(&rgba, was, size);
+        // As white as a dye needs it: half, and what is see-through isn't.
+        let is_white = |[r, g, b, a]: &[u8; 4]| {
+            let [r, g, b, a] = [*r, *g, *b, *a].map(u32::from);
+            (3 * r + 6 * g + b) * a >= 10 * 255 * 255 / 2
         };
-        let mut decoder = png::Decoder::new(bytes);
-        decoder.set_transformations(png::Transformations::normalize_to_color8());
-        let (w, h) = {
-            let header = decoder.read_header_info().map_err(bad)?;
-            (header.width, header.height)
-        };
-        if w > MOST || h > MOST {
-            return Err(format!(
-                "it is {w} × {h} pixels, and {MOST} × {MOST} is the most"
-            ));
+        let white: Vec<bool> = rgba.as_chunks::<4>().0.iter().map(is_white).collect();
+        if !white.contains(&true) {
+            return Err("nothing in it is white".to_owned());
         }
-        let mut reader = decoder.read_info().map_err(bad)?;
-        let mut all = vec![0; reader.output_buffer_size()];
-        let info = reader.next_frame(&mut all).map_err(bad)?;
-        let points = &all[..info.buffer_size()];
-        let rgba: Vec<u8> = match info.color_type {
-            png::ColorType::Grayscale => points.iter().flat_map(|v| [*v, *v, *v, 255]).collect(),
-            png::ColorType::GrayscaleAlpha => {
-                let all = points.as_chunks::<2>().0.iter();
-                all.flat_map(|[v, a]| [*v, *v, *v, *a]).collect()
-            }
-            png::ColorType::Rgb => {
-                let all = points.as_chunks::<3>().0.iter();
-                all.flat_map(|[r, g, b]| [*r, *g, *b, 255]).collect()
-            }
-            png::ColorType::Rgba => points.to_vec(),
-            png::ColorType::Indexed => return Err("its palette can't be read".to_owned()),
+        let point = |white: &bool| match white {
+            true => [255; 4],
+            false => [0, 0, 0, 255],
         };
-        Ok(Self::sized(rgba, (w, h)))
+        let rgba = white.iter().flat_map(point).collect();
+        Ok(Self { rgba, size, was })
     }
 
     /// Reads the PNG or the JPEG `bytes`, as [`Self::read`] does a PNG.
@@ -142,18 +173,20 @@ impl Picture {
     }
 
     /// The rows that bring it as the texture `name`, which a person calls `title`; its file in the
-    /// pack is `path`.
+    /// pack is `path`, and `dye` that of its [`Self::dye_areas`].
     #[must_use]
-    pub fn rows(&self, name: &str, title: &str, path: &str) -> String {
-        let format = match self.is_clear() {
-            true => "a8r8g8b8",
-            false => "r8g8b8",
-        };
+    pub fn rows(&self, name: &str, title: &str, (path, dye): (&str, Option<&str>)) -> String {
         let said = |text: &str| toml_edit::Value::from(text).to_string();
+        // One that dyes color gets the format that takes.
+        let how = match dye {
+            Some(dye) => format!("dye = {}", said(dye)),
+            None if self.is_clear() => "format = \"a8r8g8b8\"".to_owned(),
+            None => "format = \"r8g8b8\"".to_owned(),
+        };
         let mut out = String::new();
         let _ = write!(
             out,
-            "[[render-surface]]\nname = {name}\npicture = {path}\nformat = \"{format}\"\n\n\
+            "[[render-surface]]\nname = {name}\npicture = {path}\n{how}\n\n\
              [[surface-texture]]\nname = {name}\ntitle = {title}\nlevels = [{name}]\n",
             name = said(name),
             title = said(title),
@@ -272,10 +305,14 @@ mod tests {
         let bytes = one.png().unwrap();
         assert_eq!(Picture::read(&bytes).unwrap(), one);
         assert!(!one.is_clear());
-        assert!(one.rows("a", "A", "art/a.png").contains("\"r8g8b8\""));
+        assert!(one
+            .rows("a", "A", ("art/a.png", None))
+            .contains("\"r8g8b8\""));
         let clear = picture((2, 2), |x, _| [1, 2, 3, if x == 0 { 0 } else { 255 }]);
         assert_eq!(Picture::read(&clear.png().unwrap()).unwrap(), clear);
-        assert!(clear.rows("a", "A", "art/a.png").contains("\"a8r8g8b8\""));
+        assert!(clear
+            .rows("a", "A", ("art/a.png", None))
+            .contains("\"a8r8g8b8\""));
     }
 
     #[test]
@@ -314,9 +351,51 @@ mod tests {
     }
 
     #[test]
+    fn dye_areas_are_black_and_white_in_the_size_of_their_texture() {
+        // White, half see-through white, light gray, dark gray.
+        let all = [
+            [255; 4],
+            [255, 255, 255, 90],
+            [140, 140, 140, 255],
+            [100, 100, 100, 255],
+        ];
+        let drawn = picture((4, 1), |x, _| all[x as usize]);
+        let areas = Picture::dye_areas(&drawn.png().unwrap(), (4, 1)).unwrap();
+        let [white, black] = [[255; 4], [0, 0, 0, 255]];
+        assert_eq!(areas.rgba.as_chunks::<4>().0, [white, black, white, black]);
+        let large = picture((64, 64), |x, _| if x < 32 { white } else { black });
+        let areas = Picture::dye_areas(&large.png().unwrap(), (16, 32)).unwrap();
+        assert_eq!((areas.size, areas.was), ((16, 32), (64, 64)));
+        let whites = areas
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| **p == white);
+        assert_eq!(whites.count(), 16 * 32 / 2);
+        let none = picture((2, 2), |_, _| black).png().unwrap();
+        let why = Picture::dye_areas(&none, (2, 2)).unwrap_err();
+        assert!(why.contains("white"), "{why}");
+    }
+
+    #[test]
+    fn what_dyes_color_is_written_without_a_format() {
+        let one = picture((1, 1), |_, _| [9, 9, 9, 255]);
+        let rows = one.rows("a", "A", ("art/a.png", Some("art/a-dye.png")));
+        let rows: toml::Table = rows.parse().unwrap();
+        let row = &rows["render-surface"][0];
+        assert_eq!(row["dye"].as_str(), Some("art/a-dye.png"));
+        assert!(row.get("format").is_none());
+    }
+
+    #[test]
     fn a_title_with_quotes_is_still_one_row() {
         let one = picture((1, 1), |_, _| [0, 0, 0, 255]);
-        let rows = one.rows("war-paint", "The \"Red\" \\ Paint", "art/war-paint.png");
+        let rows = one.rows(
+            "war-paint",
+            "The \"Red\" \\ Paint",
+            ("art/war-paint.png", None),
+        );
         let rows: toml::Table = rows.parse().unwrap();
         let title = rows["surface-texture"][0]["title"].as_str();
         assert_eq!(title, Some("The \"Red\" \\ Paint"));

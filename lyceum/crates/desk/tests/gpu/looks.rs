@@ -13,7 +13,7 @@ use egui::{vec2, Key, Modifiers, Rect};
 use lyceum_desk::Places;
 use lyceum_foundry::looks::DatFiles;
 use lyceum_looks::artist::GROUND;
-use lyceum_looks::{start, Artist, Ask, Body, MotionCommand, ObjDesc, PaletteRange, View};
+use lyceum_looks::{start, Artist, Ask, Body, MotionCommand, ObjDesc, PaletteRange, Small, View};
 use lyceum_window::{Gpu, Needs};
 
 use crate::dressed::{choose, open, world, GOLD, PLAIN, SEA};
@@ -439,4 +439,43 @@ fn a_texture_goes_with_the_one_of_the_same_side_on_another_body() {
         let found = start::goes_with(&store, &plain(&man), his[i], &plain(&woman));
         assert_eq!(found, Some(hers[other]), "{i}");
     }
+}
+
+/// A wing of a creature is modeled far from its own origin.
+#[test]
+fn a_part_by_itself_is_whole_and_in_the_middle_of_its_picture() {
+    require_dats();
+    let store = RetailDatStore::open_dir(&dat_dir()).expect("the retail files");
+    let (rings, bell) = channel();
+    let mut artist = Artist::new(Arc::new(move || {
+        let _ = rings.send(());
+    }));
+    let of = || {
+        Some(Body {
+            setup: DataId(0x0100_0344),
+            objdesc: ObjDesc::default(),
+            scale: 1.0,
+            motions: None,
+        })
+    };
+    let small = Small {
+        key: 1,
+        side: 64,
+        of: Arc::new(of),
+    };
+    artist.pictures(&(1, Arc::new(store)), vec![small]);
+    let drawn = loop {
+        // Only one that hangs takes this long.
+        bell.recv_timeout(Duration::from_secs(120)).expect("drawn");
+        if let Some(drawn) = artist.take().1.pop() {
+            break drawn;
+        }
+    };
+    let picture = drawn.picture.expect("the files have it");
+    let points = picture.rgba.as_chunks::<4>().0.iter().enumerate();
+    let on = points.filter(|(_, p)| p[..3] != GROUND);
+    let across: Vec<usize> = on.map(|(i, _)| i % 64).collect();
+    let (low, high) = (across.iter().min(), across.iter().max());
+    let (low, high) = (low.expect("it is seen"), high.expect("it is seen"));
+    assert!((low + high).abs_diff(64) < 12, "from {low} to {high}");
 }

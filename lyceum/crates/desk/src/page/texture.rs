@@ -4,8 +4,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use egui::{vec2, ColorImage, Rect, TextureHandle, TextureOptions, Ui};
+use egui::{vec2, ColorImage, Rect, ScrollArea, TextureHandle, TextureOptions, Ui};
 use lyceum_annals::brought::{Numbers, Says};
+use lyceum_annals::tell::untitled;
 use lyceum_annals::{Act, What};
 use lyceum_foundry::clothing_edit::Named;
 use lyceum_foundry::picture_import::{Picture, LONGEST};
@@ -14,9 +15,12 @@ use lyceum_widgets::theme::{self, Look, PAD};
 use lyceum_widgets::Image;
 use lyceum_window::Browse;
 
+use super::dye::{self, Areas};
 use super::look::{self, Lay, LINE};
+use super::model::halves;
 use super::send::note;
 use super::take::path;
+use super::tried::{Seen, Trial};
 use super::Page;
 use crate::art::{New, Sort};
 use crate::doer::Order;
@@ -24,6 +28,11 @@ use crate::draw;
 use crate::job::Slot;
 use crate::panel::{Now, Wish};
 use crate::paths;
+use crate::shape::Given;
+
+mod seen;
+
+use seen::Asked;
 
 /// How wide the names of the fields are.
 const NAMES: f32 = 100.0;
@@ -42,17 +51,25 @@ pub(crate) fn is_one(path: &Path) -> bool {
     end.is_some_and(|e| e.eq_ignore_ascii_case(END))
 }
 
+/// What a picture of a body with it is of: the file, how often it was read, where dyes color it, the
+/// picture of the world, and the files.
+type Key = (PathBuf, u32, Option<(PathBuf, u32)>, u64, u32);
+
 /// The page of it.
 pub(crate) struct Importing {
     pub file: Option<PathBuf>,
     /// The texture of a part of a look that it is laid instead of.
-    pub lay: Option<Lay>,
+    pub lay: Option<Box<Lay>>,
     /// What the person calls it, once they said so.
     called: Option<String>,
     /// How often the file was to be read again.
     again: u32,
     read: Slot<(PathBuf, u32), Result<Arc<Picture>, String>>,
-    shown: Option<(Arc<Picture>, TextureHandle)>,
+    dyes: Areas,
+    /// It, and its dye areas.
+    shown: [Option<(Arc<Picture>, TextureHandle)>; 2],
+    asked: Option<(Key, Result<Asked, String>)>,
+    seen: Slot<Key, Result<Arc<Seen>, String>>,
     form: FormState,
 }
 
@@ -65,31 +82,38 @@ impl std::fmt::Debug for Importing {
     }
 }
 
-/// The picture in the file at `path`.
-fn read(path: &Path) -> Result<Arc<Picture>, String> {
+/// What is in the file at `path`.
+pub(super) fn bytes(path: &Path) -> Result<Vec<u8>, String> {
     let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
     if size > LARGEST {
         return Err(format!("it is larger than {} MB", LARGEST >> 20));
     }
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    Picture::read(&bytes).map(Arc::new)
+    std::fs::read(path).map_err(|e| e.to_string())
+}
+
+/// The picture in the file at `path`.
+fn read(path: &Path) -> Result<Arc<Picture>, String> {
+    Picture::read(&bytes(path)?).map(Arc::new)
 }
 
 /// What a picture is called by the name of its file.
 pub(super) fn name_of(file: &Path) -> String {
     let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-    draw::capital(stem.replace(['_', '-'], " ").trim())
+    untitled(stem)
 }
 
 impl Importing {
-    pub fn new(file: Option<PathBuf>, lay: Option<Lay>) -> Self {
+    pub fn new(file: Option<PathBuf>, lay: Option<Box<Lay>>) -> Self {
         Self {
             file,
             lay,
             called: None,
             again: 0,
             read: Slot::default(),
-            shown: None,
+            dyes: Areas::default(),
+            shown: [None, None],
+            asked: None,
+            seen: Slot::default(),
             form: FormState::default(),
         }
     }
@@ -97,13 +121,11 @@ impl Importing {
     /// Has the file read again: someone may have drawn on.
     pub fn ask_again(&mut self) {
         self.again += 1;
+        self.dyes.ask_again();
     }
 
     pub fn show(&mut self, ui: &mut Ui, now: &Now<'_>) {
-        let look = Look::of(ui);
         let inner = ui.max_rect().shrink2(vec2(PAD * 2.0, PAD));
-        // Every line ends where the one the file is asked for in does.
-        let inner = inner.with_max_x(inner.max.x.min(inner.min.x + paths::WIDEST));
         let mut page = draw::area(ui, inner);
         let ui = &mut page;
         ui.spacing_mut().item_spacing.y = 6.0;
@@ -111,11 +133,39 @@ impl Importing {
         if let Some(why) = look::why_not(now) {
             return note(ui, why);
         }
-        note(
-            ui,
-            "Drop a PNG on this window, or browse for it. Dyes and color schemes don't change an \
-             imported texture.",
-        );
+        // What it is laid on is seen beside the fields, once its files are there.
+        let given = self.lay.is_some() && now.files.are_given();
+        let given = given.then(|| now.shapes.borrow_mut().given(now).ok().flatten());
+        let Some(given) = given.flatten() else {
+            // Every line ends where the one the file is asked for in does.
+            let rest = ui.available_rect_before_wrap();
+            let rest = rest.with_max_x(rest.max.x.min(rest.min.x + paths::WIDEST));
+            return self.fields(&mut draw::area(ui, rest), now, None);
+        };
+        let (fields, picture) = halves(ui);
+        let mut column = draw::area(ui, fields);
+        ScrollArea::vertical()
+            .id_salt("import texture")
+            .auto_shrink(false)
+            .show(&mut column, |ui| self.fields(ui, now, Some(&given)));
+        let (Some(file), Some(Ok(_))) = (&self.file, self.read.get()) else {
+            return;
+        };
+        let about = look::hash(&("texture", file));
+        let seen = match self.seen.get() {
+            Some(Err(_)) => return,
+            Some(Ok(seen)) => Some(seen),
+            None => None,
+        };
+        let given = seen.map(|s| Arc::clone(&s.given));
+        let body = seen.map(|s| s.body.clone());
+        let mut shapes = now.shapes.borrow_mut();
+        shapes.on_page(ui, picture, (about, body), given, "Texture");
+    }
+
+    fn fields(&mut self, ui: &mut Ui, now: &Now<'_>, given: Option<&Arc<Given>>) {
+        let look = Look::of(ui);
+        note(ui, "Drop a PNG on this window, or browse for it.");
         if let Some(lay) = &self.lay {
             line(ui, "Apply To", &lay.called);
             if !lay.but.is_empty() {
@@ -136,6 +186,7 @@ impl Importing {
         let asked = paths::asked(ui, now, &mut self.form, (field, is), png, path);
         if let Some(file) = asked.into_iter().next() {
             (self.file, self.called) = (Some(file), None);
+            self.dyes.file = None;
         }
         let Some(file) = self.file.clone() else {
             return;
@@ -164,24 +215,43 @@ impl Importing {
             let words = format!(
                 "The sides of a texture are 1, 2, 4, 8 … {LONGEST} pixels, so it is imported at {w} × {h}."
             );
-            line(ui, "", &words);
+            note(ui, &words);
+        }
+        let dyes = match &self.lay {
+            Some(lay) if lay.colors.scheme.is_none() => {
+                line(ui, "Dye Areas", dye::NO_COLORS);
+                None
+            }
+            _ => match self.dyes.show(ui, now, &mut self.form, picture.size) {
+                Ok(dyes) => dyes,
+                Err(()) => return,
+            },
+        };
+        let tried = match given {
+            Some(given) => self.tries(now, given, &picture, dyes.as_ref()),
+            None => Some(Ok(())),
+        };
+        if let Some(Err(why)) = &tried {
+            let words = format!("This texture can't be used here: {why}.");
+            ui.horizontal_wrapped(|ui| draw::say(ui, words, theme::text(), look.ask.ink));
         }
         ui.add_space(4.0);
-        let ready = !now.is_busy();
+        let ready = !now.is_busy() && matches!(tried, Some(Ok(())));
         let button = ui.horizontal(|ui| {
             ui.add_space(LINE);
             draw::main_button(ui, "Import", ready).clicked()
         });
         ui.add_space(8.0);
-        self.draws(ui, &picture);
+        self.draws(ui, &picture, dyes.as_ref());
         if button.inner && ready {
-            match act(now, &picture, &name, self.lay.as_ref()) {
+            match act(now, (&picture, dyes.as_deref()), &name, self.lay.as_deref()) {
                 Ok(act) => {
                     now.order(Order::Do(act), self.lay.is_none());
                     match self.lay {
                         Some(_) => now.wish(Wish::Back),
                         None => {
                             (self.file, self.called) = (None, None);
+                            self.dyes.file = None;
                             now.wish(Wish::Open(Page::Art(Sort::Texture)));
                         }
                     }
@@ -191,29 +261,95 @@ impl Importing {
         }
     }
 
-    /// The picture as it will be, whole.
-    fn draws(&mut self, ui: &mut Ui, picture: &Arc<Picture>) {
-        if self
-            .shown
-            .as_ref()
-            .is_none_or(|s| !Arc::ptr_eq(&s.0, picture))
-        {
-            let size = [picture.size.0 as usize, picture.size.1 as usize];
-            let image = ColorImage::from_rgba_unmultiplied(size, &picture.rgba);
-            let texture = ui
-                .ctx()
-                .load_texture("a texture", image, TextureOptions::LINEAR);
-            self.shown = Some((Arc::clone(picture), texture));
+    /// Has the look it is for made with it, over the files `given`: whether that can be, once it is
+    /// known.
+    fn tries(
+        &mut self,
+        now: &Now<'_>,
+        given: &Arc<Given>,
+        picture: &Arc<Picture>,
+        dyes: Option<&Arc<Picture>>,
+    ) -> Option<Result<(), String>> {
+        let (lay, file, months) = (
+            self.lay.as_ref()?,
+            self.file.as_ref()?,
+            now.files.months(now)?,
+        );
+        let dyed = dyes.and(self.dyes.key());
+        let key = (
+            file.clone(),
+            self.again,
+            dyed,
+            now.picture.revision,
+            given.n,
+        );
+        if self.asked.as_ref().is_none_or(|a| a.0 != key) {
+            let asked = look::laid(now, lay, &Named::Symbol(seen::NAME.to_owned()));
+            let asked = asked.and_then(|text| {
+                let own = now.picture.art().named(&lay.place, &lay.name);
+                let id = own
+                    .and_then(|o| o.id)
+                    .ok_or("the look isn't there any more")?;
+                let view = now.view();
+                let pack = view.pack(lay.place.pack);
+                Ok(Asked {
+                    trial: Trial {
+                        months: Arc::clone(&months),
+                        picture: Arc::clone(now.picture),
+                        at: now.at,
+                        pack: (pack.name.clone(), pack.dir.clone()),
+                        given: Arc::clone(given),
+                    },
+                    look: (lay.place.path.clone(), text, id),
+                    colors: lay.colors,
+                    texture: Arc::clone(picture),
+                    dyes: dyes.cloned(),
+                })
+            });
+            self.asked = Some((key.clone(), asked));
         }
-        let Some((_, texture)) = &self.shown else {
-            return;
+        let asked = match &self.asked.as_ref()?.1 {
+            Ok(asked) => asked.clone(),
+            Err(why) => return Some(Err(why.trim_end_matches('.').to_owned())),
         };
-        let size = texture.size_vec2();
-        let most = SIDE.min(ui.available_height()).max(1.0);
-        let size = size * (most / size.max_elem());
-        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-        let whole = Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
-        Image::of(texture.id(), whole).paint(ui.painter(), rect);
+        self.seen
+            .want(now.jobs, &key, move || asked.make().map(Arc::new));
+        let seen = self.seen.get().filter(|_| self.seen.has(&key))?;
+        Some(seen.as_ref().map(drop).map_err(Clone::clone))
+    }
+
+    /// The picture as it will be, whole, and where dyes color it.
+    fn draws(&mut self, ui: &mut Ui, picture: &Arc<Picture>, dyes: Option<&Arc<Picture>>) {
+        let both = [Some(picture), dyes];
+        let gap = ui.spacing().item_spacing.x;
+        let wide = match dyes {
+            Some(_) => (ui.available_width() - gap) / 2.0,
+            None => ui.available_width(),
+        };
+        let most = SIDE.min(wide).max(1.0);
+        ui.horizontal_top(|ui| {
+            for (shown, picture) in self.shown.iter_mut().zip(both) {
+                let Some(picture) = picture else {
+                    *shown = None;
+                    continue;
+                };
+                let (_, texture) = match shown.take().filter(|s| Arc::ptr_eq(&s.0, picture)) {
+                    Some(same) => shown.insert(same),
+                    None => {
+                        let size = [picture.size.0 as usize, picture.size.1 as usize];
+                        let image = ColorImage::from_rgba_unmultiplied(size, &picture.rgba);
+                        let options = TextureOptions::LINEAR;
+                        let texture = ui.ctx().load_texture("a texture", image, options);
+                        shown.insert((Arc::clone(picture), texture))
+                    }
+                };
+                let size = texture.size_vec2();
+                let size = size * (most / size.max_elem());
+                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                let whole = Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+                Image::of(texture.id(), whole).paint(ui.painter(), rect);
+            }
+        });
     }
 }
 
@@ -230,8 +366,14 @@ pub(super) fn line(ui: &mut Ui, name: &str, words: &str) {
     });
 }
 
-/// What brings `picture` into the world, called `called`, and lays it where it is for.
-fn act(now: &Now<'_>, picture: &Picture, called: &str, lay: Option<&Lay>) -> Result<Act, String> {
+/// What brings `picture` into the world with its dye areas, called `called`, and lays it where it is
+/// for.
+fn act(
+    now: &Now<'_>,
+    (picture, dyes): (&Picture, Option<&Picture>),
+    called: &str,
+    lay: Option<&Lay>,
+) -> Result<Act, String> {
     let view = now.view();
     let store = now.world.store.get();
     let store = store.ok_or("Pictures can't be added while changes to this world aren't kept.")?;
@@ -243,7 +385,12 @@ fn act(now: &Now<'_>, picture: &Picture, called: &str, lay: Option<&Lay>) -> Res
     let new = New::called(&view, (at, pack), called)?;
     let file = format!("art/{}.png", new.name);
     let sha256 = store.keep(&picture.png()?)?;
-    let rows = picture.rows(&new.name, called.trim(), &file);
+    let dyes = match dyes {
+        Some(areas) => Some((new.dyes(), store.keep(&areas.png()?)?)),
+        None => None,
+    };
+    let dye = dyes.as_ref().map(|d| d.0.as_str());
+    let rows = picture.rows(&new.name, called.trim(), (&file, dye));
     let brings = |path: String, says: Says| What::File {
         path,
         was: None,
@@ -254,6 +401,7 @@ fn act(now: &Now<'_>, picture: &Picture, called: &str, lay: Option<&Lay>) -> Res
         brings(new.path, Says::Text(rows)),
         brings(file, Says::Bytes(sha256)),
     ];
+    all.extend(dyes.map(|(file, sha256)| brings(file, Says::Bytes(sha256))));
     if let Some(lay) = lay {
         let text = look::laid(now, lay, &Named::Symbol(new.name))?;
         all.push(brings(lay.place.path.clone(), Says::Text(text)));

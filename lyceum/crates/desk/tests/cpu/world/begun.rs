@@ -6,7 +6,9 @@ use std::sync::Arc;
 use egui::{Key, Modifiers};
 use lyceum_desk::{Opening, Page, Places, Rules};
 
+use crate::common::plays;
 use crate::land::files::of;
+use crate::played::Stage;
 use crate::small::{
     acts, at, open_as, opening, press, read_at, reads, rest, type_seven, write, Scratch, Window,
     FORGED,
@@ -48,6 +50,35 @@ fn begun_on(s: &Scratch, (was, now): (&str, &str), files: Option<Places>) -> Win
 
 fn says(w: &Window, what: &str) -> bool {
     w.names().iter().any(|n| n.contains(what))
+}
+
+#[test]
+fn what_the_worlds_own_month_has_already_comes_along_when_it_is_played() {
+    let s = Scratch::new();
+    drop(begun(&s, "v1.0.0", "v1.0.0"));
+    let month = "mine/patches/2001-02-mine";
+    let patch = std::fs::read_to_string(s.path().join(month).join("patch.toml")).unwrap();
+    let patch = patch.replace("packs = []", "packs = [\"own\"]");
+    s.put(&format!("{month}/patch.toml"), &patch);
+    let blade = |class: u32, name: &str, sort: u32| {
+        format!("[[thing]]\nclass = {class}\ntype = \"Blade\"\nstring.Name = \"{name}\"\nint.ItemType = {sort}\n")
+    };
+    let rows = blade(70, "Saved Blade", 1) + &blade(71, "Saved Troll", 16);
+    s.put(&format!("{month}/packs/own/rows.toml"), &rows);
+    let from = s.path().join("mine/world.toml");
+    let mut w = open_as(Opening {
+        open: Arc::new(move |far| read_at(&from, far)),
+        root: s.path().join("mine"),
+        play: plays(&s, &Arc::new(Stage::default())),
+        ..opening(&s)
+    });
+    at(&mut w, 2, &Page::Play);
+    assert!(w.has("Saved Blade") && w.has("1 item"), "{:?}", w.names());
+    // Nobody carries a creature.
+    assert!(!w.has("Saved Troll"));
+    // The month before is the other world's: nothing of it comes by itself.
+    at(&mut w, FORGED, &Page::Play);
+    assert!(!w.has("1 item") && !w.has("Saved Blade"), "{:?}", w.names());
 }
 
 #[test]

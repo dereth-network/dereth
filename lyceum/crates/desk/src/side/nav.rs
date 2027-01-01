@@ -309,7 +309,7 @@ impl Nav {
         }
         works(now, &mut out);
         if look::why_not(now).is_none() {
-            out.push(Line::head("Your artwork"));
+            out.push(Line::head("Artwork"));
             let art = now.picture.art();
             for sort in Sort::ALL {
                 let all = art.sorted(sort);

@@ -266,7 +266,7 @@ impl All {
             return;
         }
         self.groups.rotate_right(1);
-        "Your artwork".clone_into(&mut self.groups[0]);
+        "Artwork".clone_into(&mut self.groups[0]);
         for one in &mut self.ones {
             one.group += 1;
             if let Some(title) = own.get(&one.id) {

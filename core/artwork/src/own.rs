@@ -694,6 +694,21 @@ impl Own {
         wrong
     }
 
+    /// [`Self::put_what_reads`] with only `files` another way in the pack `pack`, whose folder is
+    /// `dir`, and the rest of it as it was.
+    pub fn put_over(
+        &mut self,
+        update: &str,
+        (pack, dir): (&str, &Path),
+        files: BTreeMap<String, Arc<[u8]>>,
+    ) -> Vec<Error> {
+        let of = self.updates.iter().find(|u| u.id == update);
+        let of = of.and_then(|u| u.packs.iter().find(|p| p.name == pack));
+        let mut all = of.map_or_else(|| PackFiles::new(dir, BTreeMap::new()), |p| p.files.clone());
+        all.files.extend(files);
+        self.put_what_reads(update, pack, all)
+    }
+
     /// [`Self::put`] every pack of the folder `folder`, laid out as the module says, and take its
     /// lockfile when it has one.
     ///

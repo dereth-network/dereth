@@ -164,6 +164,12 @@ pub(crate) fn capital(word: &str) -> String {
     first.unwrap_or_default() + all.as_str()
 }
 
+/// What a person calls what rows call `name`, when they gave it no name of their own.
+#[must_use]
+pub fn untitled(name: &str) -> String {
+    capital(name.replace(['_', '-'], " ").trim())
+}
+
 /// Some of `all`, and how many more there are.
 pub(crate) fn some(all: &[String], most: usize) -> String {
     if all.len() <= most {
@@ -328,7 +334,8 @@ fn record(says: &Says) -> Option<String> {
         let mut rows = all.iter().filter_map(|(kind, v)| Some((kind, v.get(0)?)));
         rows.find_map(|(kind, row)| Some((kind, row.get(key)?.as_str()?)))
     };
-    let (kind, called) = called("title").or_else(|| called("name"))?;
+    let title = called("title").map(|(kind, title)| (kind, title.to_owned()));
+    let (kind, called) = title.or_else(|| called("name").map(|(k, n)| (k, untitled(n))))?;
     let kind = match kind.as_str() {
         "clothing" => "look",
         "model" => "model",

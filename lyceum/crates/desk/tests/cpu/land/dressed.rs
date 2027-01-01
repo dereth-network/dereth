@@ -49,7 +49,7 @@ fn palette(toy: &mut Toy, id: u32, [r, g, b]: [u8; 3]) -> DataId {
 /// The boxes' sides are of a picture whose points are colors of a palette, and clothes dye it.
 pub fn toy() -> Toy {
     let mut toy = Toy::village();
-    let plain = palette(&mut toy, 1, PLAIN);
+    let plain = palette(&mut toy, 0x7E, PLAIN);
     let [texture, pixels] = [DataId(0x0500_0011), DataId(0x0600_0011)];
     let side = 16;
     let picture = RenderSurface {
@@ -148,8 +148,8 @@ pub fn world(s: &Scratch) -> Places {
     let base = "small/base/rows.toml";
     let mut rows = std::fs::read_to_string(s.path().join(base)).expect("the rows");
     let (dummy, coat, cloak, hat) = (DUMMY.0, COAT.0, CLOAK.0, HAT.0);
-    // The palette its colors are laid over.
-    let under = 0x0400_0001;
+    // The palette its colors are laid over: the one characters are drawn with.
+    let under = 0x0400_007E;
     for (name, fields) in [
         (
             "Short Axe",
@@ -196,6 +196,22 @@ did.ClothingBase = {hat}
     );
     s.put(base, &rows);
     of(s, &toy())
+}
+
+/// The same with two drudges, which have a model and no look.
+pub fn with_drudges(s: &Scratch) -> Places {
+    let places = world(s);
+    let base = "small/base/rows.toml";
+    let mut rows = std::fs::read_to_string(s.path().join(base)).expect("the rows");
+    for (class, name) in [(11, "Drudge"), (12, "Drudge Chief")] {
+        let model = SPARE.0;
+        rows += &format!(
+            "[[thing]]\nclass = {class}\ntype = \"Person\"\nstring.Name = \"{name}\"\n\
+             did.Setup = {model}\n"
+        );
+    }
+    s.put(base, &rows);
+    places
 }
 
 /// That world, open on the graphics device `gpu` with the files of its months.

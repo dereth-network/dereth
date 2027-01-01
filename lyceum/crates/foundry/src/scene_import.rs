@@ -2,7 +2,7 @@
 //! pictures it is drawn with, with nothing else in it, and the row that brings it
 //! ([`crate::source`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -34,6 +34,9 @@ pub struct Model {
     pub pictures: (usize, usize),
     /// Its meshes by their names, in order, without lower details and collision.
     pub nodes: Vec<String>,
+    /// The size of its texture, when it has one that dyes can color; or why it hasn't, as a
+    /// sentence.
+    pub dyed: Result<(u32, u32), &'static str>,
 }
 
 /// The one file there is.
@@ -101,15 +104,17 @@ impl Model {
             triangles,
             pictures,
             nodes,
+            dyed: dyed(&scene),
         })
     }
 
     /// The row that brings it as the model `name`, which a person calls `title`; its file in the
-    /// pack is `path`. With `body` it is made for that body, its meshes for the parts that says.
+    /// pack is `path`, and `dye` the one that says where dyes color its texture. With
+    /// `body` it is made for that body, its meshes for the parts that says.
     #[must_use]
     pub fn row(
         &self,
-        (name, title, path): (&str, &str, &str),
+        (name, title, path, dye): (&str, &str, &str, Option<&str>),
         collision: Collision,
         body: Option<(u32, &BTreeMap<String, u32>)>,
     ) -> String {
@@ -126,6 +131,9 @@ impl Model {
             said(title),
             said(path),
         );
+        if let Some(dye) = dye {
+            let _ = writeln!(out, "dye = {}", said(dye));
+        }
         if let Some((setup, parts)) = body {
             let _ = writeln!(out, "body = 0x{setup:08X}");
             // What a mesh says by its name needs no more words.
@@ -136,6 +144,26 @@ impl Model {
             }
         }
         out
+    }
+}
+
+/// The size of the texture of `scene` that dyes can color.
+fn dyed(scene: &dereth_gltf::Scene) -> Result<(u32, u32), &'static str> {
+    let drawn = scene.parts.iter().filter(|p| is_drawn(&p.name));
+    let used: BTreeSet<usize> = drawn
+        .flat_map(|p| &p.primitives)
+        .map(|p| p.material)
+        .collect();
+    let material = match used.first() {
+        Some(n) if used.len() == 1 => scene.materials.get(*n),
+        _ => return Err("Only for a model with one material."),
+    };
+    let image = material.and_then(|m| m.image.as_deref());
+    let picture = image.and_then(|bytes| Picture::read(bytes).ok());
+    match picture {
+        None => Err("Only for a model with a texture."),
+        Some(p) if p.is_clear() => Err("Only for a texture without see-through areas."),
+        Some(p) => Ok(p.size),
     }
 }
 
@@ -763,8 +791,9 @@ mod tests {
             triangles: 1,
             pictures: (0, 0),
             nodes: Vec::new(),
+            dyed: Err(""),
         };
-        let names = ("plate", "My \"Plate\"", "art/plate.glb");
+        let names = ("plate", "My \"Plate\"", "art/plate.glb", None);
         let parts = BTreeMap::from([("part_09".to_owned(), 9), ("Left Boot".to_owned(), 3)]);
         let row = model.row(names, Collision::None, Some((0x0200_0001, &parts)));
         assert_eq!(

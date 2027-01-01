@@ -33,12 +33,11 @@ use dereth_animation::parts::ObjDesc;
 use dereth_dat::{DbType, RetailDatStore};
 use dereth_primitives::{ContainerEra, DataId};
 use dereth_rules::appearance::{Look, LookFiles as _, Wield};
-use dereth_scene::preview::build_obj_desc;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::looks::{plain, DatFiles};
+use crate::looks::{dress, plain, DatFiles};
 
 /// The form of the questions and answers this asks in.
 const FORM: u64 = 1;
@@ -512,7 +511,7 @@ fn wears_all(q: &Question, records: &Records) -> Answer {
             let scheme = named.or(w.palette_template.and_then(|p| u32::try_from(p).ok()));
             let own = w.shade.unwrap_or(0.0);
             let shade = if row.treasure { own } else { row.shade.into() };
-            build_obj_desc(
+            dress(
                 &*files.clothing(w.clothing_base?)?,
                 DataId(q.look.setup?),
                 scheme.unwrap_or(0),

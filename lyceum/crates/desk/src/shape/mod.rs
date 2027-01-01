@@ -22,6 +22,7 @@ use lyceum_looks::{look_key, Artist, Ask, Body, ObjDesc, Picture, Small, Wardrob
 use lyceum_widgets::Image;
 
 use self::pane::Pane;
+pub(crate) use self::rows::worn;
 use self::rows::Rows;
 use crate::files::{here, lack, Act, Files, Here, Said};
 use crate::job::{Jobs, Slot};

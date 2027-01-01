@@ -1,7 +1,7 @@
 //! What the rows of a thing say of how it looks: its own, and those of what it always wears.
 
 use dereth_rules::appearance::{id, Look, OwnChanges, Properties, Wield};
-use lyceum_annals::{Read, State, Val, View};
+use lyceum_annals::{ItemId, Read, State, Val, View};
 use lyceum_foundry::dresser::Question;
 
 use crate::thing::value;
@@ -175,6 +175,31 @@ fn wields(of: &Of<'_>, kind: u8, at: usize) -> Vec<Wield> {
     entries.filter_map(one).collect()
 }
 
+/// What the thing of the kind `kind` that stands as `state` has on or in its hands in the month at
+/// `at`, also by chance, and has a look: each once, in the list's order.
+pub(crate) fn worn(view: &View<'_>, (kind, state): (u8, &State), at: usize) -> Vec<ItemId> {
+    let list = value(view, state, "create_list").and_then(Val::list);
+    let entries = list.into_iter().flat_map(|l| l.iter());
+    let mut out = Vec::new();
+    for t in entries.filter_map(Val::table) {
+        let whole = |name| t.get(name).and_then(Val::int).unwrap_or(0);
+        if bits(whole("destination_type")) & WIELDED == 0 {
+            continue;
+        }
+        let name = (view.annals.schema).numbered(kind, whole("weenie_class_id"));
+        let item = name.and_then(|n| view.find_item(kind, &n));
+        let Some(item) = item.filter(|i| !out.contains(i)) else {
+            continue;
+        };
+        let state = view.state(item, at);
+        let look = value(view, &state, "did.ClothingBase").and_then(Val::int);
+        if state.present && look.is_some_and(|l| l != 0) {
+            out.push(item);
+        }
+    }
+    out
+}
+
 impl Rows {
     /// How what stands as `state` looks, a thing of the kind `kind`, with what the world has in the
     /// month at `at`.
@@ -197,9 +222,9 @@ impl Rows {
 #[cfg(test)]
 mod tests {
     use lyceum_annals::repository::lineage;
-    use lyceum_annals::{Annals, Read, Schema, Work};
+    use lyceum_annals::{Annals, Read, Schema, State, View, Work};
 
-    use super::Rows;
+    use super::{worn, Rows};
 
     const SCHEMA: &str = r#"{
       "rows": { "thing": { "item": "thing {class}", "file": "thing/{class:03}.toml", "key": ["class"],
@@ -255,7 +280,15 @@ int.ValidLocations = 1024
 "#;
 
     fn read(class: i64) -> Rows {
-        let name = format!("lyceum-look-rows-{}-{class}", std::process::id());
+        in_world(class, |view, of| Rows::read(view, of, 0))
+    }
+
+    fn in_world<T>(class: i64, read: impl Fn(&View<'_>, (u8, &State)) -> T) -> T {
+        let name = format!(
+            "lyceum-look-rows-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        );
         let dir = std::env::temp_dir().join(name);
         std::fs::create_dir_all(dir.join("base")).unwrap();
         let world = "format_version = 1\nname = \"small\"\npacks = [\"base\"]\nlineage = []\n";
@@ -276,7 +309,7 @@ int.ValidLocations = 1024
         let view = work.over(&annals);
         let kind = annals.schema.kind("thing").unwrap();
         let item = view.item(&format!("thing {class}")).unwrap();
-        Rows::read(&view, (kind, &view.state(item, 0)), 0)
+        read(&view, (kind, &view.state(item, 0)))
     }
 
     #[test]
@@ -291,6 +324,14 @@ int.ValidLocations = 1024
         assert_eq!(worn, [Some(0x1000_0002)]);
         // In the color it is given there, and not in its own.
         assert_eq!(guard.of.wields[0].row.map(|r| r.palette), Some(7));
+    }
+
+    #[test]
+    fn what_has_a_look_of_all_it_wears_is_listed_once_also_by_chance() {
+        in_world(1, |view, of| {
+            let want = ["thing 2", "thing 3"].map(|n| view.item(n).unwrap());
+            assert_eq!(worn(view, of, 0), want);
+        });
     }
 
     #[test]

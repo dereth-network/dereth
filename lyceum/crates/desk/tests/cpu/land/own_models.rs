@@ -2,11 +2,13 @@
 
 use egui::{Key, Modifiers};
 use lyceum_annals::brought::{Place, Says};
+use lyceum_desk::Page;
+use lyceum_foundry::picture_import::Picture;
 use serde_json::{json, Value};
 
 use super::dressed::{choose, open, world};
-use super::own_textures::plain;
-use crate::small::{acts, nothing, press, put, reads, rest, Scratch, Window, FORGED};
+use super::own_textures::{half, plain};
+use crate::small::{acts, at, nothing, press, put, reads, rest, Scratch, Window, FORGED};
 
 /// A model in a file of its own: for each of `nodes`, its name and how high it is, a block a meter
 /// wide, painted with the picture `color` beside it.
@@ -168,6 +170,46 @@ fn each_mesh_goes_on_a_part_of_the_body_and_who_imports_it_says_the_ones_no_name
     );
     assert!(!row.contains("part_01"), "its name says it: {row}");
     assert!(w.has("Choose Part…"), "back at the look: {:?}", w.names());
+}
+
+#[test]
+fn a_model_for_a_look_is_brought_in_with_its_dye_areas() {
+    let (s, mut w) = begun();
+    plain(&s, "moss.png", (8, 8), [9, 200, 9]);
+    let file = blocks(&s, "plate", &[("part_01", 0.5)], "moss.png");
+    press(&mut w, "Edit Look");
+    press(&mut w, "Make a Copy");
+    press(&mut w, "Import Model…");
+    put(&mut w, "File", &file);
+    put(&mut w, "Dye Areas", &half(&s, "where.png", (8, 8)));
+    assert!(w.has("Import"), "{:?}", w.names());
+    press(&mut w, "Import");
+    let row = text(&w, "records/plate.toml").expect("the model");
+    assert!(row.contains("dye = \"art/plate-dye.png\""), "{row}");
+    let has = |w: &Window, path: &str| brought(w).iter().any(|b| b.0.path == path);
+    assert!(has(&w, "art/plate-dye.png") && has(&w, "art/plate.glb"));
+    w.key_with(Modifiers::COMMAND, Key::Z);
+    rest(&mut w);
+    assert!(!has(&w, "art/plate-dye.png"));
+}
+
+#[test]
+fn only_what_dyes_can_color_is_asked_for_dye_areas() {
+    let (s, mut w) = begun();
+    let file = blocks(&s, "post", &[("post", 0.5)], "iron.png");
+    // A thing by itself has no color schemes.
+    press(&mut w, "Import Model");
+    put(&mut w, "File", &file);
+    assert!(w.has("Import") && !w.has("Dye Areas"), "{:?}", w.names());
+    // See-through points can't be dyed on a model.
+    let rgba = [9, 200, 9, 0].repeat(64);
+    let (size, was) = ((8, 8), (8, 8));
+    let png = Picture { rgba, size, was }.png().expect("a picture");
+    std::fs::write(s.path().join("glass.png"), png).expect("its file");
+    let file = blocks(&s, "pane", &[("pane", 0.5)], "glass.png");
+    at(&mut w, FORGED, &Page::Model(Some(file.into()), None));
+    let why = "Only for a texture without see-through areas.";
+    assert!(w.has(why) && w.has("Import"), "{:?}", w.names());
 }
 
 #[test]

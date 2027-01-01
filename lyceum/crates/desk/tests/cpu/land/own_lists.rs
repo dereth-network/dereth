@@ -6,7 +6,7 @@ use lyceum_annals::brought::{Place, Says};
 
 use super::dressed::{choose, open, world};
 use super::own_models::blocks;
-use super::own_textures::plain;
+use super::own_textures::{half, plain};
 use crate::small::{acts, nothing, press, put, rest, Scratch, Window};
 
 fn brought(w: &Window) -> Vec<(Place, Says)> {
@@ -86,6 +86,22 @@ fn a_texture_is_removed_with_its_picture_once_no_look_has_it() {
     undo(&mut w);
     assert_eq!(brought(&w), before);
     assert!(w.has("War paint"), "{:?}", w.names());
+}
+
+#[test]
+fn a_texture_goes_with_its_dye_areas() {
+    let s = Scratch::new();
+    let places = world(&s);
+    let mut w = open(&nothing(), &s, Some(places));
+    plain(&s, "moss.png", (8, 8), [9, 200, 9]);
+    w.drop_file(s.path().join("moss.png"));
+    rest(&mut w);
+    put(&mut w, "Dye Areas", &half(&s, "where.png", (8, 8)));
+    press(&mut w, "Import");
+    let all = ["art/moss-dye.png", "art/moss.png", "records/moss.toml"];
+    assert_eq!(paths(&w), all);
+    press(&mut w, "Remove Moss");
+    assert!(paths(&w).is_empty(), "{:?}", paths(&w));
 }
 
 #[test]

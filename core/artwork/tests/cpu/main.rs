@@ -358,6 +358,29 @@ fn a_file_that_does_not_read_leaves_the_pack_s_other_files() {
 }
 
 #[test]
+fn files_put_over_a_pack_leave_the_rest_of_it() {
+    let rows = |name: &str| format!("[[model]]\nname = \"{name}\"\nfile = \"art/post.gltf\"\n");
+    let art = [
+        ("art/post.gltf", scene("post.bin").into_bytes()),
+        ("art/post.bin", corners()),
+    ];
+    let mut own = world();
+    own.put("june", "looks", pack(&rows("post"), &art)).unwrap();
+    // It is made of a file that the pack has.
+    let more = BTreeMap::from([(
+        "records/more.toml".into(),
+        Arc::from(rows("gate").as_bytes()),
+    )]);
+    let wrong = own.put_over("june", ("looks", Path::new("nowhere")), more.clone());
+    assert!(wrong.is_empty(), "{wrong:?}");
+    let names = format!("{:?}", own.records().collect::<Vec<_>>());
+    assert!(names.contains("post") && names.contains("gate"), "{names}");
+    // A pack there isn't has only them, and here what they name isn't there.
+    let wrong = own.put_over("june", ("others", Path::new("nowhere")), more);
+    assert_eq!(wrong.len(), 1, "{wrong:?}");
+}
+
+#[test]
 fn a_scene_that_changed_is_read_again_with_the_rows_as_they_were() {
     let rows = "[[model]]\nname = \"post\"\nfile = \"art/post.gltf\"\n";
     let with = |tall: f32| {

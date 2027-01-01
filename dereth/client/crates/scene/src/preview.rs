@@ -1114,8 +1114,14 @@ mod imp {
             if model.raw() >> 24 != 0x01 {
                 return self.add_object_dressed(store, gpu, model, objdesc);
             }
+            // Without a resting pose its part would stay as it is made while the object turns.
+            let rests = dereth_animation::data::AnimFrame {
+                frames: vec![Frame::new(Vec3::ZERO, Quat::IDENTITY)],
+                hooks: Vec::new(),
+            };
             let data = Arc::new(dereth_animation::data::SetupData {
                 parts: vec![model],
+                placement_frames: std::iter::once((0, rests)).collect(),
                 ..dereth_animation::data::SetupData::default()
             });
             self.add_setup_data(store, gpu, model, data, objdesc, None)

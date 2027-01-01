@@ -55,7 +55,7 @@ pub struct Said {
     /// The table it is a copy of.
     pub like: Option<u32>,
     /// Its schemes the pack changes: how each is dyed (`None` for one changed by hand), and
-    /// whether it is taken out.
+    /// whether it is taken out. One that only has another icon isn't among them.
     pub schemes: BTreeMap<u32, (Option<Dye>, bool)>,
     /// The parts it changes, each a body named by its id and the part's number.
     pub parts: BTreeSet<(u32, u32)>,
@@ -141,6 +141,33 @@ pub fn copy(text: Option<&str>, name: &str, like: u32) -> Result<Option<String>,
     Ok(finish(&doc))
 }
 
+/// `text` with a new table `name` that is a copy of none. It dresses the body `setup` in `parts`, each
+/// with the model there.
+///
+/// # Errors
+/// A name the file has, or a file that isn't TOML.
+pub fn start(
+    text: Option<&str>,
+    name: &str,
+    setup: u32,
+    parts: &[(u32, u32)],
+) -> Result<Option<String>, String> {
+    let mut doc = parse(text)?;
+    let all = rows(&mut doc, CLOTHING)?;
+    if position(all, "name", &named(name)).is_some() {
+        return Err(format!("the pack has clothing named {name} already"));
+    }
+    let mut t = Table::new();
+    t.insert("name", name.into());
+    all.push(t);
+    let mut out = finish(&doc);
+    for (part, model) in parts {
+        let own = PartChange::Wears(Named::Id(*model), Vec::new());
+        out = set_part(out.as_deref(), name, setup, *part, Some(&own))?;
+    }
+    Ok(out)
+}
+
 /// `text` without table `name`, nor what its schemes were dyed with.
 ///
 /// # Errors
@@ -213,11 +240,13 @@ fn sets_of(s: &Table) -> Vec<String> {
 }
 
 /// Take what the rows say of scheme `scheme` of table `name` away, with the palette sets it was
-/// dyed with that no other scheme in the file names.
-fn undye(doc: &mut DocumentMut, name: &str, scheme: u32) -> Result<(), String> {
+/// dyed with that no other scheme in the file names. What they said, for what of it stays.
+fn undye(doc: &mut DocumentMut, name: &str, scheme: u32) -> Result<Table, String> {
     let t = table(doc, name)?;
     let all = rows(t, "scheme")?;
+    let mut was = Table::new();
     if let Some(i) = position(all, "scheme", &numbered(scheme)) {
+        was = all.get(i).cloned().unwrap_or_default();
         all.remove(i);
     }
     drop_empty(t, "scheme");
@@ -229,7 +258,7 @@ fn undye(doc: &mut DocumentMut, name: &str, scheme: u32) -> Result<(), String> {
         !name.is_some_and(|n| made_for(n, &stem) && !used.contains(n))
     });
     drop_empty(doc, SET);
-    Ok(())
+    Ok(was)
 }
 
 /// The first name for `stem` that no palette set has.
@@ -261,7 +290,7 @@ pub fn dye(
     dye: Dye,
 ) -> Result<Option<String>, String> {
     let mut doc = parse(text)?;
-    undye(&mut doc, name, scheme)?;
+    let icon = undye(&mut doc, name, scheme)?.remove("icon");
     let stem = stem(name, scheme);
     let mut colors = Array::new();
     for (like, ranges) in &from.sets {
@@ -290,13 +319,16 @@ pub fn dye(
     if from.like != scheme {
         s.insert("like", i64::from(from.like).into());
     }
+    if let Some(icon) = icon {
+        s.insert("icon", icon);
+    }
     s.insert("colors", colors.into());
     rows(table(&mut doc, name)?, "scheme")?.push(s);
     Ok(finish(&doc))
 }
 
-/// `text` with scheme `scheme` of table `name` as the table it is a copy of has it, or, `out`,
-/// taken out.
+/// `text` with the colors of scheme `scheme` of table `name` as the table it is a copy of has them,
+/// or, `out`, with the scheme taken out. An icon said for one that table has too stays.
 ///
 /// # Errors
 /// No table of that name, or a file that isn't TOML.
@@ -307,11 +339,15 @@ pub fn leave_scheme(
     out: bool,
 ) -> Result<Option<String>, String> {
     let mut doc = parse(text)?;
-    undye(&mut doc, name, scheme)?;
-    if out {
+    let mut was = undye(&mut doc, name, scheme)?;
+    let icon = was.remove("icon").filter(|_| !was.contains_key("like"));
+    if out || icon.is_some() {
         let mut s = Table::new();
         s.insert("scheme", i64::from(scheme).into());
-        s.insert("remove", true.into());
+        match icon.filter(|_| !out) {
+            Some(icon) => s.insert("icon", icon),
+            None => s.insert("remove", true.into()),
+        };
         rows(table(&mut doc, name)?, "scheme")?.push(s);
     }
     Ok(finish(&doc))
@@ -482,6 +518,9 @@ pub fn said(text: Option<&str>, name: &str) -> Option<Said> {
         let Some(n) = s.get("scheme").and_then(id) else {
             continue;
         };
+        if s.iter().all(|(key, _)| matches!(key, "scheme" | "icon")) {
+            continue;
+        }
         let stem = stem(name, n);
         let first = sets_of(s).into_iter().next();
         let dye = first
@@ -511,6 +550,20 @@ pub fn said(text: Option<&str>, name: &str) -> Option<Said> {
 mod tests {
     //! Behaviour: none (tooling: a pack's clothing changed by the world editor)
     use super::*;
+
+    #[test]
+    fn a_table_that_is_a_copy_of_none_says_what_every_part_has() {
+        let parts = [(0, 0x0100_0010), (1, 0x0100_0011)];
+        let text = start(None, "drudge", 0x0200_0007, &parts).unwrap();
+        let text = text.as_deref();
+        let said = said(text, "drudge").unwrap();
+        assert_eq!(said.like, None);
+        assert!(said.parts.iter().eq(&[(0x0200_0007, 0), (0x0200_0007, 1)]));
+        let first = part(text, "drudge", 0x0200_0007, 1);
+        let own = PartChange::Wears(Named::Id(0x0100_0011), Vec::new());
+        assert_eq!(first, Some(own));
+        assert!(start(text, "drudge", 0x0200_0007, &parts).is_err());
+    }
 
     const HAND: &str = "# The guard's things.\n\n[[palette-set]]\nname = \"mail-1-mine\" # by hand\nlike = 0x0F000001\n\n[[clothing]]\nname = \"other\"\nlike = 0x10000009\n";
 
@@ -583,6 +636,26 @@ mod tests {
         assert_eq!(again.matches("[[palette-set]]").count(), 3, "{again}");
         assert_eq!(leave_scheme(Some(&again), "mail", 1, false).unwrap(), start);
         assert_eq!(delete(Some(&again), "mail").unwrap().as_deref(), Some(HAND));
+    }
+
+    #[test]
+    fn a_schemes_icon_stays_while_its_colors_are_changed_and_reset() {
+        let row = "[[clothing]]\nname = \"mail\"\nlike = 0x10000010\n\n\
+                   [[clothing.scheme]]\nscheme = 4\nicon = \"mail-icon\"\n";
+        assert!(said(Some(row), "mail").unwrap().schemes.is_empty());
+        let dyed = dye(Some(row), "mail", 4, &from(), blue()).unwrap();
+        let text = dyed.as_deref().unwrap();
+        assert!(text.contains("icon = \"mail-icon\""), "{text}");
+        let again = dye(dyed.as_deref(), "mail", 4, &from(), blue()).unwrap();
+        assert_eq!(again, dyed);
+        let reset = leave_scheme(dyed.as_deref(), "mail", 4, false).unwrap();
+        assert_eq!(reset.as_deref(), Some(row));
+        let out = leave_scheme(dyed.as_deref(), "mail", 4, true).unwrap();
+        assert!(!out.unwrap().contains("icon"));
+        // One that the other table hasn't goes whole.
+        let added = row.replace("icon =", "like = 1\nicon =");
+        let gone = leave_scheme(Some(&added), "mail", 4, false).unwrap();
+        assert!(!gone.unwrap().contains("scheme"));
     }
 
     /// Scheme 1 of `mail` and scheme 2 of `mail-1` are named alike up to a number.

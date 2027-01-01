@@ -25,6 +25,20 @@ pub fn plain(s: &Scratch, name: &str, size: (u32, u32), [r, g, b]: [u8; 3]) -> S
     path.display().to_string()
 }
 
+/// Dye areas of that size: the right half.
+pub fn half(s: &Scratch, name: &str, (w, h): (u32, u32)) -> String {
+    let point = |i: u32| match i % w < w / 2 {
+        true => [0, 0, 0, 255],
+        false => [255; 4],
+    };
+    let rgba = (0..w * h).flat_map(point).collect();
+    let (size, was) = ((w, h), (w, h));
+    let png = Picture { rgba, size, was }.png().expect("a picture");
+    let path = s.path().join(name);
+    std::fs::write(&path, png).expect("its file");
+    path.display().to_string()
+}
+
 fn brought(w: &Window) -> Vec<(Place, Says)> {
     let room = w.app().room().expect("the world is open");
     let view = room.picture().view();
@@ -99,6 +113,61 @@ fn a_picture_is_brought_in_and_laid_on_a_part_in_one_step() {
     w.key_with(Modifiers::COMMAND, Key::Z);
     rest(&mut w);
     assert_eq!(brought(&w), before);
+}
+
+#[test]
+fn a_texture_is_brought_in_with_its_dye_areas_in_one_step() {
+    let (s, mut w) = copied();
+    let before = brought(&w);
+    press(&mut w, "Import Texture…");
+    put(&mut w, "File", &plain(&s, "moss.png", (12, 8), [9, 200, 9]));
+    // They get the size the texture gets: of another size it could not be made.
+    put(&mut w, "Dye Areas", &half(&s, "where.png", (12, 8)));
+    assert!(w.has("Import"), "{:?}", w.names());
+    press(&mut w, "Import");
+    assert_eq!(acts(&w), 2, "{:?}", w.names());
+    let rows = text(&w, "records/moss.toml").expect("the texture");
+    assert!(rows.contains("dye = \"art/moss-dye.png\""), "{rows}");
+    assert!(!rows.contains("format"), "{rows}");
+    let areas = |p: &(Place, Says)| p.0.path == "art/moss-dye.png";
+    assert!(brought(&w).iter().any(areas), "{:?}", brought(&w));
+    w.key_with(Modifiers::COMMAND, Key::Z);
+    rest(&mut w);
+    assert_eq!(brought(&w), before);
+}
+
+#[test]
+fn dye_areas_with_nothing_white_are_told_of_and_can_be_taken_out_again() {
+    let (s, mut w) = copied();
+    press(&mut w, "Import Texture…");
+    put(&mut w, "File", &plain(&s, "moss.png", (8, 8), [9, 200, 9]));
+    put(&mut w, "Dye Areas", &plain(&s, "dark.png", (8, 8), [20; 3]));
+    let said = |w: &Window, what: &str| w.names().iter().any(|n| n.contains(what));
+    assert!(said(&w, "nothing in it is white"), "{:?}", w.names());
+    assert!(!w.has("Import"));
+    w.click("Dye Areas").key_with(Modifiers::COMMAND, Key::A);
+    w.key(Key::Backspace).key(Key::Tab);
+    rest(&mut w);
+    assert!(w.has("Import"), "{:?}", w.names());
+    press(&mut w, "Import");
+    let rows = text(&w, "records/moss.toml").expect("the texture");
+    assert!(!rows.contains("dye"), "{rows}");
+}
+
+#[test]
+fn a_texture_never_takes_the_file_another_ones_dye_areas_would_have() {
+    let s = Scratch::new();
+    let places = world(&s);
+    let mut w = open(&nothing(), &s, Some(places));
+    for name in ["moss-dye.png", "moss.png"] {
+        plain(&s, name, (4, 4), [9, 200, 9]);
+        w.drop_file(s.path().join(name));
+        rest(&mut w);
+        press(&mut w, "Import");
+    }
+    let all: Vec<String> = brought(&w).into_iter().map(|p| p.0.path).collect();
+    let has = |path: &str| all.iter().any(|p| p == path);
+    assert!(has("art/moss-dye.png") && has("art/moss-2.png"), "{all:?}");
 }
 
 #[test]

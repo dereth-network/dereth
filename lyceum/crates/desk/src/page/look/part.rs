@@ -162,13 +162,8 @@ impl Offers {
     /// looks lay there, whose parts these are, and all the rest.
     fn textures(self, picture: &Picture, given: &Given, spot: &Spot, old: u32) -> Self {
         let mut out = Self::default();
-        out.all.groups = [
-            "Your artwork",
-            "On this part in other looks",
-            "All textures",
-            "",
-        ]
-        .map(str::to_owned);
+        out.all.groups =
+            ["Artwork", "On this part in other looks", "All textures", ""].map(str::to_owned);
         let Some(put) = spot.now.as_ref() else {
             return out;
         };

@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use dereth_animation::parts::{AnimPartChange, ObjDesc, TextureMapChange};
+use dereth_animation::parts::{ObjDesc, TextureMapChange};
 use dereth_assets::material::{PFID_INDEX16, PFID_P8, RETAIL_PALETTE_ENTRIES};
 use dereth_assets::motion::ObjectEffect;
 use dereth_assets::texture_lookup::TextureLookup;
@@ -12,9 +12,9 @@ use dereth_chargen::CharGenState;
 use dereth_dat::{ContainerEra, DbType, RetailDatStore};
 use dereth_primitives::DataId;
 use dereth_rules::appearance::LookFiles as _;
-use dereth_scene::preview::{build_obj_desc, chargen_objdesc};
+use dereth_scene::preview::chargen_objdesc;
 use lyceum_foundry::clothing_edit::Undyed;
-use lyceum_foundry::looks::DatFiles;
+use lyceum_foundry::looks::{dress, DatFiles};
 
 use crate::dress::Body;
 
@@ -171,7 +171,7 @@ pub fn on(
     if let Some(table) = files.clothing(table) {
         let (scheme, shade) = (scheme.unwrap_or(0), shade.unwrap_or(0.0));
         let sets = &mut sets(files);
-        build_obj_desc(&table, DataId(setup), scheme, shade, sets, &mut objdesc);
+        dress(&table, DataId(setup), scheme, shade, sets, &mut objdesc);
     }
     Body {
         setup: DataId(setup),
@@ -218,8 +218,7 @@ pub struct Colors {
 /// What `put` puts on a part of a body, by itself, in the colors `of` a look.
 #[must_use]
 pub fn with_part(files: &DatFiles, of: Colors, put: &ObjectEffect) -> Body {
-    let table = of.table.unwrap_or(0);
-    let mut body = on(files, of.setup, table, of.scheme, Some(of.shade), of.under);
+    let mut body = colored(files, of);
     body.setup = put.object_id;
     body.objdesc.part_changes = Vec::new();
     let laid = put.texture_effects.iter().map(|t| TextureMapChange {
@@ -231,21 +230,11 @@ pub fn with_part(files: &DatFiles, of: Colors, put: &ObjectEffect) -> Body {
     body
 }
 
-/// The look `of` on its body with other models on some parts: `put` is each part and its model.
+/// The look `of` on its body.
 #[must_use]
-pub fn wearing(files: &DatFiles, of: Colors, put: &[(u32, u32)]) -> Body {
+pub fn colored(files: &DatFiles, of: Colors) -> Body {
     let table = of.table.unwrap_or(0);
-    let mut body = on(files, of.setup, table, of.scheme, Some(of.shade), of.under);
-    let looks = &mut body.objdesc;
-    let stays = |part: u32| put.iter().all(|p| p.0 != part);
-    looks.part_changes.retain(|c| stays(c.part_index));
-    looks.texture_changes.retain(|c| stays(c.part_index));
-    let new = put.iter().map(|(part, model)| AnimPartChange {
-        part_index: *part,
-        part_id: DataId(*model),
-    });
-    looks.part_changes.extend(new);
-    body
+    on(files, of.setup, table, of.scheme, Some(of.shade), of.under)
 }
 
 /// The colors the scheme `scheme` of the clothing table `table` has, for another to start from.
