@@ -413,10 +413,7 @@ impl Player {
         }
         self.hear(from, &[ACCESS_GIVEN])?;
         let month = self.folder.join(&wanted.month);
-        let notes = match &wanted.who.own {
-            Some(own) => cast::notes(&month, &own.name),
-            None => month.join("who"),
-        };
+        let notes = cast::notes(&month, wanted.who.name());
         wanted.who.name().clone_into(&mut self.name);
         self.meet(&wanted.who, &wanted.says, &notes)?;
 

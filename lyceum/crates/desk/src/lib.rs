@@ -50,6 +50,7 @@ mod lend;
 mod lists;
 mod made;
 mod map;
+mod missing;
 mod notes;
 mod offers;
 mod outing;

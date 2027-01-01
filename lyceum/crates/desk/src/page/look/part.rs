@@ -106,6 +106,20 @@ pub(super) fn put(given: &Given, table: u32, setup: u32, part: u32) -> Option<Ob
     all.iter().find(|e| e.part_num == part).cloned()
 }
 
+/// Stands for no look: what a body has by itself.
+const BARE: u32 = 0;
+
+/// What the body `setup` has as its part `part` with nothing on.
+fn bare(given: &Given, setup: u32, part: u32) -> Option<ObjectEffect> {
+    let all = given.wardrobe.read(|files| files.setup_parts(setup));
+    let model = all.get(part as usize).filter(|id| **id != 0)?;
+    Some(ObjectEffect {
+        part_num: part,
+        object_id: DataId(*model),
+        texture_effects: Vec::new(),
+    })
+}
+
 /// The same as a file says it that has these `names`.
 pub(super) fn wears(names: &Names, e: &ObjectEffect) -> PartChange {
     let of = |id: DataId| names.called(TEXTURE, id.0);
@@ -125,6 +139,17 @@ impl Offers {
         let looks = All::of(picture, fits, (kind, None), CLOTHING, at);
         let mut out = Self::default();
         let mut known: BTreeMap<String, usize> = BTreeMap::new();
+        // What the body has there by itself comes first: every body has it, also one that no other
+        // look is for.
+        if let Some(e) = bare(given, spot.colors.setup, spot.part) {
+            known.insert(format!("{e:?}"), 0);
+            out.all.ones.push(One {
+                id: e.object_id.0,
+                group: 0,
+                users: vec!["Original part".to_owned()],
+            });
+            out.puts.push((e, BARE));
+        }
         for look in looks.ones.into_iter().filter(|o| fits.contains(&o.id)) {
             let Some(e) = put(given, look.id, spot.colors.setup, spot.part) else {
                 continue;
@@ -133,7 +158,7 @@ impl Offers {
             let i = *known.entry(same).or_insert_with(|| {
                 out.all.ones.push(One {
                     id: e.object_id.0,
-                    group: 1,
+                    group: 2,
                     users: Vec::new(),
                 });
                 out.puts.push((e, look.id));
@@ -141,11 +166,11 @@ impl Offers {
             });
             let one = &mut out.all.ones[i];
             if !look.users.is_empty() {
-                one.group = 0;
+                one.group = one.group.min(1);
                 one.users.extend(look.users);
             }
         }
-        out.all.groups = ["Used by content", "Unused", "", ""].map(str::to_owned);
+        out.all.groups = ["Original", "Used by content", "Unused", ""].map(str::to_owned);
         out
     }
 }
@@ -194,7 +219,9 @@ impl Offers {
         for (one, (e, _)) in others.filter(|(_, (e, _))| e.object_id == put.object_id) {
             let of = textures(given, &e);
             if let Some((_, new)) = of.iter().find(|t| t.0 == old) {
-                add(*new, 1, one.users);
+                // The first that the original part is known by is no one's name.
+                let by = one.users.into_iter().skip(usize::from(one.group == 0));
+                add(*new, 1, by.collect());
             }
         }
         add(old, 1, Vec::new());
@@ -307,7 +334,10 @@ impl Choose {
             let names = names();
             // The other bodies get what the same look puts on them there: a model fits its own.
             let others = of.others.iter().filter_map(|s| {
-                let e = put(given, *table, *s, of.part)?;
+                let e = match *table {
+                    BARE => bare(given, *s, of.part),
+                    table => put(given, table, *s, of.part),
+                }?;
                 Some((*s, Some(wears(&names, &e))))
             });
             let mut all = vec![(of.colors.setup, Some(wears(&names, e)))];

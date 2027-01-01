@@ -7,7 +7,7 @@ use egui::{Key, Modifiers};
 use lyceum_annals::brought::Says;
 use toml::Value;
 
-use super::dressed::{choose, open, toy, with_drudges, CLOAK};
+use super::dressed::{choose, open, toy, with_drudges, CLOAK, DUMMY, SPARE};
 use super::files::of;
 use super::own_models::blocks;
 use super::own_textures::{half, plain};
@@ -149,6 +149,44 @@ fn a_look_for_a_model_of_ones_own_names_it_so_that_the_files_find_it() {
     assert!(look.contains(TAKEN) && w.has("Gold"), "{:?}", w.names());
 }
 
+/// A creature with a palette of its own under it has the colors of its look from there, which what
+/// is imported isn't drawn in.
+#[test]
+fn where_the_colors_of_a_look_change_no_imported_artwork_that_is_said() {
+    let s = Scratch::new();
+    with_drudges(&s);
+    let rows = "small/base/rows.toml";
+    let text = std::fs::read_to_string(s.path().join(rows)).expect("the rows");
+    let name = "string.Name = \"Drudge\"\n";
+    let own = format!(
+        "{name}did.PaletteBase = 0x04000010\ndid.ClothingBase = {}\nint.PaletteTemplate = 1\n",
+        CHEST.0
+    );
+    s.put(rows, &text.replace(name, &own));
+    let mut toy = toy();
+    let of_cloak = toy.records()[0][&CLOAK.0].clone();
+    let mut table = ClothingTable::decode_payload(CLOAK, &of_cloak).expect("a look");
+    table.id = CHEST;
+    let on = table.clothing_bases[&DUMMY].clone();
+    table.clothing_bases = [(SPARE, on)].into();
+    toy.put_portal(CHEST, table.encode().expect("a small table"));
+    let mut w = open(&nothing(), &s, Some(of(&s, &toy)));
+    choose(&mut w, "thing 11");
+    press(&mut w, "Edit Look");
+    press(&mut w, "Make a Copy");
+    let why = "The colors of this look don't change imported artwork.";
+    press(&mut w, "Import Texture…");
+    put(&mut w, "File", &plain(&s, "moss.png", (8, 8), [9, 200, 9]));
+    assert!(w.has(why) && w.has("Import"), "{:?}", w.names());
+    press(&mut w, "Import");
+    // A texture of one's own has its name there.
+    assert!(w.has("Moss") && !w.has("Texture"), "{:?}", w.names());
+    press(&mut w, "Import Model…");
+    let file = blocks(&s, "shell", &[("part_00", 0.5)], "moss.png");
+    put(&mut w, "File", &file);
+    assert!(w.has(why) && w.has("Import"), "{:?}", w.names());
+}
+
 #[test]
 fn a_model_brings_colors_only_with_dye_areas() {
     let (s, mut w) = started();
@@ -160,6 +198,8 @@ fn a_model_brings_colors_only_with_dye_areas() {
         "moss.png",
     );
     press(&mut w, "Import Model…");
+    let says = |w: &Window, what: &str| w.names().iter().any(|n| n.contains(what));
+    assert!(says(&w, "where the one it replaces is") && !says(&w, "standing body"));
     put(&mut w, "File", &file);
     press(&mut w, "Import");
     assert!(!text(&w, LOOK).contains("dyes_like"), "{}", text(&w, LOOK));

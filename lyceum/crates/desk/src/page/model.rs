@@ -275,6 +275,10 @@ impl Importing {
         note(
             ui,
             match wear {
+                Some(wear) if wear.lies.is_none() => {
+                    "Drop a .glb or .gltf file on this window, or browse for it. Model each part \
+                     where the one it replaces is, in meters, with Y up and the front toward -Z."
+                }
                 Some(_) => {
                     "Drop a .glb or .gltf file on this window, or browse for it. Model each part \
                      in its place on a standing body, in meters, with Y up and the front toward -Z."
@@ -357,6 +361,10 @@ impl Importing {
         // What a thing looks like by itself has no color schemes.
         let dyes = match (&what, model.dyed) {
             (Some(For::Thing(_)), _) => None,
+            (Some(For::Look(wear)), _) if dye::is_apart(given, &wear.colors) => {
+                line(ui, "Dye Areas", dye::APART);
+                None
+            }
             (Some(For::Look(wear)), _) if wear.colors.scheme.is_none() && wear.takes.is_none() => {
                 line(ui, "Dye Areas", dye::NO_COLORS);
                 None

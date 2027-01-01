@@ -37,6 +37,16 @@ struct Given {
 }
 
 impl Given {
+    /// The same for another world.
+    fn of(&self, world: &Path) -> Self {
+        Self {
+            world: world.to_owned(),
+            import: self.import.clone(),
+            kept: world_home::kept(world),
+            databases: self.databases.clone(),
+        }
+    }
+
     /// Does something with the world, in the ways that were given.
     fn with<T>(
         &self,
@@ -84,16 +94,12 @@ pub fn opening(asked: &Months, settings: Option<&Path>, words: &Table) -> Openin
         name,
         open: Arc::new(move |far| given.with(|w, ways| months::open(w, ways, far))),
         others: Arc::new(move |world, far| {
-            let given = Given {
-                world: world.to_owned(),
-                import: others.import.clone(),
-                kept: world_home::kept(world),
-                databases: others.databases.clone(),
-            };
+            let given = others.of(world);
             given.with(|w, ways| months::open(w, ways, far))
         }),
-        gets: Some(Arc::new(move |getting| {
-            gets.with(|w, ways| months::get(w, ways, getting))
+        gets: Some(Arc::new(move |world, getting| {
+            let given = gets.of(world);
+            given.with(|w, ways| months::get(w, ways, getting))
         })),
         files: Some(files),
         root: world.parent().map(Path::to_owned).unwrap_or_default(),

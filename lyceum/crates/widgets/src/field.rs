@@ -283,6 +283,8 @@ impl Typing {
 struct Popup {
     line: Id,
     typed: String,
+    /// The names keep their own order.
+    ordered: bool,
     /// The names that fit, the nearest first, and what was typed for them.
     order: Vec<usize>,
     found: Option<String>,
@@ -354,6 +356,7 @@ pub struct Field<'a> {
     brief: bool,
     short: bool,
     room: f32,
+    ordered: bool,
 }
 
 impl std::fmt::Debug for Field<'_> {
@@ -410,6 +413,7 @@ impl<'a> Field<'a> {
             brief: false,
             short: false,
             room: 0.0,
+            ordered: false,
         }
     }
 
@@ -463,6 +467,13 @@ impl<'a> Field<'a> {
     /// draws there itself ([`Answer::room`]); where a form is too narrow for that, under it.
     pub fn room(mut self, wide: f32) -> Self {
         self.room = wide;
+        self
+    }
+
+    /// The names it is [one of](Self::one_of) stand in an order that says something, as months do:
+    /// those that are found by typing keep it.
+    pub fn ordered(mut self) -> Self {
+        self.ordered = true;
         self
     }
 
@@ -1508,6 +1519,7 @@ impl<'a> Field<'a> {
             form.popup = Some(Popup {
                 line: id,
                 typed,
+                ordered: self.ordered,
                 order: Vec::new(),
                 found: None,
                 list: ListState::default(),
@@ -1549,7 +1561,10 @@ impl Popup {
         let first = self.found.is_none();
         if self.found.as_ref() != Some(&self.typed) {
             let words = Words::new(&self.typed);
-            self.order = words.among(names);
+            self.order = match self.ordered {
+                true => words.in_order(names),
+                false => words.among(names),
+            };
             self.found = Some(self.typed.clone());
             let at = now.filter(|_| words.is_empty());
             let at = at.and_then(|n| self.order.iter().position(|i| *i == n));

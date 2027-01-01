@@ -328,6 +328,18 @@ fn what_changed_since_is_counted_and_made_again() {
 }
 
 #[test]
+fn what_is_carried_already_says_how_to_have_it_again_when_it_was_lost() {
+    let s = Scratch::new();
+    let (mut w, _stage) = start(&s);
+    choose(&mut w, "thing 60");
+    see(&mut w);
+    until(&mut w, |s| *s == At::Playing);
+    see(&mut w);
+    let why = "already in your inventory. If you lost it, reset your character on the Play page.";
+    assert!(says(&w, why), "{:?}", w.names());
+}
+
+#[test]
 fn what_the_character_cant_have_is_told_by_its_name() {
     let s = Scratch::new();
     let (mut w, stage) = start(&s);

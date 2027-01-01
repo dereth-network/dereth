@@ -11,6 +11,7 @@ use dereth_progression::heritage::ALUVIAN;
 use dereth_progression::order::Made;
 use lyceum_annals::ItemId;
 use lyceum_play::recipe::HERITAGES;
+use lyceum_play::who::NAME;
 use lyceum_play::{cast, Own, Recipe, Stage, Who};
 
 use crate::panel::Now;
@@ -60,6 +61,8 @@ pub(crate) struct Cast {
     /// How far the game was when they were looked at last: it makes them.
     game: RefCell<(u64, Stage)>,
     known: RefCell<Option<Known>>,
+    /// Whether the one everybody has was made in a month, and when that was looked at.
+    usual: RefCell<Option<(u64, String, bool)>>,
 }
 
 /// All of them as they were looked at last.
@@ -79,6 +82,7 @@ impl Cast {
             turn: Cell::new(0),
             game: RefCell::default(),
             known: RefCell::default(),
+            usual: RefCell::default(),
         }
     }
 
@@ -118,6 +122,20 @@ impl Cast {
             all: Rc::clone(&all),
         });
         Some(all)
+    }
+
+    /// Whether the one everybody has was made in the month `month`.
+    pub fn has_usual(&self, month: &str) -> bool {
+        let mut usual = self.usual.borrow_mut();
+        let turn = self.turn.get();
+        match &*usual {
+            Some((t, m, is)) if *t == turn && m == month => *is,
+            _ => {
+                let is = cast::made(&self.played.join(month), NAME).is_some();
+                *usual = Some((turn, month.to_owned(), is));
+                is
+            }
+        }
     }
 
     /// Has `name` made anew when the month `month` is played next.

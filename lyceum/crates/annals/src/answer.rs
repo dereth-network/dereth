@@ -24,7 +24,7 @@ use crate::schema::Schema;
 use crate::shifts::{reaches, shifts};
 use crate::store::ItemId;
 use crate::sum::Sum;
-use crate::tell::{called, capital, count, number, said, some, FEW};
+use crate::tell::{and_files, called, capital, count, number, said, some, FEW};
 use crate::typing::tells_alike;
 use crate::value::{encode, Val};
 use crate::verdict::{Say, Verdict};
@@ -65,6 +65,8 @@ pub struct Answered {
     pub month: String,
     /// How many things it changes as it was sent.
     pub things: usize,
+    /// How many files of artwork it changes.
+    pub files: usize,
     /// How many more it was to change that the world had already as it makes them.
     pub there: usize,
     /// It does nothing, as others of the change say otherwise of all it does.
@@ -164,6 +166,7 @@ impl Answer {
                 title: said(sent.view, sent.words, all),
                 month: act.month.clone(),
                 things: things.len(),
+                files: all.what.paths().len(),
                 there: sent.sum.there.get(n).map_or(0, BTreeSet::len),
                 idle,
                 now: anew.map(|s| s.other.len()).or_else(|| {
@@ -246,7 +249,9 @@ impl Answer {
             }
             // One that does something only now asks for a word as well.
             let anew = a.idle && a.now.is_some() && a.say.is_none();
-            out.open += usize::from(things.unsaid > 0 || anew);
+            // So does one of artwork alone.
+            let art = a.files > 0 && a.things == 0 && a.say.is_none();
+            out.open += usize::from(things.unsaid > 0 || anew || art);
             let said = a.say.into_iter().chain(a.but.iter().map(|o| o.say));
             out.questions += said.filter(|s| *s == Say::Ask).count();
             out.things.add(things);
@@ -386,6 +391,9 @@ impl Answer {
             put(&mut t, "title", &a.title);
             put(&mut t, "month", &a.month);
             t.insert("things".into(), whole(a.things));
+            if a.files > 0 {
+                t.insert("files".into(), whole(a.files));
+            }
             if a.there > 0 {
                 t.insert("there".into(), whole(a.there));
             }
@@ -504,6 +512,7 @@ impl Answer {
                     title: text_of(a, "title"),
                     month: text_of(a, "month"),
                     things: number(a, "things").unwrap_or(0),
+                    files: number(a, "files").unwrap_or(0),
                     there: number(a, "there").unwrap_or(0),
                     idle: a.get("idle").and_then(toml::Value::as_bool) == Some(true),
                     now: number(a, "now"),
@@ -619,12 +628,10 @@ impl Answered {
             }
             _ if self.is_idle() => "No effect: another change overrides it".to_owned(),
             None => self.counts().said("entry"),
-            Some(Some(s)) => format!(
-                "{}: {}{there}",
-                capital(s.shown()),
-                count(self.things, "entry")
-            ),
-            Some(None) => format!("Not reviewed yet: {}{there}", count(self.things, "entry")),
+            Some(s) => {
+                let s = s.map_or_else(|| "Not reviewed yet".to_owned(), |s| capital(s.shown()));
+                format!("{s}: {}{there}", and_files(self.things, self.files))
+            }
         };
         let now = self.now.map(|n| {
             let numbers = Some((n, self.things));
@@ -734,7 +741,8 @@ impl Counts {
     /// partly accepted (3 entries rejected, 1 asked about), 2 entries accepted with edits*.
     #[must_use]
     pub fn said(&self) -> String {
-        let mut out = if self.acts.all() == 1 {
+        // One of artwork alone has no entries to count.
+        let mut out = if self.acts.all() == 1 && self.things.all() > 0 {
             self.things.said("entry")
         } else {
             self.acts.said("change")

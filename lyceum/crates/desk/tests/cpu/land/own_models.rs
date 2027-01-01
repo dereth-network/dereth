@@ -330,14 +330,21 @@ fn people() -> CharGen {
 
 /// A copy of the look of the cloak, which people wear; dropped it is a model of `parts` parts.
 fn cloak(parts: usize) -> (Scratch, Window) {
+    cloak_in(parts, 0x0400_007E)
+}
+
+/// The same of a cloak whose own palette is `under`.
+fn cloak_in(parts: usize, under: u32) -> (Scratch, Window) {
     let s = Scratch::new();
     let _ = world(&s);
     let base = "small/base/rows.toml";
     let rows = std::fs::read_to_string(s.path().join(base)).expect("the rows");
     let was = format!("string.Name = \"Cloak\"\ndid.Setup = {}\n", DUMMY.0);
     let now = format!("string.Name = \"Cloak\"\ndid.Setup = {}\n", SPARE.0);
-    assert!(rows.contains(&was));
-    s.put(base, &rows.replace(&was, &now));
+    let (before, its) = rows.split_once(&was).expect("the cloak");
+    let palette = format!("did.PaletteBase = {}\n", 0x0400_007E_u32);
+    let its = its.replacen(&palette, &format!("did.PaletteBase = {under}\n"), 1);
+    s.put(base, &format!("{before}{now}{its}"));
     let mut toy = toy();
     let table = people();
     toy.put_portal(table.id, table.encode());
@@ -359,6 +366,17 @@ fn cloak(parts: usize) -> (Scratch, Window) {
     press(&mut w, "Edit Look");
     press(&mut w, "Make a Copy");
     (s, w)
+}
+
+/// A person is drawn in the palette of people, whatever palette the item has of its own: what is
+/// imported is colored there.
+#[test]
+fn what_people_wear_is_colored_also_when_the_item_has_a_palette_of_its_own() {
+    let (s, mut w) = cloak_in(1, 0x0400_0010);
+    imports(&s, &mut w, "plate", &[("part_00", 0.5), ("part_01", 1.5)]);
+    assert!(w.has("Import"), "{:?}", w.names());
+    let why = "The colors of this look don't change imported artwork.";
+    assert!(!w.has(why), "{:?}", w.names());
 }
 
 fn imports(s: &Scratch, w: &mut Window, name: &str, nodes: &[(&str, f32)]) {

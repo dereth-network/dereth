@@ -1436,10 +1436,9 @@ impl<'a> Packs<'a> {
             let rest: Vec<Rgb> = of.iter().flatten().flatten().copied().collect();
             if room.is_empty() {
                 let row = &sources[0].1;
-                let why = format!(
-                    "what wears {} leaves no part of the palette for the colors no dye changes",
-                    row.item.symbol()
-                );
+                let why = "the dyes of this look change every color, so none is left for what no \
+                           dye changes. Use no dye areas, or make all of them white"
+                    .to_owned();
                 let more = tables.iter().rfind(|t| !t.alone).or(tables.last());
                 return Err(Error::source(more.map_or(row.at, |t| t.at), why));
             }

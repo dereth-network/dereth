@@ -31,8 +31,8 @@ pub type Reads = Arc<dyn Fn(&Far) -> Result<Annals, String> + Send + Sync>;
 /// Reads the months of the world whose file this is.
 pub type Others = Arc<dyn Fn(&Path, &Far) -> Result<Annals, String> + Send + Sync>;
 
-/// Gets what a world's later months need and this computer hasn't.
-pub type Gets = Arc<dyn Fn(&Getting) -> Result<(), String> + Send + Sync>;
+/// Gets what the later months of the world whose file this is need and this computer hasn't.
+pub type Gets = Arc<dyn Fn(&Path, &Getting) -> Result<(), String> + Send + Sync>;
 
 /// Shows a file in its folder, in the system's own program for folders.
 pub type Reveals = Arc<dyn Fn(&Path) -> Result<(), String> + Send + Sync>;
@@ -397,11 +397,11 @@ impl Desk {
 
     /// Reads the world again, once what its later months need is there (`gets`), which is stopped by
     /// what it is given.
-    fn read_again(&mut self, gets: Option<(Gets, Arc<Getting>)>) -> Result<(), String> {
+    fn read_again(&mut self, gets: Option<(Gets, PathBuf, Arc<Getting>)>) -> Result<(), String> {
         let open = Arc::clone(&self.opening.open);
         self.begin(move |far| {
-            if let Some((gets, getting)) = gets {
-                match gets(&getting) {
+            if let Some((gets, world, getting)) = gets {
+                match gets(&world, &getting) {
                     Err(_) if getting.is_stopped() => return Ok(Came::Stopped),
                     got => got?,
                 }
@@ -566,7 +566,10 @@ impl Desk {
                 self.bring(copy, release)
             }
             Turn::Get(getting) => match self.opening.gets.clone() {
-                Some(gets) => self.read_again(Some((gets, getting))),
+                Some(gets) => {
+                    let world = room.world().annals.world.clone();
+                    self.read_again(Some((gets, world, getting)))
+                }
                 None => Ok(()),
             },
             Turn::Read => self.read_again(None),

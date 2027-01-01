@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use egui::Ui;
 use lyceum_foundry::picture_import::Picture;
+use lyceum_looks::start::{self, Colors};
 use lyceum_widgets::field::{Field, FormState};
 use lyceum_widgets::theme::{self, Look};
 use lyceum_window::Browse;
@@ -15,6 +16,7 @@ use crate::draw;
 use crate::job::Slot;
 use crate::panel::Now;
 use crate::paths;
+use crate::shape::Given;
 
 /// What is asked of a file: which, how often it was to be read, and the size it gets.
 type Key = (PathBuf, u32, (u32, u32));
@@ -24,6 +26,17 @@ pub(super) const NO_COLORS: &str = "This look has no colors to take the dyes fro
 
 /// What stands there when no dye colors the model under the texture.
 pub(super) const NO_DYES: &str = "This model can't be dyed. Import a model with dye areas instead.";
+
+/// What stands there when what wears the look has a palette of its own under it: the colors of the
+/// look are colors of that one, and what is imported has another.
+pub(super) const APART: &str = "The colors of this look don't change imported artwork.";
+
+/// Whether that is so of what is seen in `colors`. A person's body wears what is in the palette
+/// everything worn has.
+pub(super) fn is_apart(given: Option<&Arc<Given>>, colors: &Colors) -> bool {
+    let person = |g: &Arc<Given>| g.wardrobe.read(|f| start::skin(f, colors.setup).is_some());
+    colors.under.is_some_and(|p| p != start::WORN) && given.is_some_and(|g| !person(g))
+}
 
 /// The file that says it, when there is one.
 #[derive(Debug, Default)]

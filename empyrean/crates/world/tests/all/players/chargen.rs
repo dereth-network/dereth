@@ -1368,6 +1368,25 @@ fn sorted<K: Ord + Copy + std::hash::Hash, V: Clone>(
 }
 
 #[test]
+fn an_administrator_made_where_the_world_has_no_weenie_of_one_cant_be_attacked() {
+    for (made_as, attacked) in [
+        (WeenieType::Creature, true),
+        (WeenieType::Sentinel, false),
+        (WeenieType::Admin, false),
+    ] {
+        let mut w = world();
+        let human = w.content.get_cached_weenie_by_class_name("human").unwrap();
+        let guid = guid_manager::new_player_guid(&mut w);
+        let m = request("Aldric", 1, ABILITIES, standard_sacs());
+        let (result, p) =
+            player_factory::create(&mut w, &info_of(&m), human, guid, ACCOUNT_ID, made_as);
+        assert_eq!(result, CreateResult::Success, "{made_as:?}");
+        let p = p.expect("a player");
+        assert_eq!(p.player.attackable(), attacked, "{made_as:?}");
+    }
+}
+
+#[test]
 fn the_saved_biota_round_trips() {
     let mut w = world();
     let (result, mut p) = create(&mut w, &request("Aldric", 1, ABILITIES, standard_sacs()));

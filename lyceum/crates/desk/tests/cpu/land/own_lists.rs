@@ -89,6 +89,24 @@ fn a_texture_is_removed_with_its_picture_once_no_look_has_it() {
 }
 
 #[test]
+fn what_is_selected_gets_another_look_by_a_command() {
+    let s = Scratch::new();
+    let places = world(&s);
+    let mut w = open(&nothing(), &s, Some(places));
+    choose(&mut w, "thing 1");
+    for (typed, has) in [
+        ("recolor", "Make a Copy"),
+        ("import model for", "Apply To"),
+        ("borrow look", "Borrow Look"),
+    ] {
+        w.key_with(Modifiers::COMMAND, Key::K);
+        w.type_text(typed).key(Key::Enter);
+        rest(&mut w);
+        assert!(w.has(has) && w.has("Short Axe"), "{typed}: {:?}", w.names());
+    }
+}
+
+#[test]
 fn a_texture_goes_with_its_dye_areas() {
     let s = Scratch::new();
     let places = world(&s);

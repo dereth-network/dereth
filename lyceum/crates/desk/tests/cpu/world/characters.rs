@@ -76,6 +76,37 @@ fn who_makes_none_has_the_one_everybody_has() {
 }
 
 #[test]
+fn the_one_everybody_has_is_reset_too_and_gets_what_it_lost_again() {
+    let s = Scratch::new();
+    let (mut w, stage) = start(&s);
+    // Nothing is said of changes of which there are none.
+    assert!(!says(&w, "changed anything"), "{:?}", w.names());
+    plays_it(&mut w, "Play January 2001");
+    assert_eq!(done(&stage), ["create Builder []"]);
+    press(&mut w, "Reset…");
+    press(&mut w, "Cancel");
+    assert!(done(&stage).is_empty() && !says(&w, "This can't be undone."));
+    press(&mut w, "Reset…");
+    assert!(says(&w, "Reset Builder in January 2001?"));
+    press(&mut w, "Reset Builder");
+    w.wait_for("another", |_| {
+        let all = stage.done.lock().unwrap();
+        all.iter().any(|l| l.starts_with("change"))
+    });
+    until(&mut w, |s| *s == At::Playing);
+    assert_eq!(done(&stage), ["change Builder []"]);
+    press(&mut w, "Stop");
+    press(&mut w, "Reset…");
+    press(&mut w, "Reset Builder");
+    assert!(says(
+        &w,
+        "Builder starts over the next time you play January 2001."
+    ));
+    plays_it(&mut w, "Play January 2001");
+    assert_eq!(done(&stage), ["change Builder []"]);
+}
+
+#[test]
 fn a_character_is_made_played_and_goes_on_until_it_is_reset() {
     let s = Scratch::new();
     let (mut w, stage) = start(&s);

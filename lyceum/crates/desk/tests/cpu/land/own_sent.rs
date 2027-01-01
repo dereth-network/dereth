@@ -47,6 +47,14 @@ fn sent() -> (Scratch, PathBuf) {
         &plain(&s, "war_paint.png", (8, 8), [9, 200, 9]),
     );
     press(&mut w, "Import");
+    // What of it is only artwork has files, and an effect.
+    at(&mut w, FORGED, &Page::Changes);
+    assert!(
+        w.has("2 changes to 1 entry and 3 files") && w.has("3 files"),
+        "{:?}",
+        w.names()
+    );
+    assert!(!w.names().iter().any(|n| n.contains("no effect")));
     at(&mut w, FORGED, &Page::Send);
     put(&mut w, "Name", "War paint");
     press(&mut w, "Save Draft");

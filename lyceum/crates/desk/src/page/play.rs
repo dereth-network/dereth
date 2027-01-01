@@ -299,6 +299,9 @@ impl Play {
                 "The character gets skills and gear that fit this level.",
             );
         }
+        if glance.usual {
+            self.cast.usual(ui, now);
+        }
     }
 }
 
@@ -362,7 +365,8 @@ fn head(ui: &mut Ui, now: &Now<'_>, glance: &Glance) {
     let with = match n {
         None => String::new(),
         Some(0) if now.picture.theirs.is_some() => " It includes no changes yet.".to_owned(),
-        Some(0) => " You haven't changed anything in it yet.".to_owned(),
+        // What was saved before is in it all the same.
+        Some(0) => String::new(),
         Some(1) => format!(" It includes the change {whose}."),
         Some(n) => format!(" It includes the {} changes {whose}.", number(n)),
     };

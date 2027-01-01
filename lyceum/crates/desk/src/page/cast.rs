@@ -232,12 +232,19 @@ impl Cast {
         self.ways(ui, now, member);
     }
 
-    /// What can be done with `member` as a whole.
-    fn ways(&mut self, ui: &mut Ui, now: &Now<'_>, member: &Member) {
-        let name = &member.name;
-        let month = now.month(now.at);
+    /// What can be done with the one everybody has, which was made in the month.
+    pub fn usual(&mut self, ui: &mut Ui, now: &Now<'_>) {
         ui.add_space(3.0);
-        if self.asks.as_ref() == Some(name) && member.made.is_some() {
+        if !self.resets(ui, now, NAME) && ui.button("Reset…").clicked() {
+            self.asks = Some(NAME.to_owned());
+        }
+    }
+
+    /// Asks once more before `name` is made anew; whether it does, as somebody wants that.
+    fn resets(&mut self, ui: &mut Ui, now: &Now<'_>, name: &str) -> bool {
+        let month = now.month(now.at);
+        let asks = self.asks.as_deref() == Some(name);
+        if asks {
             let look = Look::of(ui);
             let words = format!(
                 "Reset {name} in {month}? Everything {name} gained there is lost. This can't be \
@@ -248,12 +255,21 @@ impl Cast {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 let reset = ui.button(format!("Reset {name}")).clicked();
                 if reset {
-                    now.wish(Wish::Play(Ask::Reset(name.clone())));
+                    now.wish(Wish::Play(Ask::Reset(name.to_owned())));
                 }
                 if ui.button("Cancel").clicked() || reset {
                     self.asks = None;
                 }
             });
+        }
+        asks
+    }
+
+    /// What can be done with `member` as a whole.
+    fn ways(&mut self, ui: &mut Ui, now: &Now<'_>, member: &Member) {
+        let name = &member.name;
+        ui.add_space(3.0);
+        if member.made.is_some() && self.resets(ui, now, name) {
             return;
         }
         ui.horizontal(|ui| {

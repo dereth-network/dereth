@@ -218,6 +218,10 @@ impl Importing {
             note(ui, &words);
         }
         let dyes = match &self.lay {
+            Some(lay) if dye::is_apart(given, &lay.colors) => {
+                line(ui, "Dye Areas", dye::APART);
+                None
+            }
             Some(lay) if !lay.dyed => {
                 line(ui, "Dye Areas", dye::NO_DYES);
                 None
@@ -369,7 +373,11 @@ pub(super) fn line(ui: &mut Ui, name: &str, words: &str) {
         draw::weak(ui, name);
         // Where the values of the fields begin.
         ui.add_space((from + NAMES + 2.0 * LINE - ui.cursor().min.x).max(0.0));
-        draw::say(ui, words, theme::text(), Look::of(ui).text);
+        // As many lines as it needs.
+        let words = egui::RichText::new(words)
+            .font(theme::text())
+            .color(Look::of(ui).text);
+        ui.add(egui::Label::new(words).selectable(false).wrap());
     });
 }
 

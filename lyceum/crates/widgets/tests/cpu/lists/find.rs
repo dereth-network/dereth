@@ -45,6 +45,15 @@ fn the_nearest_of_many_names_come_first() {
 }
 
 #[test]
+fn names_that_stand_in_an_order_of_their_own_keep_it() {
+    let names = ["March 2003", "May 2003", "Dismay", "May 2004", "June 2003"];
+    assert_eq!(Words::new("2003").in_order(names), [0, 1, 4]);
+    assert_eq!(Words::new("2003").among(names), [1, 4, 0]);
+    // One that begins with it is still before one that only has the letters.
+    assert_eq!(Words::new("may").in_order(names), [1, 3, 2]);
+}
+
+#[test]
 fn quotes_around_words_mean_nothing() {
     assert_eq!(Words::new("\"copper axe\""), Words::new("copper axe"));
     assert_eq!(Words::new("\"cop"), Words::new("cop"));

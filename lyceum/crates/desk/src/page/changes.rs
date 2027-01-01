@@ -7,7 +7,7 @@ use std::sync::Arc;
 use egui::{Align, Key, Layout, Modifiers, Ui};
 use lyceum_annals::records::missing_since;
 use lyceum_annals::repository::Whose;
-use lyceum_annals::tell::{called, count, number, said};
+use lyceum_annals::tell::{and_files, called, count, files_of, number, said};
 use lyceum_annals::words::month;
 use lyceum_annals::{End, Fault, Holds, ItemId, Months, Open, Sum, What};
 use lyceum_dats::Index;
@@ -169,7 +169,7 @@ fn head(ui: &mut Ui, now: &Now<'_>, worked: Option<&Worked>) {
         (0, _) => "Lists all of your content changes".to_owned(),
         (n, None) => count(n, "change"),
         (n, Some(w)) => {
-            let things = count(w.sum.things().len(), "entry");
+            let things = and_files(w.sum.things().len(), files_of(&now.picture.work));
             format!("{} to {things}", count(n, "change"))
         }
     };
@@ -269,8 +269,12 @@ impl Worked {
                     Some(Mark::Ask),
                 )
             } else {
-                let things = count(work.items_of(n).len(), "entry");
-                let holds = holding(world, &sum.holds(Some(n)), of.0);
+                let (items, files) = (work.items_of(n).len(), act.what.paths().len());
+                let things = and_files(items, files);
+                // Artwork is there from its month on, whoever uses it.
+                let holds = (items > 0 || files == 0)
+                    .then(|| holding(world, &sum.holds(Some(n)), of.0))
+                    .flatten();
                 let more = match holds {
                     Some(holds) => format!("{things} · {holds}"),
                     None => things,

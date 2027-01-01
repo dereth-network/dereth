@@ -54,6 +54,17 @@ impl Words {
         Some(far * 256 + u32::try_from(rest.min(255)).unwrap_or(255))
     }
 
+    /// The same of names that stand in an order of their own, like months: of those that fit as
+    /// well, the one that comes first there.
+    #[must_use]
+    pub fn in_order<N: AsRef<str>>(&self, names: impl IntoIterator<Item = N>) -> Vec<usize> {
+        let mut near: Vec<(u32, usize)> = (names.into_iter().enumerate())
+            .filter_map(|(i, n)| Some((self.distance(n.as_ref())? / 256, i)))
+            .collect();
+        near.sort_unstable();
+        near.into_iter().map(|(_, i)| i).collect()
+    }
+
     /// The places of the names that fit, the nearest first. When nothing was typed it is all of
     /// them, as they come.
     #[must_use]

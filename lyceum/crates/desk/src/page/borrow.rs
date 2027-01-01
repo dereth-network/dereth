@@ -4,6 +4,7 @@
 //! changed.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem::take;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -16,7 +17,7 @@ use egui::{text::LayoutJob, Align, WidgetInfo, WidgetType};
 use lyceum_annals::brought::{Borrows, Numbers, Says};
 use lyceum_annals::tell::count;
 use lyceum_annals::words::dated;
-use lyceum_annals::{Act, ItemId, Read as _, State, Turn, Val, View, What};
+use lyceum_annals::{Act, ItemId, Read as _, State, Stopped, Turn, Val, View, What};
 use lyceum_looks::{start, Body};
 use lyceum_widgets::field::{Field, FormState};
 use lyceum_widgets::theme::{self, Look, PAD};
@@ -33,6 +34,7 @@ use crate::icons::choose::{All, Found, One};
 use crate::icons::ICON;
 use crate::job::Slot;
 use crate::lend::Lent;
+use crate::missing;
 use crate::panel::{Now, Wish};
 use crate::shape::{Given, Rows, CLOTHING, COLOR, MODEL, SHADE};
 use crate::thing::{value, Thing};
@@ -76,7 +78,10 @@ const HEAD: f32 = 28.0;
 
 /// What is borrowed is from this month, as a person calls it.
 pub(super) fn from_month(id: &str) -> String {
-    dated(id).unwrap_or_else(|| id.to_owned())
+    dated(id).unwrap_or_else(|| match id {
+        "base" => "Launch".to_owned(),
+        _ => id.to_owned(),
+    })
 }
 
 /// All a month has to choose from: the pictures, and the things that look like each.
@@ -105,6 +110,8 @@ type Key = (Chosen, u64, usize, u32);
 /// The page for one thing.
 pub(crate) struct Borrowing {
     pub of: ItemId,
+    /// Which reading of the other months all this is of.
+    turn: u32,
     chosen: Option<Chosen>,
     all: Slot<(usize, u32, ItemId, u64), Arc<Offers>>,
     found: Slot<(usize, u32, ItemId, u64, String), Found>,
@@ -168,7 +175,7 @@ impl Sorted {
     const fn groups(self) -> [&'static str; 2] {
         match self {
             Self::Creature(_) => ["Same creature type", "Other creatures"],
-            Self::Worn(_) => ["Worn in the same place", "Worn elsewhere"],
+            Self::Worn(_) => ["Same slot", "Other slots"],
             Self::Other => ["Same type", ""],
         }
     }
@@ -372,7 +379,7 @@ impl Asks {
             without: without.cloned().collect(),
             act: Act {
                 month: mine.annals.layers[self.trial.at].id.clone(),
-                title: format!("Look from {}: {}", from_month(&from), self.title),
+                title: format!("Look from {}: {}", self.lent.month(at), self.title),
                 what: What::Several(all),
                 ..Act::default()
             },
@@ -495,6 +502,7 @@ impl Borrowing {
     pub fn new(of: ItemId) -> Self {
         Self {
             of,
+            turn: 0,
             chosen: None,
             all: Slot::default(),
             found: Slot::default(),
@@ -550,6 +558,15 @@ impl Borrowing {
             }
             Err(why) => return warn(ui, &format!("The other months can't be read: {why}.")),
         };
+        if self.turn != lent.turn {
+            let (typed, form) = (take(&mut self.typed), take(&mut self.form));
+            *self = Self {
+                turn: lent.turn,
+                typed,
+                form,
+                ..Self::new(self.of)
+            };
+        }
         let (fields, picture) = halves(ui);
         let mut column = draw::area(ui, fields);
         let given = self.chooses(&mut column, now, &thing, &lent);
@@ -579,7 +596,9 @@ impl Borrowing {
         let names: Vec<&str> = others.iter().map(|i| lent.month(*i)).collect();
         let last = now.files.lends.borrow().at;
         let is = others.iter().position(|i| Some(*i) == last);
-        let mut field = Field::new("month", "Month").hint("Type a month or a year");
+        let mut field = Field::new("month", "Month")
+            .hint("Type a month or a year")
+            .ordered();
         if last.is_none() {
             field = field.nothing("Choose a month");
         }
@@ -587,6 +606,9 @@ impl Borrowing {
         if let Some(at) = answer.set.and_then(|i| others.get(i)) {
             now.files.lends.borrow_mut().at = Some(*at);
             self.chosen = None;
+        }
+        if let Some(stopped) = &lent.picture.world.annals.stopped {
+            Self::misses(ui, now, stopped);
         }
         let at = is.and_then(|i| others.get(i).copied())?;
         if let Some(said) = lack(&lent.months, at, lent.month(at)) {
@@ -628,6 +650,26 @@ impl Borrowing {
         };
         self.pictures(ui, now, thing, (lent, at, &given));
         Some(given)
+    }
+
+    /// Says that there are later months, which aren't here, and how to have them.
+    fn misses(ui: &mut Ui, now: &Now<'_>, stopped: &Stopped) {
+        let mut lends = now.files.lends.borrow_mut();
+        ui.add_space(4.0);
+        note(ui, &missing::words(stopped));
+        if !stopped.lacks.missing {
+            return;
+        }
+        if let Some(why) = &lends.couldnt {
+            warn(ui, &format!("Couldn't download it: {why}."));
+        }
+        if let Some(getting) = lends.getting() {
+            ui.horizontal(|ui| missing::far(ui, getting));
+        } else if lends.can_get() && ui.button("Download").clicked() {
+            lends.get();
+            ui.ctx().request_repaint();
+        }
+        ui.add_space(4.0);
     }
 
     /// The pictures of what the month has.
@@ -713,6 +755,9 @@ impl Borrowing {
                         Line::Title(title) => {
                             let ink = Look::of(ui).weak;
                             let place = pos2(top.x, at_y + HEAD * 0.5);
+                            let all = Rect::from_min_size(pos2(top.x, at_y), vec2(EACH, HEAD));
+                            let r = ui.interact(all, ui.id().with(title), Sense::hover());
+                            r.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, *title));
                             let painter = ui.painter();
                             painter.text(place, Align2::LEFT_CENTER, title, theme::text(), ink);
                         }
@@ -729,7 +774,7 @@ impl Borrowing {
                                 let is = self.chosen == Some((at, *item));
                                 let image = {
                                     let (lent, its) = (Arc::clone(lent), Arc::clone(given));
-                                    let key = hash(&("borrowed", given.n, *item));
+                                    let key = hash(&("borrowed", lent.turn, given.n, *item));
                                     let item = *item;
                                     let of = move || there(&lent, at, item, &its, true);
                                     let mut shapes = now.shapes.borrow_mut();

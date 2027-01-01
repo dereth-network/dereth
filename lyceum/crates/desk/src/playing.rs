@@ -149,6 +149,8 @@ pub(crate) struct Glance {
     /// The person's own characters, and what became of them in the month; nothing where they can't
     /// have any.
     pub cast: Option<Rc<Vec<Member>>>,
+    /// Whether the character everybody has was made in the month.
+    pub usual: bool,
 }
 
 impl Glance {
@@ -222,6 +224,7 @@ impl Player {
             trip,
             heard: self.talks.heard(picture, piece),
             cast: None,
+            usual: false,
         }
     }
 

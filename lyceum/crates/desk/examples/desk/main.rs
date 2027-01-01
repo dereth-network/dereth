@@ -95,8 +95,12 @@ impl Given {
                 };
                 given.with(|world, ways| months::open(world, ways, far))
             }),
-            gets: Some(Arc::new(move |far| {
-                getting.with(|world, ways| months::get(world, ways, far))
+            gets: Some(Arc::new(move |world, far| {
+                let given = Given {
+                    world: world.to_owned(),
+                    ..(*getting).clone()
+                };
+                given.with(|world, ways| months::get(world, ways, far))
             })),
             root: self.world.parent().map(Path::to_owned).unwrap_or_default(),
             folder: self.own.clone(),

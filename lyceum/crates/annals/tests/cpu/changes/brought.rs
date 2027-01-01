@@ -7,11 +7,15 @@ use std::path::{Path, PathBuf};
 
 use dereth_artwork::symbol::Kind;
 use dereth_pack::borrowed::{Borrowed, PinnedFile, Source};
+use lyceum_annals::answer::{Answer, Sent};
 use lyceum_annals::brought::{digest, path_of, Borrows, Numbers, Place, Says, Store};
 use lyceum_annals::change::{About, Change};
+use lyceum_annals::repository::Home;
 use lyceum_annals::tell::Told;
 use lyceum_annals::writing::{forget, resume, Ended};
-use lyceum_annals::{merges, pieces, whole as month, Act, Annals, Unwritten, What, Work};
+use lyceum_annals::{
+    merges, pieces, whole as month, Act, Annals, Say, Sum, Unwritten, Verdict, What, Work,
+};
 
 use crate::changes::works::{at, reads, set, small};
 use crate::scratch::Scratch;
@@ -815,4 +819,43 @@ fn a_records_title_is_one_line_of_what_is_told() {
     let w = does(&a, [file("records/cape.toml", text(&long))]);
     let says = Told::of(&a, &w, &[], &[]).markdown(&about);
     assert!(says.len() < 2_000, "{}", says.len());
+}
+
+/// It has no entries to count, and is no change without effect.
+#[test]
+fn artwork_that_is_reviewed_is_counted_by_its_files() {
+    let (_s, a) = small();
+    let look = "[[borrowed]]\nname = \"golem\"\ntitle = \"Golem\"\nfrom = \"2001-01-forge\"\n\
+                records = [0x10000002]\n";
+    let theirs = does(&a, [file("records/golem.toml", text(look))]);
+    let says = Told::of(&a, &theirs, &[], &[]).markdown(&About::default());
+    assert!(says.contains("## 1. Golem (look) added"), "{says}");
+    let mut w = theirs.clone();
+    w.receive();
+    let (view, words) = (theirs.over(&a), a.words());
+    let sum = Sum::of(&view, &theirs);
+    let answer = |w: &Work| {
+        let words = words.with(&view);
+        let sent = Sent {
+            view: &view,
+            work: &theirs,
+            sum: &sum,
+            words: &words,
+            about: &About::default(),
+        };
+        Answer::of(sent, &w.over(&a), w, &Home::default())
+    };
+    let before = answer(&w);
+    assert_eq!(before.acts[0].said().0, "Not reviewed yet: 1 file");
+    assert_eq!(before.counts().open, 1);
+    let take = Verdict {
+        say: Say::Take,
+        ..Verdict::default()
+    };
+    w.judge(&a, &[(0, take)]);
+    let after = answer(&w);
+    assert_eq!(after.acts[0].said().0, "Accepted: 1 file");
+    assert_eq!(after.counts().said(), "1 change accepted");
+    assert_eq!(after.counts().open, 0);
+    assert_eq!(Answer::read(&after.file().unwrap()), Ok(after));
 }

@@ -609,7 +609,7 @@ mod real {
     use empyrean_command::empyrean::playtest_character::gear::Wielder;
     use empyrean_command::empyrean::playtest_character::{apply_recipe, verify, with_tables};
     use empyrean_entity::enums::{
-        AccessLevel, PositionType, PropertyAttribute2nd, PropertyDataId, PropertyInt,
+        AccessLevel, PositionType, PropertyAttribute2nd, PropertyBool, PropertyDataId, PropertyInt,
         PropertyInt64, PropertyString, Skill, SkillAdvancementClass, WeenieType,
     };
     use empyrean_entity::Biota;
@@ -952,6 +952,28 @@ mod real {
         let mut no_aug = good;
         no_aug.set_property(PropertyInt::AugmentationJackOfAllTrades, 0);
         assert!(verify(&ts.world, &no_aug).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_administrator_made_again_where_the_world_has_no_weenie_of_one_cant_be_attacked() {
+        let mut ts = server();
+        let dir = scratch("playtest-left-alone");
+        let all = [
+            WeenieType::Creature,
+            WeenieType::Sentinel,
+            WeenieType::Admin,
+        ];
+        for (n, kind) in (0..).zip(all) {
+            let name = format!("+Melee{}", ["", "a", "b"][n as usize]);
+            character(&mut ts, ID + n, &name);
+            let players = &mut ts.world.player_manager.offline_players;
+            players.get_mut(&(ID + n)).unwrap().biota.weenie_type = kind;
+            apply(&mut ts, &name, &order(20), &dir, n, true).unwrap();
+            let attackable = stored(&ts, ID + n).get_property(PropertyBool::Attackable);
+            let want = (kind != WeenieType::Creature).then_some(false);
+            assert_eq!(attackable, want, "{kind:?}");
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -5451,6 +5451,16 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::all::physics::hub_doors::real_content::a_facility_hub_door_opened_and_closed_again_stops_a_body_alike_from_both_faces`",
     },
     Divergence {
+        id: "V-admin-without-its-weenie",
+        kind: "fix",
+        headline: "An administrator or sentinel can't be attacked in a world that has no weenie of \
+                   one, as the months before February 2005 have none. ACE makes such a character of \
+                   the human's weenie, which monsters attack.",
+        tests: "`empyrean-world::all::players::chargen::an_administrator_made_where_the_world_has_no_weenie_of_one_cant_be_attacked`, \
+                `empyrean-world::all::players::login::a_character_enters_at_its_accounts_access_level_an_admins_body_on_a_players_account_attackable`, \
+                `empyrean-command::all::commands::playtest_character::real::an_administrator_made_again_where_the_world_has_no_weenie_of_one_cant_be_attacked`",
+    },
+    Divergence {
         id: "V-appraised-protection-without-ceiling",
         kind: "retail",
         headline: "Looking at armor shows its whole protection with the spells on it, past \

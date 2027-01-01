@@ -21,7 +21,7 @@ use lyceum_widgets::theme::{self, Look, PAD};
 
 use crate::art::Art;
 use crate::bring::{self, Flaw};
-use crate::desk::Others;
+use crate::desk::{Gets, Others};
 use crate::doer::Picture;
 use crate::job::Slot;
 use crate::lend::Lending;
@@ -50,10 +50,11 @@ pub(crate) type Flaws = Arc<Vec<Flaw>>;
 pub(crate) type There = Arc<OnceLock<Arc<Months>>>;
 
 impl Files {
-    /// Those that are had from `places`; none at all without. Another world is read by `others`.
-    pub fn new(places: Option<Places>, others: Others) -> Self {
+    /// Those that are had from `places`; none at all without. Another world is read by `others`,
+    /// and what its later months need is got by `gets`.
+    pub fn new(places: Option<Places>, others: Others, gets: Option<Gets>) -> Self {
         Self {
-            lends: RefCell::new(Lending::new(places.clone(), others)),
+            lends: RefCell::new(Lending::new(places.clone(), others, gets)),
             places,
             months: RefCell::default(),
             there: There::default(),

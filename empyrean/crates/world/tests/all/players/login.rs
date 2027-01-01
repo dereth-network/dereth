@@ -686,9 +686,9 @@ fn a_character_enters_at_its_accounts_access_level_an_admins_body_on_a_players_a
         );
         let p = w.objects.get(ObjectGuid::new(ALPHA)).expect("in the world");
         assert_eq!(p.biota.weenie_type, want, "{level:?}");
-        if level == AccessLevel::Player {
-            assert!(p.attackable(), "an ordinary player can be attacked");
-        }
+        // The world here has no weenie of an administrator, and monsters leave one alone all the
+        // same: a world of retail's own records has none either.
+        assert_eq!(p.attackable(), level == AccessLevel::Player, "{level:?}");
     }
 }
 

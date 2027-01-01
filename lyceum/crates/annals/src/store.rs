@@ -327,6 +327,8 @@ pub struct Stopped {
     pub month: String,
     /// How many months there are from it on.
     pub months: usize,
+    /// How many of them are the world's own, of one that starts from a month of another world.
+    pub own: usize,
     /// What it lacks.
     pub lacks: Lacks,
 }
@@ -488,7 +490,10 @@ impl Annals {
             match snapshot(l) {
                 Ok(dir) => worlds.push(known(layer, dir)),
                 Err(lacks) => {
+                    let root = (lineage.begun.as_ref()).and_then(|b| b.at.parent());
+                    let after = lineage.layers[layer..].iter();
                     stopped = Some(Stopped {
+                        own: after.filter(|l| root == Some(l.world.as_path())).count(),
                         id: l.id.clone(),
                         month: named[layer].clone(),
                         months: lineage.layers.len() - layer,

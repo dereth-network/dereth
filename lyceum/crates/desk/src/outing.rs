@@ -114,6 +114,7 @@ impl Outing {
             .goes((glance.seen.turn, glance.seen.stage.clone()));
         Glance {
             cast: self.player.cast.members(id),
+            usual: self.player.cast.has_usual(id),
             ..glance
         }
     }
@@ -209,7 +210,7 @@ impl Outing {
                 }
                 let is_played = now.play.is_some_and(|p| {
                     let of = p.of.as_ref().filter(|_| p.is_on() && p.is_here(now.at));
-                    of.is_some_and(|p| p.who.own.is_some() && p.who.name() == name)
+                    of.is_some_and(|p| p.who.name() == name)
                 });
                 if !is_played {
                     let month = now.month(now.at);
@@ -343,7 +344,11 @@ fn said(did: &Did, place: Option<String>, carried: Option<String>) -> Option<Str
         (Did::Went, _) => format!("Placing your character{place}…"),
         (Did::Again, _) => "Reopening the game…".to_owned(),
         (Did::Nothing, Some(thing)) => {
-            format!("{} is already in your inventory.", draw::capital(&thing))
+            format!(
+                "{} is already in your inventory. If you lost it, reset your character on the Play \
+                 page.",
+                draw::capital(&thing)
+            )
         }
         (Did::Nothing, None) => return None,
     })

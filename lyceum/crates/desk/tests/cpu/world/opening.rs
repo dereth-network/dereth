@@ -11,8 +11,8 @@ use lyceum_desk::{Inside, Life, Making, Many, Opening, Page, Rules};
 use lyceum_foundry::months::Step;
 
 use crate::small::{
-    acts, at, damage, got, on_file, open, open_as, opening, press, read, rest, spoilt, type_seven,
-    window, write, Scratch, Window, FORGED,
+    acts, at, damage, got, on_file, open, open_as, opening, press, read, read_at, rest, spoilt,
+    type_seven, window, write, Scratch, Window, FORGED,
 };
 
 #[test]
@@ -69,7 +69,7 @@ fn months_that_lack_their_database_say_so_and_get_it() {
     on_file(&s);
     let (to, tried) = (s.lent(), AtomicBool::new(false));
     let mut w = open_as(Opening {
-        gets: Some(Arc::new(move |_| {
+        gets: Some(Arc::new(move |_, _| {
             if !tried.swap(true, Ordering::Relaxed) {
                 return Err("there is no connection".to_owned());
             }
@@ -94,6 +94,64 @@ fn months_that_lack_their_database_say_so_and_get_it() {
     assert_eq!(damage(&w, "thing 1"), [4, 7, 6, 6].map(Some));
 }
 
+/// A world of one's own, whose update comes after a month whose database isn't here.
+fn started_late(s: &Scratch) -> Window {
+    write(s);
+    on_file(s);
+    let small = "small/world.toml";
+    let text = std::fs::read_to_string(s.path().join(small)).unwrap();
+    s.put(small, &format!("key = \"small\"\n{text}"));
+    s.put(
+        "mine/world.toml",
+        "format_version = 1\nkey = \"mine\"\nlineage = [\"2001-03-mine\"]\n[from]\n\
+         world = \"../small/world.toml\"\nkey = \"small\"\ntitle = \"Small\"\n\
+         release = \"v1.0.0\"\nmonth = \"2001-02-harvest\"\n",
+    );
+    s.put(
+        "mine/patches/2001-03-mine/patch.toml",
+        "id = \"2001-03-mine\"\ntitle = \"Mine\"\ndate = \"2001-03-01\"\n\
+         after = \"2001-02-harvest\"\npacks = []\n",
+    );
+    let from = s.path().join("mine/world.toml");
+    let to = s.lent();
+    open_as(Opening {
+        open: Arc::new(move |far| read_at(&from, far)),
+        root: s.path().join("mine"),
+        gets: Some(Arc::new(move |_, _| {
+            got(&to);
+            Ok(())
+        })),
+        ..opening(s)
+    })
+}
+
+/// The month that is viewed is the last there is: a way back to it leads nowhere. Once the rest is
+/// here, it is the person's own update that is shown.
+#[test]
+fn a_world_whose_own_update_lacks_its_database_says_so_and_goes_to_it_when_it_is_here() {
+    let s = Scratch::new();
+    let mut w = started_late(&s);
+    let says = |w: &Window, what: &str| w.names().iter().any(|n| n.contains(what));
+    let why = "Your update needs a database that isn't on this computer.";
+    assert!(w.has("Viewing") && w.has(why), "{:?}", w.names());
+    assert!(!says(&w, "Back to"), "{:?}", w.names());
+    press(&mut w, "Download");
+    assert!(w.has("Editing") && !w.has(why), "{:?}", w.names());
+    assert!(w.has("March 2001"), "{:?}", w.names());
+}
+
+/// Who went to another month meanwhile stays there.
+#[test]
+fn a_month_a_person_went_to_is_still_shown_when_the_rest_is_here() {
+    let s = Scratch::new();
+    let mut w = started_late(&s);
+    w.app_mut().room_mut().expect("it is open").go_to(0);
+    rest(&mut w);
+    press(&mut w, "Download");
+    assert!(w.has("Viewing"), "{:?}", w.names());
+    assert!(w.has("Back to March 2001"), "{:?}", w.names());
+}
+
 #[test]
 fn a_database_that_is_downloaded_says_how_much_of_it_is_here_and_can_be_stopped() {
     let s = Scratch::new();
@@ -103,7 +161,7 @@ fn a_database_that_is_downloaded_says_how_much_of_it_is_here_and_can_be_stopped(
     let (to, (told, there), (go, may)) = (s.lent(), channel(), channel());
     let hold = Mutex::new((told, may));
     let mut w = open_as(Opening {
-        gets: Some(Arc::new(move |getting| {
+        gets: Some(Arc::new(move |_, getting| {
             let hold = hold.lock().expect("one at a time");
             loop {
                 hold.0.send(()).expect("the test goes on");
@@ -161,7 +219,7 @@ fn a_database_that_cant_be_read_is_said_to_be_here_and_not_offered_again() {
     let why = format!("known.sql: {long}access is denied");
     spoilt(&s, &why);
     let mut w = open_as(Opening {
-        gets: Some(Arc::new(|_| Ok(()))),
+        gets: Some(Arc::new(|_, _| Ok(()))),
         ..opening(&s)
     });
     let says = format!(

@@ -12,7 +12,7 @@ use egui::{Align, CornerRadius, Key, Layout, Modifiers, Rect, Ui};
 use lyceum_annals::repository::{Whose, RELEASE};
 use lyceum_annals::tell::{number, said};
 use lyceum_annals::{Act, Annals, Answer, ItemId, Read, What};
-use lyceum_foundry::months::{Getting, Step};
+use lyceum_foundry::months::Getting;
 use lyceum_play::{Seen, Tried};
 use lyceum_widgets::months::{self, Month, Months, MonthsState};
 use lyceum_widgets::palette::{Command, Palette, PaletteState};
@@ -31,7 +31,7 @@ use crate::center::Center;
 use crate::desk::{At, Opening, Reveals, Shared};
 use crate::doer::{Doer, Kept, News, Order, Picture, Wrote};
 use crate::draw;
-use crate::files::{size, Files};
+use crate::files::Files;
 use crate::hands::{Hands, Part};
 use crate::icons::choose::Choose;
 use crate::icons::{Icons, ICON};
@@ -39,6 +39,7 @@ use crate::job::{Jobs, Slot};
 use crate::judged::Judged;
 use crate::left::{Keeper, Left, Tab};
 use crate::map::sight::{Go, Sight};
+use crate::missing;
 use crate::outing::Outing;
 use crate::page::change::others;
 use crate::page::list::Listing;
@@ -46,7 +47,7 @@ use crate::page::look::part;
 use crate::page::roll::rolls;
 use crate::page::talk::script;
 use crate::page::{
-    borrow, look, model, play, texture, Among, Asked, Leaf, Making, Page, Recipe, Rules,
+    borrow, look, model, play, texture, Among, Asked, Leaf, Looked, Making, Page, Recipe, Rules,
 };
 use crate::panel::{Now, Sent, Things, Wish};
 use crate::pick;
@@ -71,9 +72,6 @@ const NOTICE: f32 = 30.0;
 
 /// How wide what ends that line is, which puts it away.
 const DISMISS: f32 = 80.0;
-
-/// How often it is looked how far a download is.
-const LOOK: Duration = Duration::from_millis(200);
 
 /// Something that makes another room of this one.
 #[derive(Debug)]
@@ -154,6 +152,9 @@ pub struct Room {
     doer: Doer,
     jobs: Jobs,
     months: MonthsState,
+    /// The month that would be shown, by its id, while it isn't here and nobody went to another;
+    /// with none said, the last.
+    awaits: Option<String>,
     away: Away,
     /// The months the person changed something in.
     yours: Vec<bool>,
@@ -258,7 +259,10 @@ impl Room {
         // What someone sent is seen first where it begins; one's own work, where one left it.
         let sent = yours.work.received() > 0 && left.month.is_empty();
         let begins = yours.work.acts().next().filter(|_| sent).map(|a| &a.month);
-        let at = world.annals.layer(begins.unwrap_or(&left.month));
+        let asked = begins.unwrap_or(&left.month);
+        let at = world.annals.layer(asked);
+        // The month that is to be shown, when it is among those that aren't here.
+        let awaits = (world.annals.stopped.is_some() && at.is_none()).then(|| asked.clone());
         let at = at.unwrap_or(world.last());
         let sent = Sent {
             saved: yours.saved.clone(),
@@ -276,7 +280,11 @@ impl Room {
             false => Choice::default(),
         };
         let others = std::mem::take(&mut yours.others);
-        let files = Files::new(opening.files.clone(), Arc::clone(&opening.others));
+        let files = Files::new(
+            opening.files.clone(),
+            Arc::clone(&opening.others),
+            opening.gets.clone(),
+        );
         let (doer, picture) =
             Doer::start(world, yours, files.shared(), opening.tries, waker.clone())?;
         let mut center = Center::new(&left.pages(&picture, &piece));
@@ -291,6 +299,7 @@ impl Room {
             doer,
             jobs: Jobs::new(waker),
             months: MonthsState::at(at),
+            awaits,
             away: Away::default(),
             things: Things::default(),
             hands: Hands::default(),
@@ -422,6 +431,7 @@ impl Room {
     /// Works in the month at `at`.
     pub fn go_to(&mut self, at: usize) {
         self.months.now = at.min(self.world.last());
+        self.awaits = None;
         self.things.forget();
     }
 
@@ -1150,7 +1160,9 @@ impl Room {
             let words = format!("part of {}, can't be changed here", begun.title);
             draw::say(&mut ui, words, theme::text(), look.weak);
         }
-        if let Some(works) = works.or(others.then(|| self.world.last())) {
+        let back = works.or(others.then(|| self.world.last()));
+        // Where the world goes no further than this, there is nothing to go back to.
+        if let Some(works) = back.filter(|m| *m != self.months.now) {
             let words = format!("Back to {}", self.world.months[works].name);
             if draw::link(&mut ui, &words).clicked() {
                 wishes.push(Wish::Month(works));
@@ -1436,32 +1448,15 @@ impl Room {
     fn stopped(&mut self, ui: &mut Ui, look: &Look) -> Option<Wish> {
         let mut wish = None;
         let stopped = self.world.annals.stopped.as_ref()?;
-        let month = &stopped.month;
-        let words = match stopped.months {
-            1 => format!("The last month, {month}, is missing"),
-            n => {
-                let n = lyceum_annals::tell::number(n);
-                format!("The {n} months from {month} onward are missing")
-            }
-        };
+        let words = missing::words(stopped);
         let lacks = &stopped.lacks;
         if !lacks.missing {
-            let why = &lacks.why;
-            let words = format!("{words}. The database for {month} couldn't be read: {why}");
             cut_short(ui, look, &words).on_hover_text(words);
             return None;
         }
-        let words = format!("{words}: {month} needs a database that isn't on this computer.");
         draw::say(ui, words, theme::text(), look.text).on_hover_text(&lacks.why);
         if let Some(getting) = &self.getting {
-            // Nobody wakes the window for each bit that comes.
-            ui.ctx().request_repaint_after(LOOK);
-            let (words, stops) = how_far(getting);
-            draw::weak(ui, words);
-            if stops && ui.button("Stop").clicked() {
-                getting.stop();
-                ui.ctx().request_repaint();
-            }
+            missing::far(ui, getting);
         } else if self.gets && ui.button("Download").clicked() {
             wish = Some(Wish::Get);
         }
@@ -1873,6 +1868,18 @@ impl Room {
                 ));
             }
             all.push(when(
+                Command::new("edit look", "Edit Look…")
+                    .also("recolor dye colors parts textures clothing appearance"),
+                thing.is_some_and(|t| look::can(&now, t)),
+                "The selection can't have a look, or the DAT files are missing",
+            ));
+            all.push(when(
+                Command::new("model for", "Import Model for Selection…")
+                    .also("add own 3d mesh gltf glb artwork"),
+                thing.is_some_and(|t| model::can(&now, t)),
+                "The selection can't have a model, or the DAT files are missing",
+            ));
+            all.push(when(
                 Command::new("borrow", "Borrow Look…")
                     .also("another month model clothing appearance picture"),
                 thing.is_some_and(|t| borrow::can(&now, t)),
@@ -1992,6 +1999,16 @@ impl Room {
                 wishes.push(Wish::Open(Page::Recipe(of)));
             }
             "icon" => wishes.push(Wish::Pictures(ICON.to_owned())),
+            "edit look" => {
+                wishes.extend(
+                    self.thing()
+                        .map(|of| Wish::Open(Page::Look(Looked::Of(of)))),
+                );
+            }
+            "model for" => {
+                let what = self.thing().map(model::For::Thing);
+                wishes.extend(what.map(|w| Wish::Open(Page::Model(None, Some(w)))));
+            }
             "borrow" => wishes.extend(self.thing().map(|of| Wish::Open(Page::Borrow(of)))),
             look if look.starts_with("look ") => {
                 wishes.push(Wish::Pictures(look["look ".len()..].to_owned()));
@@ -2083,9 +2100,14 @@ impl Room {
         let view = self.picture.view();
         let works = self.away.works(self.months.now);
         let works = works.unwrap_or(self.months.now);
+        // Nobody chose the month that is shown in place of one that isn't here.
+        let month = (self.awaits.clone()).unwrap_or_else(|| {
+            let layers = &self.world.annals.layers;
+            layers[works].id.clone()
+        });
         Left {
             piece: self.piece.clone(),
-            month: self.world.annals.layers[works].id.clone(),
+            month,
             things: (self.center.things().into_iter())
                 .map(|t| t.map_or_else(String::new, |t| view.item_name(t).to_owned()))
                 .collect(),
@@ -2107,20 +2129,6 @@ fn quiet(order: Order) -> Wish {
     Wish::Order {
         order: Box::new(order),
         loud: false,
-    }
-}
-
-/// How far what is got for the world is, and whether it can still be stopped.
-fn how_far(getting: &Getting) -> (String, bool) {
-    match getting.step() {
-        Step::Here => ("Loading…".to_owned(), false),
-        _ if getting.is_stopped() => ("Stopping…".to_owned(), false),
-        Step::Asked => ("Downloading…".to_owned(), true),
-        Step::Got { done, of: None } => (format!("Downloaded {}", size(done)), true),
-        Step::Got { done, of: Some(of) } => {
-            let words = format!("Downloading {} of {}", size(done), size(of));
-            (words, true)
-        }
     }
 }
 

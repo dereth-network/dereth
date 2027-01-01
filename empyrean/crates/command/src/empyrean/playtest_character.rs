@@ -35,8 +35,8 @@ use dereth_progression::gear::{Slot, AMMUNITION};
 use dereth_progression::order::{Gear, Made, MadeItem, Order, MADE_VERSION, ORDER_VERSION};
 use dereth_progression::{check, Build, Sac, Sheet, SheetSkill, Tables, CREATION_RANKS};
 use empyrean_entity::enums::{
-    PropertyAttribute, PropertyAttribute2nd, PropertyInt, PropertyInt64, Skill,
-    SkillAdvancementClass,
+    PropertyAttribute, PropertyAttribute2nd, PropertyBool, PropertyInt, PropertyInt64, Skill,
+    SkillAdvancementClass, WeenieType,
 };
 use empyrean_entity::models::{PropertiesAttribute, PropertiesAttribute2nd, PropertiesSkill};
 use empyrean_entity::{Biota, ObjectGuid};
@@ -698,6 +698,16 @@ fn apply_order(
         player = fresh;
         let character = made.character().clone();
         remade = Some((create::possessions(w, &mut made), character));
+    }
+    // V-admin-without-its-weenie: one stored as an administrator, where the world has no weenie of
+    // one, is left alone by monsters all the same, as one that is made there now is.
+    let staff = match player.weenie_type {
+        WeenieType::Admin => Some("admin"),
+        WeenieType::Sentinel => Some("sentinel"),
+        _ => None,
+    };
+    if staff.is_some_and(|n| w.content.get_cached_weenie_by_class_name(n).is_none()) {
+        player.set_property(PropertyBool::Attackable, false);
     }
     with_tables(w, |t| write_build(&mut player, &t, &built))?;
     let mut record = w.shard.base_database().get_character(id);

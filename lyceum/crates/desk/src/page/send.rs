@@ -10,7 +10,7 @@ use lyceum_annals::change::Terms;
 use lyceum_annals::merges;
 use lyceum_annals::repository::{Whose, RELEASE};
 use lyceum_annals::save::folders;
-use lyceum_annals::tell::{count, number};
+use lyceum_annals::tell::{and_files, count, files_of, number};
 use lyceum_annals::Open;
 use lyceum_widgets::field::{Field, FormState};
 use lyceum_widgets::split::{Panes, Split};
@@ -56,6 +56,7 @@ struct Ready {
     /// The picture it is of.
     revision: u64,
     things: usize,
+    files: usize,
     months: usize,
     /// How many changes conflict with the world, or can't be done.
     open: usize,
@@ -87,6 +88,7 @@ impl Ready {
         Self {
             revision: picture.revision,
             things: told.sum().things().len(),
+            files: files_of(work),
             months: months.len(),
             open: waiting(told.open()),
             faults: told.wronged(),
@@ -195,7 +197,7 @@ fn say(ui: &mut Ui, now: &Now<'_>, form: &mut FormState, ready: Option<&Ready>) 
         match ready {
             Some(r) => format!(
                 "{changes} to {} in {}",
-                count(r.things, "entry"),
+                and_files(r.things, r.files),
                 count(r.months, "month")
             ),
             None => changes,

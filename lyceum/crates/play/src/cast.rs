@@ -25,7 +25,10 @@ pub struct Member {
 
 /// Where `month`, the folder of a month that was played, has what became of the character `name`.
 pub(crate) fn notes(month: &Path, name: &str) -> PathBuf {
-    month.join(CHARACTERS).join(name)
+    match name {
+        NAME => month.join("who"),
+        _ => month.join(CHARACTERS).join(name),
+    }
 }
 
 /// What the character `name` was made as in the month whose folder is `month`, if it was.

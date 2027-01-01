@@ -500,6 +500,7 @@ C:\databases\known-v1.sql"#;
             id: "2014-05-second".to_owned(),
             month: "May 2014".to_owned(),
             months: 1,
+            own: 0,
             lacks: lacks(NOT_HERE),
         };
         assert_eq!(a.stopped, Some(stopped));

@@ -7,8 +7,9 @@ use std::sync::Arc;
 use lyceum_annals::change::About;
 use lyceum_annals::{Far, Work};
 use lyceum_dats::{Months, Places};
+use lyceum_foundry::months::{Getting, Step};
 
-use crate::desk::Others;
+use crate::desk::{Gets, Others};
 use crate::doer::Picture;
 use crate::files::{lack, Said};
 use crate::job::Slot;
@@ -21,6 +22,8 @@ use crate::world::World;
 pub(crate) struct Lent {
     pub picture: Picture,
     pub months: Arc<Months>,
+    /// How often it was read: what was known of another is known of this no more.
+    pub turn: u32,
 }
 
 /// How that world is read.
@@ -28,6 +31,7 @@ pub(crate) struct Lent {
 struct Ways {
     others: Others,
     places: Places,
+    gets: Option<Gets>,
 }
 
 /// That world, once it is read, and the files of the month of it that is looked at.
@@ -37,7 +41,15 @@ pub(crate) struct Lending {
     far: Arc<Far>,
     /// The month of it that was chosen last.
     pub at: Option<usize>,
-    world: Slot<(), Result<Arc<Lent>, String>>,
+    world: Slot<u32, Result<Arc<Lent>, String>>,
+    turn: u32,
+    /// What its later months need, while somebody waits for it: it is there once the world is read
+    /// again.
+    getting: Option<Arc<Getting>>,
+    got: Slot<u32, Result<(), String>>,
+    /// How often it was asked for, and why it didn't come the last time.
+    asked: u32,
+    pub couldnt: Option<String>,
     given: Slot<usize, Result<Arc<Given>, String>>,
 }
 
@@ -49,10 +61,19 @@ impl std::fmt::Debug for Lending {
     }
 }
 
+impl Drop for Lending {
+    /// Nobody waits for it any more.
+    fn drop(&mut self) {
+        if let Some(getting) = &self.getting {
+            getting.stop();
+        }
+    }
+}
+
 impl Lent {
     fn read(
         ways: &Ways,
-        far: &Far,
+        (turn, far): (u32, &Far),
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, String> {
         let world = &ways.places.base;
@@ -63,6 +84,7 @@ impl Lent {
         Ok(Self {
             picture: Picture::of(&world, &Work::default(), &about, None, 0),
             months: Arc::new(months),
+            turn,
         })
     }
 
@@ -74,13 +96,17 @@ impl Lent {
 }
 
 impl Lending {
-    /// Those that are read by `others`, with files that are had as from `places`.
-    pub fn new(places: Option<Places>, others: Others) -> Self {
-        let ways = places.map(|places| Ways { others, places });
-        Self {
-            ways,
-            ..Self::default()
-        }
+    /// Those that are read by `others`, with files that are had as from `places`, and what is got by
+    /// `gets`.
+    pub fn new(places: Option<Places>, others: Others, gets: Option<Gets>) -> Self {
+        let ways = places.map(|places| Ways {
+            others,
+            places,
+            gets,
+        });
+        let mut out = Self::default();
+        out.ways = ways;
+        out
     }
 
     /// The world with those months; nothing while it is read.
@@ -91,14 +117,67 @@ impl Lending {
         let Some(ways) = self.ways.clone() else {
             return Err("there are no DAT files".to_owned());
         };
+        self.comes(now, &ways);
         let (far, waker) = (Arc::clone(&self.far), now.jobs.waker().clone());
-        self.world.want(now.jobs, &(), move || {
-            Lent::read(&ways, &far, move || waker.wake()).map(Arc::new)
+        let turn = self.turn;
+        self.world.want(now.jobs, &turn, move || {
+            Lent::read(&ways, (turn, &far), move || waker.wake()).map(Arc::new)
         });
-        if self.world.is_broken(&()) {
+        if self.world.is_broken(&turn) {
             return Err("unexpected error".to_owned());
         }
         self.world.get().cloned().transpose()
+    }
+
+    /// Whether what the later months of that world need can be got.
+    pub fn can_get(&self) -> bool {
+        self.ways.as_ref().is_some_and(|w| w.gets.is_some())
+    }
+
+    /// What is got for them, as far as it is.
+    pub fn getting(&self) -> Option<&Getting> {
+        self.getting.as_deref()
+    }
+
+    /// Gets what they need, unless somebody waits for it already.
+    pub fn get(&mut self) {
+        if self.getting.is_none() {
+            (self.getting, self.couldnt) = (Some(Arc::default()), None);
+            self.asked += 1;
+        }
+    }
+
+    /// Takes in what was got: the world is read again with it.
+    fn comes(&mut self, now: &Now<'_>, ways: &Ways) {
+        let (Some(getting), Some(gets)) = (self.getting.clone(), ways.gets.clone()) else {
+            return;
+        };
+        if getting.step() == Step::Here {
+            if self.world.has(&self.turn) || self.world.is_broken(&self.turn) {
+                self.getting = None;
+            }
+            return;
+        }
+        let (world, tells) = (ways.places.base.clone(), Arc::clone(&getting));
+        let asked = self.asked;
+        (self.got).want(now.jobs, &asked, move || gets(&world, &tells));
+        let got = self.got.get().filter(|_| self.got.has(&asked));
+        match got {
+            Some(Ok(())) => {
+                getting.tell(Step::Here);
+                self.turn += 1;
+                self.far = Arc::default();
+            }
+            Some(Err(why)) => {
+                self.couldnt = (!getting.is_stopped()).then(|| why.clone());
+                self.getting = None;
+            }
+            None if self.got.is_broken(&asked) => {
+                self.couldnt = Some("unexpected error".to_owned());
+                self.getting = None;
+            }
+            None => {}
+        }
     }
 
     /// Whether files of those months are being made, or got.

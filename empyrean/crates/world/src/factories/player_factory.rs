@@ -241,9 +241,17 @@ pub fn create(
     } else {
         Class::Player
     };
-    let player_object = CtorEnv::with_world(w, |env| {
+    // DIVERGE: V-admin-without-its-weenie. Where the world has no weenie of an administrator or a
+    // sentinel, ACE makes one of the human's, which monsters attack. Here it can't be attacked, as
+    // those weenies say in ACE's own database: a world that only holds what retail's data had has
+    // none of them.
+    let stands_in = class != Class::Player && weenie.weenie_type != weenie_type;
+    let mut player_object = CtorEnv::with_world(w, |env| {
         player::player_from_weenie(env, class, weenie, guid, account_id)
     });
+    if stands_in {
+        player_object.set_attackable(false);
+    }
     let mut p = CreatedPlayer {
         player: player_object,
         inventory: Vec::new(),

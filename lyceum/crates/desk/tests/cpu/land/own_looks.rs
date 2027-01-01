@@ -392,6 +392,40 @@ fn a_part_is_taken_from_another_look_for_every_body_it_fits_in_one_step() {
     );
 }
 
+/// A creature that no other look is for has something to choose all the same: what it has there by
+/// itself.
+#[test]
+fn a_look_that_only_has_colors_says_so_and_gets_a_part_of_the_bodys_own() {
+    let s = Scratch::new();
+    let _ = with_drudges(&s);
+    let rows = "small/base/rows.toml";
+    let text = std::fs::read_to_string(s.path().join(rows)).expect("the rows");
+    let name = "string.Name = \"Drudge\"\n";
+    let own = format!(
+        "{name}did.ClothingBase = {}\nint.PaletteTemplate = 1\n",
+        CAPE.0
+    );
+    s.put(rows, &text.replace(name, &own));
+    let mut toy = toy();
+    let cloak = &toy.records()[0][&CLOAK.0];
+    let mut colors = ClothingTable::decode_payload(CLOAK, cloak).expect("the cloak");
+    (colors.id, colors.clothing_bases) = (CAPE, BTreeMap::new());
+    toy.put_portal(CAPE, colors.encode().expect("a small table"));
+    let mut w = open(&nothing(), &s, Some(of(&s, &toy)));
+    choose(&mut w, "thing 11");
+    press(&mut w, "Edit Look");
+    press(&mut w, "Make a Copy");
+    let why = "This look only changes the colors here. Add a part to change its model or texture.";
+    assert!(w.has(why), "{:?}", w.names());
+    w.click("Add Part").type_text("Part 1").key(Key::Enter);
+    rest(&mut w);
+    assert!(w.has("Original part"), "{:?}", w.names());
+    press(&mut w, "Original part");
+    assert!(!w.has(why) && w.has("Part 1"), "{:?}", w.names());
+    let text = brought(&w)[0].1.clone();
+    assert!(text.contains(&format!("model = 0x{:08X}", BOX.0)), "{text}");
+}
+
 #[test]
 fn a_part_is_removed_and_reset() {
     let (_s, mut w) = with_cape();

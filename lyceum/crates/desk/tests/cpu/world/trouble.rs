@@ -165,7 +165,7 @@ fn changes_that_cant_be_kept_arent_dropped_when_the_world_is_read_again() {
     on_file(&s);
     let to = s.lent();
     let mut w = open_as(Opening {
-        gets: Some(Arc::new(move |_| {
+        gets: Some(Arc::new(move |_, _| {
             got(&to);
             Ok(())
         })),

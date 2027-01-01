@@ -12,7 +12,9 @@ use lyceum_annals::made::made;
 use lyceum_annals::patterns::{Alike, Changed, Common, Odd, Shape};
 use lyceum_annals::related::{related, Related};
 use lyceum_annals::shapes::Sayer;
-use lyceum_annals::tell::{and_files, artwork, count, count_of, ended, number, said, who};
+use lyceum_annals::tell::{
+    and_files, artwork, count, count_of, ended, files_of, number, said, who,
+};
 use lyceum_annals::{
     wrongs, Act, Fault, ItemId, NameId, Open, Read, Reason, Say, State, Sum, Turn, ValueId,
     Verdict, View, What,
@@ -599,7 +601,7 @@ impl Writer<'_> {
             }
             _ => count(months.len(), "month"),
         };
-        let things = count(self.out.sum.things().len(), "entry");
+        let things = and_files(self.out.sum.things().len(), files_of(work));
         let there = count(acts - does.len(), "change");
         let more = match (does.len(), acts - does.len()) {
             (0, _) => format!("Already in the world: {there} in {place}"),

@@ -337,7 +337,7 @@ fn record(says: &Says) -> Option<String> {
     let title = called("title").map(|(kind, title)| (kind, title.to_owned()));
     let (kind, called) = title.or_else(|| called("name").map(|(k, n)| (k, untitled(n))))?;
     let kind = match kind.as_str() {
-        "clothing" => "look",
+        "clothing" | "borrowed" => "look",
         "model" => "model",
         "surface-texture" | "render-surface" => "texture",
         _ => "record",
@@ -383,6 +383,17 @@ fn turned(path: &str, was: Option<&Says>, now: Option<&Says>) -> String {
     };
     let called = now.or(was).and_then(record);
     format!("{} {done}", called.unwrap_or_else(|| path.to_owned()))
+}
+
+/// How many files of artwork `work` changes.
+#[must_use]
+pub fn files_of(work: &Work) -> usize {
+    let of = |a: &Act| {
+        let paths = a.what.paths().into_iter();
+        let all = paths.map(|p| (a.month.clone(), p.to_owned()));
+        all.collect::<Vec<_>>()
+    };
+    work.acts().flat_map(of).collect::<BTreeSet<_>>().len()
 }
 
 /// How many entries and files there are: *1 entry and 2 files*.
@@ -624,14 +635,11 @@ impl<'a> Told<'a> {
         if !by.is_empty() {
             let _ = writeln!(out, "{}\n", by.join("; "));
         }
-        let files: BTreeSet<(&str, &str)> = (self.work.acts())
-            .flat_map(|a| a.what.paths().into_iter().map(|p| (a.month.as_str(), p)))
-            .collect();
         let _ = writeln!(
             out,
             "{} to {}.",
             count(self.work.acts().len(), "change"),
-            and_files(self.sum.things().len(), files.len())
+            and_files(self.sum.things().len(), files_of(self.work))
         );
         let why = because(&self.work.reason());
         if !why.is_empty() {

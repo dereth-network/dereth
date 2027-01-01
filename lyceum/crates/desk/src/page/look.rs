@@ -333,7 +333,11 @@ impl Facts {
             let all = bases.into_iter().flat_map(|b| b.keys().map(|s| s.0));
             // And those it has something on that the look it is a copy of doesn't dress.
             let more = says.iter().map(|p| p.0);
-            let all: BTreeSet<u32> = all.chain(more).collect();
+            let mut all: BTreeSet<u32> = all.chain(more).collect();
+            // One that only has colors dresses nobody, and can get parts for who has it.
+            if all.is_empty() {
+                all.extend(setup);
+            }
             let all: Vec<u32> = all.into_iter().collect();
             // What people wear lies there by itself as well, when it is dropped.
             let others = all.iter().filter(|s| start::people(files, **s).is_empty());
@@ -876,6 +880,7 @@ impl Looking {
             return;
         }
         ui.add_space(6.0);
+        let own: Vec<&Own> = now.picture.art().sorted(Sort::Texture).collect();
         ScrollArea::vertical()
             .id_salt("look textures")
             .max_height(part::across(TEXTURES))
@@ -883,9 +888,11 @@ impl Looking {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for (i, (_, new, changed)) in p.textures.iter().enumerate() {
-                    let words = match p.textures.len() {
-                        1 => "Texture".to_owned(),
-                        _ => format!("Texture {}", i + 1),
+                    let own = own.iter().find(|o| o.id == Some(*new));
+                    let words = match (own, p.textures.len()) {
+                        (Some(own), _) => own.title.clone(),
+                        (None, 1) => "Texture".to_owned(),
+                        (None, _) => format!("Texture {}", i + 1),
                     };
                     let image = now.icon(Looks::Picture(*new));
                     let on = i == self.texture;
@@ -1170,7 +1177,14 @@ impl Looking {
                 }
             });
         if facts.parts.is_empty() {
-            note(ui, "This look puts nothing on this body.");
+            let words = match facts.schemes.is_empty() {
+                true => "This look puts nothing on this body.",
+                false => {
+                    "This look only changes the colors here. Add a part to change its model or \
+                     texture."
+                }
+            };
+            note(ui, words);
         }
         ui.add_space(8.0);
         if facts.others().next().is_some() {

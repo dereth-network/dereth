@@ -481,36 +481,35 @@ pub fn do_player_enter_world(
             )
         });
 
-        if let Some(weenie) = weenie {
-            {
-                let o = w.objects.get_mut(player_guid).expect("inserted");
-                o.set_cloak_status(CloakStatus::Off);
-                o.set_attackable(weenie.attackable());
-                o.set_property(PropertyBool::DamagedByCollisions, false);
-                o.set_advocate_level(weenie.get_property(PropertyInt::AdvocateLevel));
-                o.set_channels_active(
-                    weenie
-                        .get_property(PropertyInt::ChannelsActive)
-                        .map(empyrean_entity::enums::Channel),
-                );
-                o.set_channels_allowed(
-                    weenie
-                        .get_property(PropertyInt::ChannelsAllowed)
-                        .map(empyrean_entity::enums::Channel),
-                );
-                o.set_invincible(false);
-            }
-            // `Cloaked = false` (SetPhysicsState)
-            phys_ext::set_physics_state(w, player_guid, PhysicsState::Cloaked, Some(false));
-
+        // DIVERGE: V-admin-without-its-weenie. ACE leaves the character as it is where the world
+        // has no such weenie, and monsters attack it. A world that only holds what retail's data
+        // had has none: the character then can't be attacked, as those weenies say in ACE's own
+        // database.
+        {
+            let whole = |property| weenie.as_ref().and_then(|t| t.get_property(property));
+            let (active, allowed) = (
+                whole(PropertyInt::ChannelsActive),
+                whole(PropertyInt::ChannelsAllowed),
+            );
             let o = w.objects.get_mut(player_guid).expect("inserted");
-            o.wo.world_object_database.changes_detected = true;
-            o.player
-                .as_mut()
-                .expect("a player")
-                .player_database
-                .character_changes_detected = true;
+            o.set_cloak_status(CloakStatus::Off);
+            o.set_attackable(weenie.as_ref().is_some_and(|t| t.attackable()));
+            o.set_property(PropertyBool::DamagedByCollisions, false);
+            o.set_advocate_level(whole(PropertyInt::AdvocateLevel));
+            o.set_channels_active(active.map(empyrean_entity::enums::Channel));
+            o.set_channels_allowed(allowed.map(empyrean_entity::enums::Channel));
+            o.set_invincible(false);
         }
+        // `Cloaked = false` (SetPhysicsState)
+        phys_ext::set_physics_state(w, player_guid, PhysicsState::Cloaked, Some(false));
+
+        let o = w.objects.get_mut(player_guid).expect("inserted");
+        o.wo.world_object_database.changes_detected = true;
+        o.player
+            .as_mut()
+            .expect("a player")
+            .player_database
+            .character_changes_detected = true;
     }
 
     // If the client is missing a location, we start them off in the starter town they chose
