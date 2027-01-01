@@ -646,7 +646,7 @@ pub struct Unread {
 }
 
 /// The state file's parts, by their keys, each read on its own when the whole does not read.
-pub const PARTS: [&str; 10] = [
+pub const PARTS: [&str; 11] = [
     "schema",
     "retail",
     "dat_sets",
@@ -656,6 +656,7 @@ pub const PARTS: [&str; 10] = [
     "custom_worlds",
     "world_prefs",
     "settings",
+    "retail_copies",
     "auberean",
 ];
 
@@ -673,6 +674,7 @@ pub fn part_name(part: &str) -> &'static str {
         "custom_worlds" => "the worlds you added",
         "world_prefs" => "each world's last choices",
         "settings" => "your settings",
+        "retail_copies" => "the worlds' copies of your retail client",
         "auberean" => "Auberean's Library",
         _ => "a part of them",
     }
@@ -738,6 +740,7 @@ impl LauncherState {
         take(parts, "custom_worlds", &mut s.custom_worlds, &mut reset);
         take(parts, "world_prefs", &mut s.world_prefs, &mut reset);
         take(parts, "settings", &mut s.settings, &mut reset);
+        take(parts, "retail_copies", &mut s.retail_copies, &mut reset);
         take(parts, "auberean", &mut s.auberean, &mut reset);
         take(parts, "forgotten_sets", &mut s.forgotten_sets, &mut reset);
         (s, reset)
@@ -1547,11 +1550,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// Each world's copy of the retail client is still known when another part doesn't read.
+    #[test]
+    fn a_part_that_does_not_read_leaves_the_copies_of_the_retail_client_known() {
+        let parts = serde_json::json!({
+            "accounts": "nonsense",
+            "retail_copies": { "one": "copies/copy-1" },
+        });
+        let (s, reset) = LauncherState::from_parts(parts.as_object().unwrap());
+        assert_eq!(reset.len(), 1);
+        assert_eq!(s.retail_copies["one"], Path::new("copies/copy-1"));
+    }
+
     /// Every part of the file is one the load reads on its own.
     #[test]
     fn every_part_of_the_file_is_read_on_its_own() {
         let mut s: LauncherState = serde_json::from_str(STATE_0_4_9).unwrap();
         s.auberean.account = Some("player".into());
+        s.retail_copies.insert("one".into(), "copies/copy-1".into());
         let v = serde_json::to_value(&s).unwrap();
         let keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
         let mut parts = PARTS.to_vec();

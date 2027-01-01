@@ -298,6 +298,84 @@ fn a_world_is_known_by_where_it_is_then_by_its_key() {
     assert_eq!(find("a/world.toml", "mine"), Some(here("one/world.toml")));
 }
 
+/// The places in `file` that `o` still gives for the worlds `0..of`.
+fn given(file: &File, o: &Origins, of: usize) -> usize {
+    let world = |i: usize| file.0.join(format!("w{i}/world.toml"));
+    let is = |i: &usize| {
+        let from = o.find(&world(*i), &format!("w{i}"), "other");
+        from == Some(file.0.join(format!("from{i}/world.toml")))
+    };
+    (0..of).filter(is).count()
+}
+
+fn keep_one(file: &File, o: &Origins, i: usize) -> Result<(), String> {
+    let (world, from) = (format!("w{i}/world.toml"), format!("from{i}/world.toml"));
+    o.keep(
+        &file.0.join(world),
+        &format!("w{i}"),
+        "other",
+        &file.0.join(from),
+    )
+}
+
+/// Run by the test below as the other program.
+#[test]
+#[ignore = "another test's second program"]
+fn the_other_program_that_keeps_places() {
+    let Some(dir) = std::env::var_os("DERETH_TEST_ORIGINS") else {
+        return;
+    };
+    let file = std::mem::ManuallyDrop::new(File(dir.into()));
+    for i in 50..100 {
+        keep_one(&file, &file.origins(), i).unwrap();
+    }
+}
+
+#[test]
+fn what_two_programs_keep_at_once_is_all_kept() {
+    let file = File::new("two");
+    let mut other = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["the_other_program_that_keeps_places", "--ignored"])
+        .env("DERETH_TEST_ORIGINS", &file.0)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    for i in 0..50 {
+        keep_one(&file, &file.origins(), i).unwrap();
+    }
+    assert!(other.wait().unwrap().success());
+    assert_eq!(given(&file, &file.origins(), 100), 100);
+}
+
+/// One spoiled by hand still gives every place that reads, and the file as it was isn't lost when
+/// the next one is kept.
+#[test]
+fn a_file_spoiled_by_hand_keeps_the_places_that_read() {
+    let file = File::new("spoiled");
+    let o = file.origins();
+    for i in 0..3 {
+        keep_one(&file, &o, i).unwrap();
+    }
+    let path = file.0.join("not there yet/origins.toml");
+    let whole = std::fs::read_to_string(&path).unwrap();
+    let spoiled = whole.replacen("key = \"w1\"", "key = \"w1", 1);
+    std::fs::write(&path, &spoiled).unwrap();
+    let there =
+        |o: &Origins| [0, 2].map(|i| o.find(&file.0.join(format!("w{i}/world.toml")), "", "other"));
+    assert!(there(&o).iter().all(Option::is_some), "{:?}", there(&o));
+    keep_one(&file, &o, 3).unwrap();
+    assert!(there(&o).iter().all(Option::is_some), "{:?}", there(&o));
+    assert_eq!(given(&file, &o, 4), 3, "but for the spoiled one");
+    let aside = file.0.join("not there yet/origins.toml.bad");
+    assert_eq!(std::fs::read_to_string(&aside).unwrap(), spoiled);
+
+    // Not even text: nothing reads, and a place can still be kept.
+    std::fs::write(&path, [0xff, 0xfe, b'#', 0]).unwrap();
+    assert_eq!(given(&file, &o, 4), 0);
+    keep_one(&file, &o, 1).unwrap();
+    assert_eq!(given(&file, &o, 4), 1);
+}
+
 #[test]
 fn a_kept_place_on_another_computer_is_neither_taken_nor_given() {
     let file = File::new("far");

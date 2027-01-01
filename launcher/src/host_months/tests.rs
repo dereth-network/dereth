@@ -1356,13 +1356,15 @@ fn a_world_that_begins_at_a_month_needs_the_world_it_begins_in() {
     assert_eq!(
         of(&world),
         format!(
-            "This world starts from Dereth, which isn't in {}.",
+            "This world starts from Dereth, which isn't in {} any more. Put it back there.",
             dereth.display()
         )
     );
     // One that names itself is no way round.
     let text = std::fs::read_to_string(&world).unwrap();
-    std::fs::write(&world, text.replace("../dereth/", "")).unwrap();
+    let key = lyceum_world::header(&world).key.unwrap();
+    let text = text.replace("../dereth/", "");
+    std::fs::write(&world, text.replace("empyrean-world", &key)).unwrap();
     assert_eq!(of(&world), "Too many worlds, each started from the next.");
 }
 
@@ -1458,6 +1460,49 @@ fn a_world_from_another_computer_asks_for_dereth_when_there_is_none() {
     let text = text.replace("key = \"empyrean-world\"", "key = \"their-realm\"");
     std::fs::write(&world, &text).unwrap();
     find_start(&world, &library).unwrap();
+    assert_eq!(std::fs::read_to_string(&world).unwrap(), text);
+}
+
+/// A world whose folder has another name now is found again by a world that starts from it, unless
+/// there are two that it could be, or the one there hasn't the month.
+#[test]
+fn a_world_that_another_starts_from_is_found_in_its_renamed_folder() {
+    let stage = Stage::new();
+    let world = begun_at(&stage, "v0.3.0", JUNE);
+    let root = stage.temp.path();
+    let library = stage.here().library;
+    let text = std::fs::read_to_string(&world).unwrap();
+    let text = text.replace("key = \"empyrean-world\"", "key = \"their-realm\"");
+    std::fs::write(&world, &text).unwrap();
+    let put = |folder: &str, key: &str, month: bool| {
+        let dir = root.join(folder);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("world.toml"), format!("key = \"{key}\"\n")).unwrap();
+        if month {
+            let patch = dir.join("patches").join(JUNE);
+            std::fs::create_dir_all(&patch).unwrap();
+            std::fs::write(patch.join("patch.toml"), "").unwrap();
+        }
+    };
+    let at = || lyceum_world::begun(&world).unwrap().world.unwrap();
+    let was = at();
+    let looked = || {
+        find_start(&world, &library).unwrap();
+        at()
+    };
+    // Another world has come in its place, and one of its key hasn't the month.
+    put("dereth", "another", true);
+    put("without", "their-realm", false);
+    assert_eq!(looked(), was);
+    put("renamed", "their-realm", true);
+    put("renamed-copy", "their-realm", true);
+    assert_eq!(looked(), was, "either could be it");
+    std::fs::remove_dir_all(root.join("renamed-copy")).unwrap();
+    let found = looked().canonicalize().unwrap();
+    assert_eq!(
+        found,
+        root.join("renamed/world.toml").canonicalize().unwrap()
+    );
     assert_eq!(std::fs::read_to_string(&world).unwrap(), text);
 }
 

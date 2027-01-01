@@ -65,6 +65,17 @@ pub trait SourceStore {
     }
 }
 
+/// Why the file at `path` couldn't be read or written, in a sentence when the disk is full.
+#[must_use]
+pub fn failed(path: &Path, e: &io::Error) -> String {
+    match e.kind() {
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {
+            format!("There is no room left on the disk for {}.", path.display())
+        }
+        _ => format!("{}: {e}", path.display()),
+    }
+}
+
 /// Files on disk.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DiskStore;

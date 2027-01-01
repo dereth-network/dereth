@@ -19,16 +19,22 @@
 //! | Linux | `$XDG_DATA_HOME/dereth/world-origins.toml` (`~/.local/share`) |
 //!
 //! A world whose folder was renamed or moved is known by the two keys.
+//!
+//! Several programs write it, one at a time by the lock on `world-origins.toml.lock` beside it. Of a
+//! file somebody spoiled every world that still reads is kept, and the next write puts the file as
+//! it was in `world-origins.toml.bad`.
 
 use std::ffi::OsString;
+use std::fs::{File, TryLockError};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
 use crate::begun::{local, plain};
-use crate::store::{DiskStore, SourceStore as _};
+use crate::store::{failed, DiskStore, SourceStore as _};
 
 /// The name of the file.
 pub const FILE: &str = "world-origins.toml";
@@ -41,6 +47,9 @@ static STAND_IN: OnceLock<PathBuf> = OnceLock::new();
 /// One at a time in this program: a file read is written whole.
 static WRITING: Mutex<()> = Mutex::new(());
 
+/// How long another program may take to write it before it is taken to hang.
+const PATIENCE: Duration = Duration::from_secs(20);
+
 /// The file that keeps them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Origins(PathBuf);
@@ -49,6 +58,35 @@ pub struct Origins(PathBuf);
 struct Kept {
     #[serde(default)]
     world: Vec<Row>,
+    /// Whether some of the file didn't read.
+    #[serde(skip)]
+    spoiled: bool,
+}
+
+impl Kept {
+    /// What `text` says: of one that doesn't read, every world that does on its own.
+    fn of(text: &str) -> Self {
+        if let Ok(kept) = toml::from_str(text) {
+            return kept;
+        }
+        let mut each: Vec<String> = Vec::new();
+        for line in text.lines() {
+            if line.trim_start().starts_with("[[") {
+                each.push(String::new());
+            }
+            if let Some(one) = each.last_mut() {
+                one.push_str(line);
+                one.push('\n');
+            }
+        }
+        let read = each
+            .iter()
+            .filter_map(|one| toml::from_str::<Self>(one).ok());
+        Self {
+            world: read.flat_map(|one| one.world).collect(),
+            spoiled: true,
+        }
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -108,11 +146,48 @@ impl Origins {
     }
 
     fn read(&self) -> Result<Kept, String> {
-        match std::fs::read_to_string(&self.0) {
-            // One that was spoiled is begun again.
-            Ok(text) => Ok(toml::from_str(&text).unwrap_or_default()),
+        match std::fs::read(&self.0) {
+            Ok(bytes) => Ok(Kept::of(&String::from_utf8_lossy(&bytes))),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(Kept::default()),
-            Err(e) => Err(format!("{}: {e}", self.0.display())),
+            Err(e) => Err(self.failed(&e)),
+        }
+    }
+
+    fn failed(&self, e: &std::io::Error) -> String {
+        failed(&self.0, e)
+    }
+
+    /// The file's own name with `more` after it.
+    fn beside(&self, more: &str) -> PathBuf {
+        let mut name = self.0.as_os_str().to_owned();
+        name.push(more);
+        name.into()
+    }
+
+    /// Has the file to this program alone until what it gives is dropped. The file it locks stays,
+    /// for one that is removed can be locked twice.
+    fn alone(&self) -> Result<Option<File>, String> {
+        let why = |e| self.failed(&e);
+        if let Some(folder) = self.0.parent() {
+            std::fs::create_dir_all(folder).map_err(why)?;
+        }
+        let mut open = File::options();
+        let open = open.create(true).truncate(false).write(true);
+        let lock = open.open(self.beside(".lock")).map_err(why)?;
+        let since = Instant::now();
+        loop {
+            match lock.try_lock() {
+                Ok(()) => return Ok(Some(lock)),
+                Err(TryLockError::WouldBlock) if since.elapsed() < PATIENCE => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(TryLockError::WouldBlock) => {
+                    let what = "another program has been writing it for too long";
+                    return Err(format!("{}: {what}", self.0.display()));
+                }
+                // A disk that has no locks.
+                Err(TryLockError::Error(_)) => return Ok(None),
+            }
         }
     }
 
@@ -137,7 +212,11 @@ impl Origins {
     pub fn keep(&self, world: &Path, key: &str, of: &str, from: &Path) -> Result<(), String> {
         local(Path::new(""), from)?;
         let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+        let _alone = self.alone()?;
         let mut kept = self.read()?;
+        if kept.spoiled {
+            std::fs::copy(&self.0, self.beside(".bad")).map_err(|e| self.failed(&e))?;
+        }
         let moved = |r: &Row| r.key == key && r.of == of && !r.world.is_file();
         kept.world.retain(|r| !same(&r.world, world) && !moved(r));
         kept.world.push(Row {
@@ -149,6 +228,6 @@ impl Origins {
         let text = toml::to_string(&kept).map_err(|e| e.to_string())?;
         DiskStore
             .write(&self.0, format!("{HEAD}{text}").as_bytes())
-            .map_err(|e| format!("{}: {e}", self.0.display()))
+            .map_err(|e| self.failed(&e))
     }
 }

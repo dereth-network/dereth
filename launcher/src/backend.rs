@@ -891,12 +891,28 @@ impl Backend {
         }
         // A copy of the retail client a launcher stopped part way through is never played: it goes.
         // So does that of a world the player removed.
-        for game in [Game::Dereth, Game::Auberean] {
+        // Which those are is read again of each, for another launcher may have finished one since.
+        // Nothing goes when what is recorded didn't read.
+        let recorded = folders.config.join(dereth_launch::state::STATE_FILE);
+        let read = match loaded {
+            Loaded::Read => true,
+            Loaded::Fresh => !recorded.exists(),
+            Loaded::Partly { .. } | Loaded::SetAside(_) => false,
+        };
+        let games = [Game::Dereth, Game::Auberean];
+        for game in games.into_iter().filter(|_| read) {
+            let kept = || {
+                let of = |s: &LauncherState| s.retail_copies_of(game).values().cloned().collect();
+                let mut kept: Vec<PathBuf> = of(&state);
+                let now = LauncherState::load_moving(&folders.config);
+                kept.extend::<Vec<PathBuf>>(of(&now.0));
+                kept
+            };
             for gone in dereth_launch::copy::sweep_unfinished_copies(
                 &state
                     .library_dir(&folders.data)
                     .join(dereth_launch::copy::retail_copies(game)),
-                state.retail_copies_of(game).values(),
+                &kept,
             ) {
                 eprintln!(
                     "dereth-launcher: removed {}, a copy of the retail client no world plays from",
@@ -2710,14 +2726,16 @@ impl Backend {
     }
 
     /// Copy the retail client's install into a copy of the world `slug`'s own, as playing it with
-    /// that client does first: the world then plays from it, and may write to its data files. The
-    /// page shows it as a job, which it may cancel. The copy's folder, or what stopped it in words
-    /// for a person; the player's own install is never written either way.
+    /// that client does first: the world then plays from it, and may write to its data files. A copy
+    /// it has that lost files gets those again and keeps the rest. The page shows it as a job, which
+    /// it may cancel. The copy's folder, or what stopped it in words for a person; the player's own
+    /// install is never written either way.
     ///
     /// # Errors
     /// No retail client, another job running, no room for the copy, the copy cancelled or failing.
     pub fn copy_retail_for_play(shared: &Shared, slug: &str) -> Result<PathBuf, String> {
-        let (from, to, name, cancel, game) = {
+        use dereth_launch::copy;
+        let (from, had, copies, name, cancel, game) = {
             let mut b = lock(shared);
             let game = b.world(slug).map(|w| w.game).unwrap_or_default();
             let retail = b.state.retail_of(game).cloned().ok_or(match game {
@@ -2727,13 +2745,9 @@ impl Backend {
             if b.job.is_some() {
                 return Err("Another copy is still running. Play again when it is done.".into());
             }
-            let copies = b
-                .library_dir()
-                .join(dereth_launch::copy::retail_copies(game));
-            let to = (1u32..)
-                .map(|n| copies.join(format!("copy-{n}")))
-                .find(|p| !p.exists())
-                .ok_or("There is no folder name left for a copy.")?;
+            let copies = b.library_dir().join(copy::retail_copies(game));
+            let had = b.state.retail_copies_of(game).get(slug).cloned();
+            let had = had.filter(|c| c.is_dir());
             let name = b.world(slug).map_or_else(|| slug.to_owned(), |w| w.name);
             b.job_cancel.store(false, Ordering::Relaxed);
             b.job = Some(JobView {
@@ -2742,26 +2756,35 @@ impl Backend {
                 total: 0,
                 cancellable: true,
             });
-            (retail.path, to, name, b.job_cancel.clone(), game)
+            let cancel = b.job_cancel.clone();
+            (retail.path, had, copies, name, cancel, game)
         };
         // Held until the copy is recorded: a launcher started meanwhile leaves it be.
-        let held = match dereth_launch::copy::lock_copy(&to) {
-            Ok(held) => held,
+        let locked = match &had {
+            Some(had) => copy::lock_copy(had).map(|held| (had.clone(), held)),
+            None => copy::lock_new_copy(&copies),
+        };
+        let (to, held) = match locked {
+            Ok(locked) => locked,
             Err(e) => {
                 lock(shared).job = None;
                 return Err(format!("Could not copy the retail client for {name}: {e}"));
             }
         };
         let no_room = |bytes: u64| {
+            let needs = match bytes {
+                100_000_000.. => format!("{:.1} GB", bytes as f64 / 1e9),
+                _ => format!("{} MB", bytes.div_ceil(1_000_000)),
+            };
             format!(
-                "There isn't room for {name}'s copy of the retail client: it needs {:.1} GB. Free \
+                "There isn't room for {name}'s copy of the retail client: it needs {needs}. Free \
                  some space and play again.",
-                bytes as f64 / 1e9
             )
         };
         let copied = (|| {
-            let size = dereth_launch::copy::install_size(&from)
+            let files = copy::missing(&from, &to)
                 .map_err(|e| format!("Could not read the retail client's folder: {e}"))?;
+            let size = files.iter().map(|(_, n)| n).sum();
             if crate::art::free_space(&to).is_some_and(|free| free < size) {
                 return Err(no_room(size));
             }
@@ -2772,10 +2795,15 @@ impl Backend {
                     j.total = total;
                 }
             };
-            dereth_launch::copy::copy_install(&from, &to, &mut report, &cancel).map_err(|e| {
+            let copied = match had {
+                Some(_) => copy::copy_missing(&from, &to, &files, &mut report, &cancel),
+                None => copy::copy_install(&from, &to, &mut report, &cancel),
+            };
+            copied.map_err(|e| {
+                use std::io::ErrorKind::{QuotaExceeded, StorageFull};
                 if cancel.load(Ordering::Relaxed) {
                     "The copy of the retail client was cancelled, so the game didn't start.".into()
-                } else if e.kind() == std::io::ErrorKind::StorageFull {
+                } else if matches!(e.kind(), StorageFull | QuotaExceeded) {
                     no_room(size)
                 } else {
                     format!("Could not copy the retail client for {name}: {e}")
@@ -2784,6 +2812,11 @@ impl Backend {
         })();
         let mut b = lock(shared);
         b.job = None;
+        // One of a world that was removed while it was made is of no use to anybody.
+        let copied = copied.and_then(|_| match b.world(slug) {
+            Some(_) => Ok(()),
+            None => Err("That world is no longer listed.".to_owned()),
+        });
         if copied.is_ok() {
             b.state
                 .retail_copies_mut(game)
@@ -2791,8 +2824,22 @@ impl Backend {
             b.save();
         }
         drop(b);
-        dereth_launch::copy::unlock_copy(&to, held);
-        copied.map(|_| to)
+        if copied.is_err() && had.is_none() {
+            let _ = std::fs::remove_dir_all(&to);
+        }
+        copy::unlock_copy(&to, held);
+        copied.map(|()| to)
+    }
+
+    /// Whether the copy of the retail client that `world` plays from lost files the client has,
+    /// which playing it gives back ([`Self::copy_retail_for_play`]).
+    pub fn retail_copy_lost_files(&self, world: &World) -> bool {
+        let copy = self.state.retail_copies_of(world.game).get(&world.slug);
+        let (Some(copy), Some(retail)) = (copy, self.state.retail_of(world.game)) else {
+            return false;
+        };
+        choices::writes_retail_files(world)
+            && dereth_launch::copy::missing(&retail.path, copy).is_ok_and(|m| !m.is_empty())
     }
 
     /// Whether playing `world` with the retail client first makes it a copy of the retail client's
@@ -2819,7 +2866,7 @@ impl Backend {
             choice.client == ClientKind::Retail
                 && can_run(choice.client)
                 && b.world(&choice.world_slug)
-                    .is_some_and(|w| b.copies_retail_at_play(&w))
+                    .is_some_and(|w| b.copies_retail_at_play(&w) || b.retail_copy_lost_files(&w))
                 && may_start()
         };
         if copies {
@@ -7265,8 +7312,47 @@ mod tests {
         assert!(lock(&shared).world_view(&slug).unwrap().copies_retail);
         let copy = Backend::copy_retail_for_play(&shared, &slug).unwrap();
 
+        // A copy that lost the client gets it again, and keeps what the world wrote.
+        let w = lock(&shared).world(&slug).unwrap();
+        assert!(!lock(&shared).retail_copy_lost_files(&w));
+        std::fs::write(copy.join("data.bin"), b"patched").unwrap();
+        std::fs::remove_file(copy.join("acclient.exe")).unwrap();
+        assert!(lock(&shared).retail_copy_lost_files(&w));
+        assert_eq!(Backend::copy_retail_for_play(&shared, &slug).unwrap(), copy);
+        assert!(copy.join("acclient.exe").is_file());
+        assert_eq!(std::fs::read(copy.join("data.bin")).unwrap(), b"patched");
+
+        // One another launcher is giving its files back is said to be.
+        let held = dereth_launch::copy::lock_copy(&copy).unwrap();
+        let why = Backend::copy_retail_for_play(&shared, &slug).unwrap_err();
+        assert!(why.contains("another launcher"), "{why}");
+        assert!(lock(&shared).job.is_none());
+        drop(held);
+
+        // A launcher that can't read what is recorded removes none.
+        let state = dir.join("state").join(dereth_launch::state::STATE_FILE);
+        let recorded = std::fs::read(&state).unwrap();
+        std::fs::write(&state, b"{ not a state").unwrap();
+        let start = || {
+            Backend::new(
+                Folders::single(dir.join("state")),
+                Vec::new(),
+                None,
+                Box::new(MemoryVault::default()),
+                "memory",
+                None,
+            )
+        };
+        drop(start());
+        assert!(copy.exists());
+        std::fs::write(&state, recorded).unwrap();
+
         lock(&shared).remove_custom_world(&slug);
         assert!(lock(&shared).state.retail_copies.is_empty());
+        // One whose world is gone by the time it is made leaves none.
+        Backend::copy_retail_for_play(&shared, &slug).unwrap_err();
+        let mut left = std::fs::read_dir(&copies).unwrap().flatten();
+        assert!(left.all(|e| e.path() == copy || !e.path().is_dir()));
         let again = Backend::new(
             Folders::single(dir.join("state")),
             Vec::new(),

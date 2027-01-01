@@ -104,7 +104,7 @@ pub fn start(store: &dyn SourceStore, path: &Path, text: &str) -> Option<Start> 
 }
 
 /// The file of the world that `row`, of the world file at `path` whose text is `text`, names: where
-/// that says, when there is one; else where the user's computer has it ([`crate::origins`]), when it
+/// that says, when it is there; else where the user's computer has it ([`crate::origins`]), when it
 /// is there. Of two that aren't, the one that is said.
 fn find(
     store: &dyn SourceStore,
@@ -115,13 +115,23 @@ fn find(
     let dir = path.parent().unwrap_or(Path::new("."));
     let said = row.world.as_ref().map(|w| local(dir, w)).transpose()?;
     let said = said.map(|w| plain(&w));
-    if said.as_ref().is_some_and(|w| store.is_file(w)) {
+    let is = |w: &PathBuf| store.is_file(w) && !is_another(store, w, &row.key);
+    if said.as_ref().is_some_and(is) {
         return Ok(said);
     }
     let own = toml::from_str::<Named>(text).ok().and_then(|n| n.key);
     let kept = store.origin(path, own.as_deref().unwrap_or_default(), &row.key);
-    let there = kept.as_ref().is_some_and(|w| store.is_file(w));
+    let there = kept.as_ref().is_some_and(is);
     Ok(if there { kept } else { said.or(kept) })
+}
+
+/// Whether the world file `world` is of another world than the one whose key is `key`: one that
+/// doesn't read isn't known to be.
+#[must_use]
+pub fn is_another(store: &dyn SourceStore, world: &Path, key: &str) -> bool {
+    let text = store.read_to_string(world).ok();
+    let named = text.and_then(|t| toml::from_str::<Named>(&t).ok());
+    named.is_some_and(|n| n.key.as_deref() != Some(key))
 }
 
 /// The path a world file writes as `written`, from the folder `dir`. One that names another computer
@@ -176,6 +186,10 @@ pub fn plain(path: &Path) -> PathBuf {
     out
 }
 
+/// What somebody can do whose other world isn't where it was.
+const FIND_IT: &str = "Open this world from Dereth Network, which looks for it, or add world = \
+                       \"<path of its world.toml>\" under [from]";
+
 impl Begun {
     /// What the `[from]` of the world file at `path` says, and which release is there now.
     pub(crate) fn of(
@@ -189,23 +203,24 @@ impl Begun {
         let title = row.title.unwrap_or_else(|| row.key.clone());
         let whose = format!("this world starts from {title}, {}", row.month);
         let Some(world) = world else {
-            let what =
-                "and nothing says where that is on this computer. Open it from Dereth Network, \
-                        or add world = \"<path of its world.toml>\" under [from]";
-            return Err(Error::source(&at, format!("{whose}, {what}")));
+            let what = "and nothing says where that is on this computer";
+            return Err(Error::source(&at, format!("{whose}, {what}. {FIND_IT}")));
         };
         let folder = world.parent().unwrap_or(Path::new("."));
         let Ok(text) = store.read_to_string(&world) else {
             return Err(Error::source(
                 &at,
-                format!("{whose}, which isn't in {}", folder.display()),
+                format!("{whose}, which isn't in {}. {FIND_IT}", folder.display()),
             ));
         };
         let there = toml::from_str::<Named>(&text).map_err(|e| Error::toml(&world, &text, &e))?;
         if there.key.as_deref() != Some(row.key.as_str()) {
             return Err(Error::source(
                 &at,
-                format!("{whose}, but another world is in {}", folder.display()),
+                format!(
+                    "{whose}, but another world is in {}. {FIND_IT}",
+                    folder.display()
+                ),
             ));
         }
         let now = release_of(store, folder);

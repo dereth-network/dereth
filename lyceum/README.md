@@ -328,8 +328,9 @@ your computer isn't in the new world, whose folder you can give to others as it 
 Dereth in their Library, or adds `world = "<path of the other world.toml>"` under `[from]`. The folder holds
 only the new world's own updates, a first one to work in among them. The content editor
 (`lyceum-editor --months`) shows every month and changes only the new world's own;
-`empyrean-import world host` runs any of them. The other world has to stay where it is. Another
-release of it still opens, and the editor says so.
+`empyrean-import world host` runs any of them. When the other world's folder gets
+another name, open the new world from Dereth Network once, which finds it. Another release of it still
+opens, and the editor says so.
 
 Such a world's own updates can bring textures, models and looks: `records/` and `art/` in a pack of
 an update, as [PACKS.md](PACKS.md) describes them. They are in the month of that update and in every

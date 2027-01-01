@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 /// A world's private copy of a whole install, which the world builder makes too.
-pub use dereth_dat::install_copy::{copy_install, install_size};
+pub use dereth_dat::install_copy::{copy_install, copy_missing, install_size, missing};
 
 use crate::datset::DatRole;
 use crate::world::Game;
@@ -33,7 +33,7 @@ fn lock_file(copy: &Path) -> PathBuf {
 /// meanwhile leaves it be ([`sweep_unfinished_copies`]). It is let go when the file is dropped.
 ///
 /// # Errors
-/// The lock file cannot be made, or another launcher holds it.
+/// The lock file cannot be made, or another launcher holds it ([`io::ErrorKind::WouldBlock`]).
 pub fn lock_copy(copy: &Path) -> io::Result<std::fs::File> {
     if let Some(dir) = copy.parent() {
         std::fs::create_dir_all(dir)?;
@@ -44,12 +44,35 @@ pub fn lock_copy(copy: &Path) -> io::Result<std::fs::File> {
         .write(true)
         .open(lock_file(copy))?;
     f.try_lock().map_err(|e| match e {
-        std::fs::TryLockError::WouldBlock => {
-            io::Error::other("another launcher is making this copy")
-        }
+        std::fs::TryLockError::WouldBlock => io::Error::new(
+            io::ErrorKind::WouldBlock,
+            "another launcher is making this copy",
+        ),
         std::fs::TryLockError::Error(e) => e,
     })?;
     Ok(f)
+}
+
+/// A folder in `copies` for a new copy of the install, `copy-<n>`, which isn't there yet, and its
+/// lock ([`lock_copy`]): one that another launcher is making a copy in is passed over.
+///
+/// # Errors
+/// As [`lock_copy`], but for a lock another launcher holds.
+pub fn lock_new_copy(copies: &Path) -> io::Result<(PathBuf, std::fs::File)> {
+    for n in 1u32.. {
+        let copy = copies.join(format!("copy-{n}"));
+        if copy.exists() {
+            continue;
+        }
+        match lock_copy(&copy) {
+            // Another launcher finished one there just before it was locked.
+            Ok(lock) if copy.exists() => unlock_copy(&copy, lock),
+            Ok(lock) => return Ok((copy, lock)),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::other("no folder name is left for a copy"))
 }
 
 /// Let go of the lock of `copy` held while it was made ([`lock_copy`]), and remove its file.
@@ -63,13 +86,12 @@ pub fn unlock_copy(copy: &Path, lock: std::fs::File) {
 /// Remove every copy of the install in `copies` (the library's [`retail_copies`]) that was never
 /// finished: a `copy-<n>` folder that isn't one of the copies recorded as made (`kept`) and that
 /// no launcher is making now, with its lock. A launcher that stopped part way through a copy
-/// leaves one. What was removed.
-pub fn sweep_unfinished_copies<'a>(
-    copies: &Path,
-    kept: impl IntoIterator<Item = &'a PathBuf>,
-) -> Vec<PathBuf> {
+/// leaves one. `kept` is asked again of each that would go, once it is locked, for another
+/// launcher may have finished and recorded it meanwhile. What was removed.
+pub fn sweep_unfinished_copies(copies: &Path, kept: &dyn Fn() -> Vec<PathBuf>) -> Vec<PathBuf> {
     let same = |p: &Path| std::fs::canonicalize(p).ok();
-    let kept: Vec<PathBuf> = kept.into_iter().filter_map(|p| same(p)).collect();
+    let known =
+        |p: &Path| same(p).is_some_and(|p| kept().iter().any(|k| same(k) == Some(p.clone())));
     let Ok(entries) = std::fs::read_dir(copies) else {
         return Vec::new();
     };
@@ -83,14 +105,14 @@ pub fn sweep_unfinished_copies<'a>(
         if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) || !path.is_dir() {
             continue;
         }
-        if same(&path).is_some_and(|p| kept.contains(&p)) {
+        if known(&path) {
             continue;
         }
         // One being made holds its lock; taking it means no launcher is.
         let Ok(lock) = lock_copy(&path) else {
             continue;
         };
-        if std::fs::remove_dir_all(&path).is_ok() {
+        if !known(&path) && std::fs::remove_dir_all(&path).is_ok() {
             removed.push(path.clone());
         }
         unlock_copy(&path, lock);
@@ -170,8 +192,8 @@ mod tests {
         std::fs::create_dir_all(copies.join("other")).unwrap();
         std::fs::write(copies.join("notes.txt"), b"n").unwrap();
         let making = lock_copy(&copies.join("copy-3")).unwrap();
-        let kept = [copies.join("copy-1")];
-        let removed = sweep_unfinished_copies(&copies, kept.iter());
+        let kept = || vec![copies.join("copy-1")];
+        let removed = sweep_unfinished_copies(&copies, &kept);
         assert_eq!(removed, vec![copies.join("copy-2")]);
         assert!(copies.join("copy-1/data/portal.dat").is_file(), "recorded");
         assert!(!copies.join("copy-2").exists(), "never finished");
@@ -181,9 +203,39 @@ mod tests {
         );
         assert!(copies.join("other").is_dir() && copies.join("notes.txt").is_file());
         drop(making);
-        let removed = sweep_unfinished_copies(&copies, kept.iter());
+        let removed = sweep_unfinished_copies(&copies, &kept);
         assert_eq!(removed, vec![copies.join("copy-3")], "no longer being made");
-        assert!(sweep_unfinished_copies(&root.join("none"), kept.iter()).is_empty());
+        assert!(sweep_unfinished_copies(&root.join("none"), &kept).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A copy another launcher finishes and records while this one starts is left.
+    #[test]
+    fn a_copy_recorded_while_the_sweep_looks_is_kept() {
+        let root = tmp("copy-sweep-late");
+        std::fs::create_dir_all(root.join("copy-1")).unwrap();
+        let asked = std::cell::Cell::new(0);
+        let kept = || {
+            asked.set(asked.get() + 1);
+            // It is recorded by the time it is locked.
+            let recorded = root.join("copy-1.lock").exists();
+            recorded.then(|| root.join("copy-1")).into_iter().collect()
+        };
+        assert!(sweep_unfinished_copies(&root, &kept).is_empty());
+        assert_eq!(asked.get(), 2);
+        assert!(root.join("copy-1").is_dir());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Two launchers that each make a copy make them in folders of their own.
+    #[test]
+    fn a_new_copy_passes_over_the_folders_of_others() {
+        let root = tmp("copy-new");
+        std::fs::create_dir_all(root.join("copy-1")).unwrap();
+        let (first, held) = lock_new_copy(&root).unwrap();
+        let (second, other) = lock_new_copy(&root).unwrap();
+        assert_eq!((first, second), (root.join("copy-2"), root.join("copy-3")));
+        drop((held, other));
         let _ = std::fs::remove_dir_all(&root);
     }
     use crate::datset::tests::{fake_set, tmp};

@@ -610,7 +610,11 @@ pub fn launch(
         let server = resolve(&endpoint.address, endpoint.port)?;
         // A world that writes into the retail client's files plays from a copy of the install of
         // its own, made now when it has none; the player's install is only ever read.
-        if client == Client::Retail && backend::lock(b).copies_retail_at_play(&world) {
+        let copies = {
+            let b = backend::lock(b);
+            b.copies_retail_at_play(&world) || b.retail_copy_lost_files(&world)
+        };
+        if client == Client::Retail && copies {
             retail_client(b, None)?;
             backend::Backend::copy_retail_for_play(b, &world.slug)?;
         }

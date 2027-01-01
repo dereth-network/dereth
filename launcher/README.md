@@ -153,7 +153,9 @@ looks again every 10 seconds. The Library's **Show what I'm playing on Discord**
 
 The launcher writes nothing outside its own `launcher` folders, but for one file beside the data folder,
 `world-origins.toml`, which Lyceum and Empyrean's import tool use too: where on this computer the world is
-that each of your worlds started from.
+that each of your worlds started from. Beside it are the lock those programs take in turn to write it
+(`world-origins.toml.lock`) and, when somebody spoiled it by hand, the file as it was
+(`world-origins.toml.bad`).
 
 **The world list** is the Dereth Network hub's (`https://hub.dereth.network/v1/servers`). The hub
 imports the community list (`Servers.xml` from

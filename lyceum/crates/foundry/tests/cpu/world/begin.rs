@@ -162,3 +162,22 @@ fn a_month_that_isnt_there_or_finished_and_a_folder_in_use_are_refused_and_nothi
     assert!(why("used", "2003-06").contains("already has files in it"));
     assert!(!s.0.join("used/world.toml").exists());
 }
+
+/// One that can't be made whole leaves nothing in the way of the next try.
+#[test]
+fn a_world_that_couldnt_be_written_leaves_its_folder_as_it_was() {
+    let s = Scratch::new("halfway");
+    // Terms that can't be read stop it in the middle; so does a disk that is full.
+    std::fs::write(s.0.join("other/LICENSE"), [0xff, 0xfe]).unwrap();
+    std::fs::create_dir(s.0.join("empty")).unwrap();
+    for folder in ["realm", "empty"] {
+        let why = s.begin(folder, "2003-06").unwrap_err();
+        assert!(why.contains("LICENSE"), "{why}");
+    }
+    assert!(!s.0.join("realm").exists());
+    assert_eq!(files(&s.0.join("empty")), Vec::<PathBuf>::new());
+    s.put("other/LICENSE", "terms\n");
+    for folder in ["realm", "empty"] {
+        s.begin(folder, "2003-06").unwrap();
+    }
+}

@@ -9,7 +9,7 @@ use std::time::SystemTime;
 use dereth_pack::begun::{plain, release_of};
 use dereth_pack::lineage::{LayerDef, Lineage, PATCHES};
 pub use dereth_pack::origins::Origins;
-use dereth_pack::store::DiskStore;
+use dereth_pack::store::{failed, DiskStore};
 use lyceum_annals::repository::{self, home, own_classes};
 
 use crate::sample::month_start;
@@ -143,7 +143,7 @@ pub fn begin_at(
     }
     patch.insert("packs".to_owned(), toml::Value::Array(Vec::new()));
 
-    let at = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+    let at = |p: &Path, e: std::io::Error| failed(p, &e);
     let write = |rel: &Path, text: &str| {
         let path = dir.join(rel);
         let within = path.parent().unwrap_or(&dir);
@@ -152,21 +152,35 @@ pub fn begin_at(
     };
     let world_toml = dir.join("world.toml");
     origins.keep(&world_toml, key, &its.key, &from)?;
-    // What is made over the other world is under its terms.
-    let terms = folder.join("LICENSE");
-    if terms.is_file() {
-        let text = std::fs::read_to_string(&terms).map_err(|e| at(&terms, e))?;
-        write(Path::new("LICENSE"), &text)?;
+    let was_there = dir.is_dir();
+    let make = || {
+        let text = |t: &toml::Table| toml::to_string(t).map_err(|e| e.to_string());
+        write(
+            &Path::new(PATCHES).join(&first).join("patch.toml"),
+            &text(&patch)?,
+        )?;
+        // What is made over the other world is under its terms.
+        let terms = folder.join("LICENSE");
+        if terms.is_file() {
+            let text = std::fs::read_to_string(&terms).map_err(|e| at(&terms, e))?;
+            write(Path::new("LICENSE"), &text)?;
+        }
+        // Last, for with it the folder is a world.
+        let head = "# A world that starts from a month of another one. Everything up to that month is read from\n\
+                    # the world named under [from]; this folder has only what is its own.\n";
+        write(Path::new("world.toml"), &format!("{head}{}", text(&world)?))
+    };
+    if let Err(why) = make() {
+        // A folder with half of it in would be in the way of the next try.
+        let _ = std::fs::remove_dir_all(dir.join(PATCHES));
+        for file in ["LICENSE", "world.toml"] {
+            let _ = std::fs::remove_file(dir.join(file));
+        }
+        if !was_there {
+            let _ = std::fs::remove_dir(&dir);
+        }
+        return Err(why);
     }
-    let text = |t: &toml::Table| toml::to_string(t).map_err(|e| e.to_string());
-    write(
-        &Path::new(PATCHES).join(&first).join("patch.toml"),
-        &text(&patch)?,
-    )?;
-    // Last, for with it the folder is a world.
-    let head = "# A world that starts from a month of another one. Everything up to that month is read from\n\
-                # the world named under [from]; this folder has only what is its own.\n";
-    write(Path::new("world.toml"), &format!("{head}{}", text(&world)?))?;
     Ok(world_toml)
 }
 

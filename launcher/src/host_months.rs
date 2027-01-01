@@ -33,6 +33,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use dereth_artwork::own::{Months as Updates, Own};
 use dereth_datfetch::{CaptureSource, Catalogue, Progress, SetSource};
 use dereth_launch::world::Game;
+use dereth_pack::begun::{is_another, local};
 use dereth_pack::borrowed::Source;
 use dereth_pack::lineage::Lineage;
 use dereth_pack::store::DiskStore;
@@ -236,11 +237,12 @@ impl Newest {
         within: usize,
     ) -> Result<Arc<Release>, String> {
         if let Some((world, begun)) = own.and_then(|w| Some((w, lyceum_world::begun(w)?))) {
-            let Some(from) = begun.world.as_deref().filter(|w| w.is_file()) else {
+            let is = |w: &&Path| w.is_file() && !is_another(&DiskStore, w, &begun.key);
+            let Some(from) = begun.world.as_deref().filter(is) else {
                 let folder = begun.world.as_deref().and_then(Path::parent);
                 let place = folder.map_or_else(
                     || "on this computer".to_owned(),
-                    |f| format!("in {}", f.display()),
+                    |f| format!("in {} any more. Put it back there", f.display()),
                 );
                 return Err(format!(
                     "This world starts from {}, which isn't {place}.",
@@ -1989,11 +1991,12 @@ pub(crate) fn releases_in(library: &Path) -> PathBuf {
     library.join(WORLDS).join(world_repos::RELEASES)
 }
 
-/// Finds the Dereth that the world whose file is `world` starts from, when nothing says where that
-/// is here: the world was made on another computer, or its Dereth is gone. The one in the Library's
-/// folder `library` is kept as its own ([`lyceum_world::origins`]), the release the world was
-/// started from before any other. The world itself isn't written, and nothing is done for one whose
-/// other world is there, or isn't Dereth.
+/// Finds the world that the world whose file is `world` starts from, when it isn't where anything
+/// says it is here, and keeps where it is ([`lyceum_world::origins`]). Of Dereth, which the world
+/// was made over on another computer or which is gone, that is the one in the Library's folder
+/// `library`, the release the world was started from before any other. Any other world is looked for
+/// beside this one and where it was, for its folder may have another name now. The world itself
+/// isn't written, and nothing is done for one whose other world is there, or isn't found.
 ///
 /// # Errors
 /// There is no Dereth here, it hasn't the month, or that can't be kept.
@@ -2001,9 +2004,17 @@ pub(crate) fn find_start(world: &Path, library: &Path) -> Result<(), String> {
     let Some(begun) = lyceum_world::begun(world) else {
         return Ok(());
     };
-    let there = begun.world.as_ref().is_some_and(|w| w.is_file());
-    if there || begun.key != REPOSITORY.repo {
+    let another = |w: &Path| is_another(&DiskStore, w, &begun.key);
+    let there = |w: &PathBuf| w.is_file() && !another(w);
+    if begun.world.as_ref().is_some_and(there) {
         return Ok(());
+    }
+    let key = lyceum_world::header(world).key.unwrap_or_default();
+    if begun.key != REPOSITORY.repo {
+        let Some(found) = near(&begun, world) else {
+            return Ok(());
+        };
+        return lyceum_world::origins()?.keep(world, &key, &begun.key, &found);
     }
     let home = releases_in(library);
     let same = begun
@@ -2017,8 +2028,8 @@ pub(crate) fn find_start(world: &Path, library: &Path) -> Result<(), String> {
                 begun.title
             )
         })?;
-    let patch = Path::new("patches").join(&begun.month).join("patch.toml");
-    if begun.month != "base" && !here.world.with_file_name(patch).is_file() {
+    let patch = here.world.with_file_name(month_file(&begun.month));
+    if begun.month != "base" && !patch.is_file() {
         return Err(format!(
             "This world starts from {}, which the {} in your Library ({}) doesn't have. Update it first.",
             called(&begun.month),
@@ -2026,8 +2037,35 @@ pub(crate) fn find_start(world: &Path, library: &Path) -> Result<(), String> {
             here.version
         ));
     }
-    let key = lyceum_world::header(world).key.unwrap_or_default();
     lyceum_world::origins()?.keep(world, &key, &begun.key, &here.world)
+}
+
+/// The world that `begun`, of the world file `world`, names, in a folder beside that world's or
+/// beside the one it was in: the only one there by its key that has the month.
+fn near(begun: &Begun, world: &Path) -> Option<PathBuf> {
+    let beside = |w: &Path| Some(w.parent()?.parent()?.to_owned());
+    let was = begun.world.as_deref().and_then(beside);
+    let mut found: Vec<PathBuf> = [beside(world), was]
+        .into_iter()
+        .flatten()
+        .filter_map(|folder| std::fs::read_dir(folder).ok())
+        .flat_map(|all| all.flatten().map(|e| e.path().join("world.toml")))
+        .filter(|w| lyceum_world::header(w).key.as_ref() == Some(&begun.key))
+        .filter(|w| begun.month == "base" || w.with_file_name(month_file(&begun.month)).is_file())
+        .filter_map(|w| Some(components::plain_path(&w.canonicalize().ok()?)))
+        .filter(|w| local(Path::new(""), w).is_ok())
+        .collect();
+    found.sort();
+    found.dedup();
+    match &found[..] {
+        [one] => Some(one.clone()),
+        _ => None,
+    }
+}
+
+/// Where the month `id` is in the folder of a world.
+fn month_file(id: &str) -> PathBuf {
+    Path::new("patches").join(id).join("patch.toml")
 }
 
 /// The newest Dereth kept in the Library's folder `library`.
