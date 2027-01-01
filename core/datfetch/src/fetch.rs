@@ -595,10 +595,7 @@ impl Fetch {
         };
         let body = match reply {
             Ok(b) => b,
-            Err(e) => {
-                self.retry(FailureKind::Network, &unreached(e));
-                return;
-            }
+            Err(e) => return self.retry(FailureKind::Network, &unreached(e)),
         };
         match file.read_info(body) {
             Ok(info) => {
@@ -618,6 +615,15 @@ impl Fetch {
             Err(e @ (ApiError::Gone | ApiError::TakenDown | ApiError::Refused(_) | ApiError::Malformed(_))) => {
                 self.next_mirror(&e.to_string());
             }
+        }
+    }
+
+    /// The API answered [`Step::Api`] with the HTTP status `status`, or with none when it did
+    /// nothing but set challenges: either way it is there, and is asked again after a pause.
+    pub fn api_refused(&mut self, status: Option<u16>) {
+        if matches!(self.state, State::AwaitApi) {
+            let why = status.map_or_else(|| BUSY.to_owned(), refused);
+            self.retry(FailureKind::Network, &why);
         }
     }
 

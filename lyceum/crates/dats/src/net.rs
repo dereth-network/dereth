@@ -41,7 +41,7 @@ impl Net for Https {
             return Ok(Answer::Challenge(asks.to_owned()));
         }
         if answer.status() != 200 {
-            return Err(format!("error {}", answer.status().as_u16()));
+            return Ok(Answer::Status(answer.status().as_u16()));
         }
         let body = answer.body_mut().with_config().limit(ANSWER);
         body.read_to_string()

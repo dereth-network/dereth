@@ -153,7 +153,7 @@ impl Net for Https {
         }
         let status = response.status().as_u16();
         if status != 200 {
-            return Err(format!("error {status}"));
+            return Ok(Answer::Status(status));
         }
         response
             .body_mut()

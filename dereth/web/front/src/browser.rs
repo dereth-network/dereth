@@ -738,13 +738,18 @@ pub fn get_dats_progress() -> Option<String> {
     with_get_dats(|g| g.progress()).ok()
 }
 
-/// The archive host's answer to an `api` step: its body, or the error that stopped it.
+/// The archive host's answer to an `api` step: its body, the error that stopped it, or the HTTP
+/// status it refused with; none of them when it did nothing but set challenges.
 ///
 /// # Errors
 /// No set is being got.
 #[wasm_bindgen(js_name = getDatsApiReply)]
-pub fn get_dats_api_reply(body: Option<String>, error: Option<String>) -> Result<(), JsError> {
-    with_get_dats(|g| g.api_reply(body.as_deref(), error.as_deref()))
+pub fn get_dats_api_reply(
+    body: Option<String>,
+    error: Option<String>,
+    status: Option<u16>,
+) -> Result<(), JsError> {
+    with_get_dats(|g| g.api_reply(body.as_deref(), error.as_deref(), status))
 }
 
 /// What a connection of a `download` step does next, as JSON.

@@ -141,6 +141,32 @@ fn a_color_gets_an_icon_of_ones_own_that_every_color_can_have() {
 }
 
 #[test]
+fn the_icons_of_a_looks_colors_are_one_line_until_they_are_asked_for() {
+    let (s, mut w) = copied();
+    for (color, file) in [("Gold", "sun.png"), ("Deep Sea", "wave.png")] {
+        press(&mut w, color);
+        press(&mut w, "Import Icon…");
+        put(&mut w, "File", &plain(&s, file, (32, 32), [200, 180, 9]));
+        press(&mut w, "Import");
+    }
+    press(&mut w, "Icons");
+    assert!(w.has("2 icons") && w.has("Short Axe"), "{:?}", w.names());
+    assert!(!w.has("Sun") && !w.has("Wave"), "{:?}", w.names());
+    press(&mut w, "Show Icons Short Axe");
+    assert!(w.has("Sun") && w.has("Wave"), "{:?}", w.names());
+    press(&mut w, "Hide Icons Short Axe");
+    assert!(!w.has("Sun"), "{:?}", w.names());
+    // One is found by its name as it is, and all of them by that of the look.
+    let seek = |w: &mut Window, name: &str| {
+        put(w, "Search by name", name);
+        ["Sun", "Wave", "No results"].map(|n| w.has(n))
+    };
+    assert_eq!(seek(&mut w, "WAV"), [false, true, false]);
+    assert_eq!(seek(&mut w, "short"), [true, true, false]);
+    assert_eq!(seek(&mut w, "moon"), [false, false, true]);
+}
+
+#[test]
 fn a_colors_icon_is_cleared_and_reset() {
     let (_s, mut w) = copied();
     let first = text(&w, LOOK);

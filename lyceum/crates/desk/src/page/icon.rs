@@ -179,7 +179,8 @@ impl Importing {
         let (w, h) = picture.was;
         line(ui, "Size", &format!("{w} × {h} pixels"));
         if picture.size != picture.was {
-            let words = format!("An icon is {SIDE} × {SIDE} pixels, so it is imported at that.");
+            let words =
+                format!("Icons are {SIDE} × {SIDE} pixels. This picture will be scaled to fit.");
             note(ui, &words);
         }
         ui.add_space(4.0);

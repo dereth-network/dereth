@@ -7,7 +7,7 @@
 //! stopped part way goes on from where it stopped the next time.
 
 use std::fs::{File, OpenOptions};
-use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
+use std::io::{ErrorKind, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use crate::disk::why as io;
 use crate::fetch::{refused, unreached};
+use crate::sources::safe_path;
 use crate::{CaptureSource, DownloadEnd, Fetch, Next, Progress, Step, INCOMPLETE};
 
 /// The folder in a library its archives are kept in while they are got.
@@ -30,6 +31,8 @@ pub enum Answer {
     Body(String),
     /// A proof-of-work challenge (its `X-Hashcash` header), to answer and ask again.
     Challenge(String),
+    /// An HTTP status other than 200.
+    Status(u16),
 }
 
 /// The requests a download makes: a program's go over HTTPS; a test's answers its own.
@@ -318,47 +321,104 @@ fn connection(
     }
 }
 
+/// Tells `fetch` what its question to the API brought.
+pub(crate) fn tell(fetch: &mut Fetch, reply: Result<Answer, String>) {
+    match reply {
+        Ok(Answer::Body(b)) => fetch.api_reply(Ok(&b)),
+        Ok(Answer::Challenge(_)) => fetch.api_refused(None),
+        Ok(Answer::Status(s)) => fetch.api_refused(Some(s)),
+        Err(e) => fetch.api_reply(Err(&e)),
+    }
+}
+
 /// What is in the folder `dir`.
 fn entries(dir: &Path) -> Vec<PathBuf> {
     let all = std::fs::read_dir(dir).into_iter().flatten().flatten();
     all.map(|e| e.path()).collect()
 }
 
+/// What the mark of a folder that isn't whole begins with.
+pub(crate) const LISTS: &str = "This folder isn't whole yet. A download puts these files in it:";
+
+/// The mark of a folder that isn't whole ([`INCOMPLETE`]), which lists the files a download puts
+/// there. Nothing but those is ever taken away again: whatever else is there is somebody's own.
+struct Mark {
+    file: PathBuf,
+    /// Whether it lists them. One that an earlier version left doesn't: nobody knows what is
+    /// whole beside it, so it stays until everything is in.
+    lists: bool,
+    ours: Vec<PathBuf>,
+}
+
+impl Mark {
+    /// That of the folder `set`, with what a download that was ended in the middle put there.
+    fn of(set: &Path) -> Self {
+        let file = set.join(INCOMPLETE);
+        let before = match std::fs::read_to_string(&file) {
+            Err(e) if e.kind() == ErrorKind::NotFound => LISTS.to_owned(),
+            before => before.unwrap_or_default(),
+        };
+        let lists = before.starts_with(LISTS);
+        let ours = before.lines().filter(|l| *l != LISTS && safe_path(l));
+        let ours = ours.map(|l| set.join(l)).collect();
+        Self { file, lists, ours }
+    }
+
+    /// Marks the folder, unless it is marked.
+    fn put(&self) -> std::io::Result<()> {
+        if self.file.exists() {
+            return Ok(());
+        }
+        let mut file = File::create(&self.file)?;
+        file.write_all(format!("{LISTS}\n").as_bytes())?;
+        file.sync_all()
+    }
+
+    /// The files `names` are about to be written: they are listed first, on the disk, so that
+    /// none is ever there that isn't.
+    fn add(&mut self, names: &[String]) -> std::io::Result<()> {
+        let set = self.file.parent().unwrap_or(&self.file);
+        let mut file = OpenOptions::new().append(true).open(&self.file)?;
+        // On a line of its own, even after one that was cut off.
+        file.write_all(format!("\n{}\n", names.join("\n")).as_bytes())?;
+        self.ours.extend(names.iter().map(|n| set.join(n)));
+        file.sync_all()
+    }
+
+    /// Takes away what the download put there, and then the mark; the folder too, when nothing is
+    /// left in it. While something of it is still there, the mark stays.
+    fn take_back(&self) {
+        let set = self.file.parent().unwrap_or(&self.file);
+        for file in &self.ours {
+            let _ = std::fs::remove_file(file);
+            // An install's files are in folders of its own.
+            for dir in file.ancestors().skip(1).take_while(|d| *d != set) {
+                let _ = std::fs::remove_dir(dir);
+            }
+        }
+        if self.lists && !self.ours.iter().any(|f| f.exists()) {
+            let _ = std::fs::remove_file(&self.file);
+            let _ = std::fs::remove_dir(set);
+        }
+    }
+}
+
 impl Run<'_> {
-    /// Run `fetch` into the place, until it is done, fails or is stopped. A folder not left whole
-    /// is removed, but for files that were there before and that no download put there or began to
-    /// replace; archives are kept.
+    /// Run `fetch` into the place, until it is done, fails or is stopped. When it isn't left
+    /// whole, what this download put there is removed, and what one that was ended in the middle
+    /// did; so is the folder, unless somebody has anything else in it. Archives are kept.
     #[must_use]
     pub fn get(&self, fetch: Fetch) -> End {
         let set = &self.place.set;
-        let theirs = if set.join(INCOMPLETE).exists() {
-            Vec::new()
-        } else {
-            entries(set)
-        };
-        let mut begun = Vec::new();
-        let end = self.steps(fetch, &mut begun);
+        let mut mark = Mark::of(set);
+        let end = self.steps(fetch, &mut mark);
         if !matches!(end, End::Done(_)) {
-            let marker = set.join(INCOMPLETE);
-            let here = entries(set);
-            let made = here.iter().filter(|p| !theirs.contains(p) && **p != marker);
-            for made in made.chain(&begun) {
-                let _ = std::fs::remove_file(made).or_else(|_| std::fs::remove_dir_all(made));
-            }
-            // Last, and only when all of them are gone: what is still here isn't whole.
-            if entries(set)
-                .iter()
-                .all(|p| theirs.contains(p) || *p == marker)
-            {
-                let _ = std::fs::remove_file(&marker);
-                // Only when nothing is left in it.
-                let _ = std::fs::remove_dir(set);
-            }
+            mark.take_back();
         }
         end
     }
 
-    fn steps(&self, mut fetch: Fetch, begun: &mut Vec<PathBuf>) -> End {
+    fn steps(&self, mut fetch: Fetch, mark: &mut Mark) -> End {
         let Run {
             place,
             net,
@@ -376,9 +436,8 @@ impl Run<'_> {
         // The archives that are unpacked: they stay until the whole set is in, or one that fails
         // would take with it what came of those before it.
         let mut unpacked = Vec::new();
-        let marker = place.set.join(INCOMPLETE);
-        if let Err(e) = File::create(&marker) {
-            return End::Failed(io("write", &marker, &e));
+        if let Err(e) = mark.put() {
+            return End::Failed(io("write", &mark.file, &e));
         }
         loop {
             if cancel.load(Ordering::Relaxed) {
@@ -396,19 +455,12 @@ impl Run<'_> {
                     let reply = match net.post(&url, &body, None) {
                         Ok(Answer::Challenge(c)) => match crate::mega::hashcash(&c) {
                             Some(answer) => net.post(&url, &body, Some(&answer)),
-                            None => {
-                                Err("the archive host set a challenge this cannot answer".into())
-                            }
+                            // Another may be one that can be.
+                            None => Ok(Answer::Challenge(c)),
                         },
                         other => other,
                     };
-                    match reply {
-                        Ok(Answer::Body(b)) => fetch.api_reply(Ok(&b)),
-                        Ok(Answer::Challenge(_)) => {
-                            fetch.api_reply(Err("the archive host kept setting challenges"));
-                        }
-                        Err(e) => fetch.api_reply(Err(&e)),
-                    }
+                    tell(&mut fetch, reply);
                 }
                 Step::Download {
                     archive,
@@ -477,13 +529,15 @@ impl Run<'_> {
                     }
                 }
                 Step::Prepare { files } => {
+                    if let Err(e) = mark.add(&files) {
+                        return End::Failed(io("write", &mark.file, &e));
+                    }
                     for name in files {
                         let path = place.set.join(&name);
                         // An install's files are in folders of its own.
                         let made = path.parent().map_or(Ok(()), std::fs::create_dir_all);
                         match made.and_then(|()| File::create(&path)) {
                             Ok(f) => {
-                                begun.push(path);
                                 outputs.retain(|(n, _)| *n != name);
                                 outputs.push((name, f));
                             }
@@ -525,8 +579,8 @@ impl Run<'_> {
                     if let Err(why) = checked {
                         return End::Failed(why);
                     }
-                    if let Err(e) = std::fs::remove_file(&marker) {
-                        return End::Failed(io("finish", &marker, &e));
+                    if let Err(e) = std::fs::remove_file(&mark.file) {
+                        return End::Failed(io("finish", &mark.file, &e));
                     }
                     return End::Done(note);
                 }

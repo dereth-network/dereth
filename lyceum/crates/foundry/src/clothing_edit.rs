@@ -122,12 +122,12 @@ fn numbered(want: u32) -> impl Fn(&Item) -> bool {
     move |i| i.as_integer() == Some(i64::from(want))
 }
 
-/// The row of the pack's table `name`.
 /// The body `want`, by its name or its number as the row says it.
 fn is_body(want: &Named) -> impl Fn(&Item) -> bool + '_ {
     move |i| name_in(i).as_ref() == Some(want)
 }
 
+/// The row of the pack's table `name`.
 fn table<'a>(doc: &'a mut DocumentMut, name: &str) -> Result<&'a mut Table, String> {
     let all = rows(doc, CLOTHING)?;
     let at = position(all, "name", &named(name));
@@ -707,7 +707,6 @@ mod tests {
         assert!(call(one.as_deref(), CLOTHING, "nail", "x").is_err());
     }
 
-    /// Dyed again, the rows are written again and no more; left as it was, they go.
     #[test]
     fn a_table_that_is_a_copy_of_none_takes_the_colors_of_another_once() {
         let own = start(
@@ -728,6 +727,7 @@ mod tests {
         assert!(take_colors(copy.as_deref(), "mail", 0x1000_0055).is_err());
     }
 
+    /// Dyed again, the rows are written again and no more; left as it was, they go.
     #[test]
     fn a_dyed_scheme_is_a_palette_set_for_each_of_its_own_and_goes_whole() {
         let start = copy(Some(HAND), "mail", 0x1000_0010).unwrap();

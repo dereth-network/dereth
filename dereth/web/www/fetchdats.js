@@ -126,6 +126,7 @@ async function removeFolder(path) {
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // The archive host's API, answering its proof-of-work challenge when it sets one.
+// Answers its body, or the status it refused with; neither when it only sets challenges.
 async function api(dereth, url, body, signal) {
   let answer = null;
   for (let i = 0; i < 3; i += 1) {
@@ -136,13 +137,13 @@ async function api(dereth, url, body, signal) {
     if (challenge && !answer) {
       log('the archive host set a proof-of-work challenge; answering it');
       answer = dereth.getDatsHashcash(challenge);
-      if (!answer) return { error: 'the archive host set a challenge this page cannot answer' };
+      if (!answer) return {};
       continue;
     }
-    if (!res.ok) return { error: `HTTP ${res.status}` };
+    if (!res.ok) return { status: res.status };
     return { body: await res.text() };
   }
-  return { error: 'the archive host kept setting challenges' };
+  return {};
 }
 
 async function run(dereth, j, offer) {
@@ -187,7 +188,7 @@ async function run(dereth, j, offer) {
           reply = { error: String(e?.message ?? e) };
         }
         if (j.cancel) continue;
-        dereth.getDatsApiReply(reply.body, reply.error);
+        dereth.getDatsApiReply(reply.body, reply.error, reply.status);
       } else if (step.kind === 'download') {
         const h = await archive(step.archive);
         h.truncate(step.from);
@@ -195,11 +196,13 @@ async function run(dereth, j, offer) {
         log(`downloading ${step.archive} from byte ${step.from} of ${step.to}, over ${step.connections} connections`);
         let sinceFlush = 0;
         let pieces = 0;
+        // Why the browser's storage took no more, which ends the whole download.
+        let stuck;
         // One connection: it gets the ranges the module hands it until none is left. Each piece's
         // writes are made before the next piece is handed over, so the archive is written in order.
         const connection = async () => {
           for (;;) {
-            if (j.cancel) return;
+            if (j.cancel || stuck) return;
             const next = JSON.parse(dereth.getDatsNextRange());
             if (next.kind === 'finished') return;
             if (next.kind === 'wait') {
@@ -221,13 +224,18 @@ async function run(dereth, j, offer) {
                     await reader.cancel().catch(() => {});
                     break;
                   }
-                  for (const [at, bytes] of writes) {
-                    h.write(bytes, { at });
-                    sinceFlush += bytes.length;
-                  }
-                  if (sinceFlush > 64 * 1024 * 1024) {
-                    h.flush();
-                    sinceFlush = 0;
+                  try {
+                    for (const [at, bytes] of writes) {
+                      h.write(bytes, { at });
+                      sinceFlush += bytes.length;
+                    }
+                    if (sinceFlush > 64 * 1024 * 1024) {
+                      h.flush();
+                      sinceFlush = 0;
+                    }
+                  } catch (e) {
+                    stuck = e;
+                    throw e;
                   }
                   pieces += 1;
                   if (pieces % 16 === 0) progress();
@@ -238,13 +246,14 @@ async function run(dereth, j, offer) {
             } catch (e) {
               error = String(e?.message ?? e);
             }
-            if (j.cancel) return;
+            if (j.cancel || stuck) return;
             dereth.getDatsRangeEnded(next.id, status, error);
           }
         };
         const connections = [];
         for (let i = 0; i < Math.max(1, step.connections); i += 1) connections.push(connection());
         await Promise.all(connections);
+        if (stuck) throw stuck;
         h.flush();
       } else if (step.kind === 'read') {
         const h = await archive(step.archive);

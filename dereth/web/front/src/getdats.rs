@@ -135,12 +135,14 @@ impl GetDats {
         .to_string()
     }
 
-    pub fn api_reply(&mut self, body: Option<&str>, error: Option<&str>) {
-        let reply = match body {
-            Some(b) => Ok(b),
-            None => Err(error.unwrap_or("no answer")),
-        };
-        self.fetch.api_reply(reply);
+    /// The archive host's answer: its body, or the error that stopped it, or else the HTTP status
+    /// it refused with, if any.
+    pub fn api_reply(&mut self, body: Option<&str>, error: Option<&str>, status: Option<u16>) {
+        match (body, error) {
+            (Some(b), _) => self.fetch.api_reply(Ok(b)),
+            (None, Some(e)) => self.fetch.api_reply(Err(e)),
+            (None, None) => self.fetch.api_refused(status),
+        }
     }
 
     /// What a connection of a download step does next, as JSON: `range` (`id`, `url`, `from`,
@@ -257,10 +259,25 @@ mod tests {
     fn a_spent_download_limit_says_so() {
         let mut g = GetDats::begin("end-of-retail", &[]).unwrap();
         g.step();
-        g.api_reply(Some("[-17]"), None);
+        g.api_reply(Some("[-17]"), None, None);
         let step: serde_json::Value = serde_json::from_str(&g.step()).unwrap();
         assert_eq!(step["kind"], "failed");
         assert_eq!(step["reason"], "over-quota");
+    }
+
+    #[test]
+    fn an_archive_that_refuses_is_said_to_by_its_status() {
+        let mut g = GetDats::begin("end-of-retail", &[]).unwrap();
+        let step = loop {
+            let step: serde_json::Value = serde_json::from_str(&g.step()).unwrap();
+            if step["kind"] != "api" {
+                break step;
+            }
+            g.api_reply(None, None, Some(503));
+        };
+        assert_eq!(step["kind"], "failed");
+        let said = step["message"].as_str().unwrap();
+        assert!(said.contains("error 503"), "{said}");
     }
 
     fn storage(bytes: Vec<u8>) -> Box<dyn dereth_dat::DatStorage> {

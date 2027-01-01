@@ -477,19 +477,60 @@ fn a_download_without_a_connection_says_what_to_do() {
     assert!(crate::fetch::unreached("a bad certificate").contains("(a bad certificate)"));
 }
 
+/// An archive that answers, if only to refuse, isn't said to be out of reach.
+#[cfg(feature = "files")]
+#[test]
+fn an_archive_that_refuses_is_not_said_to_be_out_of_reach() {
+    use crate::files::{tell, Answer};
+    let said = |answer: Answer| {
+        let mut fetch = fetch_of(fixture().set, &[]);
+        loop {
+            match fetch.step() {
+                Step::Api { .. } => tell(&mut fetch, Ok(answer.clone())),
+                Step::Failed(f) => break (f.kind, f.message),
+                other => panic!("{other:?}"),
+            }
+        }
+    };
+    let why = "the archive answered with error 500. Try again later.";
+    assert_eq!(
+        said(Answer::Status(500)),
+        (FailureKind::Network, why.to_owned())
+    );
+    let why = "the archive is busy. Try again later.";
+    let asks = Answer::Challenge("1:20:x".to_owned());
+    assert_eq!(said(asks), (FailureKind::Network, why.to_owned()));
+}
+
 /// The archive's host for a download that runs on the disk, which keeps the fixture's files but
 /// those of the handles in `gone`, and notes each that is downloaded.
 #[cfg(feature = "files")]
 struct Kept {
     files: Vec<Hosted>,
     gone: std::sync::Mutex<Vec<&'static str>>,
+    /// Those at which the program ends.
+    ends: std::sync::Mutex<Vec<&'static str>>,
     got: std::sync::Mutex<Vec<String>>,
+}
+
+#[cfg(feature = "files")]
+impl Kept {
+    fn new(files: Vec<Hosted>) -> Self {
+        Self {
+            files,
+            gone: Vec::new().into(),
+            ends: Vec::new().into(),
+            got: Vec::new().into(),
+        }
+    }
 }
 
 #[cfg(feature = "files")]
 impl crate::files::Net for Kept {
     fn post(&self, _: &str, body: &str, _: Option<&str>) -> Result<crate::files::Answer, String> {
         let handle = handle_of(body);
+        let ends = self.ends.lock().unwrap().contains(&handle.as_str());
+        assert!(!ends, "the program ends");
         let gone = self.gone.lock().unwrap().contains(&handle.as_str());
         let file = self.files.iter().find(|f| f.handle == handle).unwrap();
         Ok(crate::files::Answer::Body(if gone {
@@ -511,10 +552,10 @@ impl crate::files::Net for Kept {
     }
 }
 
-/// Runs the download of `set` into `place`, whose folder `check` is asked about last.
+/// Runs `fetch` into `place`, whose folder `check` is asked about last.
 #[cfg(feature = "files")]
 fn get(
-    set: &SetSource,
+    fetch: Fetch,
     place: &crate::files::Place,
     net: &Kept,
     check: &dyn Fn(&std::path::Path) -> Result<(), String>,
@@ -527,7 +568,7 @@ fn get(
         without: &|_| {},
         check,
     };
-    run.get(Fetch::new(set.clone(), &place.kept(&set.archive_names())))
+    run.get(fetch)
 }
 
 /// A set of several archives of which a later one can't be had goes on from that one the next time:
@@ -539,19 +580,17 @@ fn a_set_that_failed_at_a_later_archive_downloads_no_earlier_one_again() {
     let root = std::env::temp_dir().join(format!("datfetch-later-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let fx = fixture();
-    let net = Kept {
-        files: fx.host.files,
-        gone: vec!["Seven003"].into(),
-        got: Vec::new().into(),
-    };
+    let net = Kept::new(fx.host.files);
+    net.gone.lock().unwrap().push("Seven003");
     let place = Place::in_library(&root, "test-set");
-    let end = get(&fx.set, &place, &net, &|_| Ok(()));
+    let fetch = || Fetch::new(fx.set.clone(), &place.kept(&fx.set.archive_names()));
+    let end = get(fetch(), &place, &net, &|_| Ok(()));
     assert!(matches!(end, End::Failed(_)), "{end:?}");
     assert!(!place.set.exists());
     assert_eq!(*net.got.lock().unwrap(), ["ZipOne01"]);
 
     net.gone.lock().unwrap().clear();
-    assert_eq!(get(&fx.set, &place, &net, &|_| Ok(())), End::Done(None));
+    assert_eq!(get(fetch(), &place, &net, &|_| Ok(())), End::Done(None));
     assert_eq!(*net.got.lock().unwrap(), ["ZipOne01", "Seven003"]);
     for (name, bytes) in &fx.plain {
         assert!(
@@ -571,32 +610,129 @@ fn a_folder_that_cannot_be_emptied_is_never_taken_for_whole() {
     use std::os::unix::fs::PermissionsExt as _;
     let root = std::env::temp_dir().join(format!("datfetch-stuck-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    let fx = fixture();
-    let net = Kept {
-        files: fx.host.files,
-        gone: Vec::new().into(),
-        got: Vec::new().into(),
-    };
-    let place = crate::files::Place::in_library(&root, "test-set");
-    let stuck = place.set.join("stuck");
+    let (install, host, _) = install_fixture(None);
+    let net = Kept::new(host.files);
+    let place = crate::files::Place::in_library(&root, "test-client");
+    let stuck = place.set.join("Plugins");
     let lock = |mode| {
         std::fs::set_permissions(&stuck, std::fs::Permissions::from_mode(mode)).unwrap();
     };
-    let end = get(&fx.set, &place, &net, &|_| {
-        std::fs::create_dir(&stuck).unwrap();
-        std::fs::write(stuck.join("half.dat"), "half").unwrap();
+    let end = get(Fetch::install(install, &[]), &place, &net, &|_| {
         lock(0o555);
-        Err("it isn't the set".to_owned())
+        Err("it isn't the client".to_owned())
     });
-    assert_eq!(
-        end,
-        crate::files::End::Failed("it isn't the set".to_owned())
-    );
+    let why = "it isn't the client".to_owned();
+    assert_eq!(end, crate::files::End::Failed(why));
     // An administrator may empty it all the same.
     assert!(!place.set.exists() || place.set.join(crate::INCOMPLETE).exists());
     if stuck.exists() {
         lock(0o755);
     }
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// A download that is ended in the middle, as by the power going, takes nothing of a person's
+/// with it, and neither does the next that fails: what the download put there goes, and the rest
+/// stays.
+#[cfg(feature = "files")]
+#[test]
+fn a_persons_own_files_outlast_a_download_that_was_ended_and_one_that_failed() {
+    use crate::files::{End, Place};
+    let root = std::env::temp_dir().join(format!("datfetch-own-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (fx, place) = (fixture(), Place::in_library(&root, "test-set"));
+    let net = Kept::new(fx.host.files);
+    let own = [place.set.join("notes.txt"), place.set.join("mine/b.dat")];
+    std::fs::create_dir_all(place.set.join("mine")).unwrap();
+    for file in &own {
+        std::fs::write(file, "mine").unwrap();
+    }
+    let marker = place.set.join(crate::INCOMPLETE);
+    let fetch = || Fetch::new(fx.set.clone(), &place.kept(&fx.set.archive_names()));
+    let whole = |_: &std::path::Path| Ok(());
+
+    net.ends.lock().unwrap().push("Seven003");
+    let ended = std::panic::AssertUnwindSafe(|| get(fetch(), &place, &net, &whole));
+    assert!(std::panic::catch_unwind(ended).is_err());
+    assert!(place.set.join("a.dat").exists() && marker.exists());
+
+    // The next doesn't get as far as writing any of them again.
+    std::fs::remove_dir_all(&place.archives).unwrap();
+    net.ends.lock().unwrap().clear();
+    net.gone.lock().unwrap().extend(["ZipOne01", "ZipTwo02"]);
+    let end = get(fetch(), &place, &net, &whole);
+    assert!(matches!(end, End::Failed(_)), "{end:?}");
+    for name in ["a.dat", "b.dat"] {
+        assert!(!place.set.join(name).exists(), "{name}");
+    }
+    assert!(!marker.exists());
+    for file in &own {
+        assert_eq!(std::fs::read(file).unwrap(), b"mine");
+    }
+
+    net.gone.lock().unwrap().clear();
+    assert_eq!(get(fetch(), &place, &net, &whole), End::Done(None));
+    assert!(own.iter().all(|f| f.exists()) && !marker.exists());
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// A mark that doesn't say what the download put there leaves everything where it is, and stays
+/// until all of the set is in.
+#[cfg(feature = "files")]
+#[test]
+fn a_folder_marked_without_a_list_keeps_what_is_in_it_and_its_mark() {
+    use crate::files::{End, Place};
+    let root = std::env::temp_dir().join(format!("datfetch-unlisted-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (fx, place) = (fixture(), Place::in_library(&root, "test-set"));
+    let net = Kept::new(fx.host.files);
+    std::fs::create_dir_all(&place.set).unwrap();
+    let marker = place.set.join(crate::INCOMPLETE);
+    std::fs::write(&marker, "").unwrap();
+    for name in ["notes.txt", "c.dat"] {
+        std::fs::write(place.set.join(name), "half, or mine").unwrap();
+    }
+    let fetch = || Fetch::new(fx.set.clone(), &place.kept(&fx.set.archive_names()));
+    net.gone.lock().unwrap().push("Seven003");
+    // However often it fails.
+    for _ in 0..2 {
+        let end = get(fetch(), &place, &net, &|_| Ok(()));
+        assert!(matches!(end, End::Failed(_)), "{end:?}");
+        assert!(place.set.join("notes.txt").exists() && place.set.join("c.dat").exists());
+        assert!(!place.set.join("a.dat").exists() && marker.exists());
+    }
+    net.gone.lock().unwrap().clear();
+    assert_eq!(get(fetch(), &place, &net, &|_| Ok(())), End::Done(None));
+    assert!(std::fs::read(place.set.join("c.dat")).unwrap() == fx.plain["c.dat"]);
+    assert!(place.set.join("notes.txt").exists() && !marker.exists());
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// A mark that names files outside its folder has none of them taken away.
+#[cfg(feature = "files")]
+#[test]
+fn a_mark_never_reaches_out_of_its_folder() {
+    let root = std::env::temp_dir().join(format!("datfetch-out-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (fx, place) = (
+        fixture(),
+        crate::files::Place::in_library(&root, "test-set"),
+    );
+    let net = Kept::new(fx.host.files);
+    net.gone.lock().unwrap().extend(["ZipOne01", "ZipTwo02"]);
+    std::fs::create_dir_all(&place.set).unwrap();
+    let outside = root.join("notes.txt");
+    std::fs::write(&outside, "mine").unwrap();
+    let marker = place.set.join(crate::INCOMPLETE);
+    let lists = crate::files::LISTS;
+    std::fs::write(
+        &marker,
+        format!("{lists}\n../notes.txt\n{}\n", outside.display()),
+    )
+    .unwrap();
+    let end = get(Fetch::new(fx.set, &[]), &place, &net, &|_| Ok(()));
+    assert!(matches!(end, crate::files::End::Failed(_)), "{end:?}");
+    assert!(outside.exists() && !marker.exists());
     std::fs::remove_dir_all(&root).unwrap();
 }
 
