@@ -342,7 +342,9 @@ fn record(says: &Says) -> Option<String> {
         "surface-texture" | "render-surface" => "texture",
         _ => "record",
     };
-    Some(format!("{called} ({kind})"))
+    // The file may be a stranger's.
+    let called = cut(&line_of(&called), LETTERS);
+    (!called.is_empty()).then(|| format!("{called} ({kind})"))
 }
 
 /// The files of packs that `what` changes.

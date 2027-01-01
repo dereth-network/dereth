@@ -94,9 +94,15 @@ struct FileRow {
     records: Vec<u32>,
 }
 
-/// A file's id, a sum or a word, which stand in quotes as they are.
+/// A word, which stands in quotes as it is.
 fn plain(s: &str) -> bool {
     !s.is_empty() && !s.contains(['"', '\\']) && !s.chars().any(char::is_control)
+}
+
+/// A file's id: it is looked for in a folder of that name, so it leads to no other place.
+fn is_id(s: &str) -> bool {
+    let of = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+    !s.is_empty() && !s.starts_with('.') && s.chars().all(of)
 }
 
 impl Borrowed {
@@ -119,7 +125,7 @@ impl Borrowed {
                 _ => return Err(wrong("a file is a capture or a set".into())),
             };
             let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
-            if !plain(source.id()) || f.sha256.len() != 64 || !f.sha256.bytes().all(hex) {
+            if !is_id(source.id()) || f.sha256.len() != 64 || !f.sha256.bytes().all(hex) {
                 let why = format!("{} has no id or no SHA-256 in lowercase hex", source.id());
                 return Err(wrong(why));
             }
@@ -167,9 +173,10 @@ impl Borrowed {
     }
 
     pub(crate) fn write(&self, name: &str, out: &mut String) {
+        let name = toml::Value::from(name);
         let _ = write!(
             out,
-            "\n[{BORROWED}.{name:?}]\nfrom = \"{}\"\nnamed = {}\n",
+            "\n[{BORROWED}.{name}]\nfrom = \"{}\"\nnamed = {}\n",
             self.from,
             numbers(&self.named)
         );
@@ -186,7 +193,7 @@ impl Borrowed {
             };
             let _ = write!(
                 out,
-                "\n[[{BORROWED}.{name:?}.file]]\n{kind} = \"{id}\"\nsha256 = \"{}\"\nrecords = {}\n",
+                "\n[[{BORROWED}.{name}.file]]\n{kind} = \"{id}\"\nsha256 = \"{}\"\nrecords = {}\n",
                 f.sha256,
                 numbers(&f.records)
             );

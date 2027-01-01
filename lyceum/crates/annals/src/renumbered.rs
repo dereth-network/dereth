@@ -7,11 +7,46 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use dereth_artwork::symbol::Kind;
+
 use crate::store::Annals;
+use crate::work::{Act, What};
 
 /// Which number each that is another here becomes. The kinds of records have numbers of their own,
 /// so it says nothing of which it is.
 pub(crate) struct Moves(BTreeMap<i64, i64>);
+
+/// The first and the last number that a record of the kind `kind` of a world's own can have.
+fn span(kind: &str) -> Option<(u32, u32)> {
+    Kind::parse(kind)?.own_span()
+}
+
+/// That each record `acts` give a number has one of a world's own. With one of the game's it would
+/// stand in place of that.
+///
+/// # Errors
+/// One that hasn't, or is of no kind there is, as a sentence.
+pub(crate) fn all_own(acts: &[Act]) -> Result<(), String> {
+    fn of(what: &What) -> Result<(), String> {
+        match what {
+            What::File { numbers, .. } => {
+                for (kind, all) in numbers {
+                    let span = span(kind);
+                    let is = |n: u32| span.is_some_and(|(first, last)| (first..=last).contains(&n));
+                    if let Some((name, n)) = all.iter().find(|(_, n)| !is(**n)) {
+                        return Err(format!(
+                            "{name} in it has the number 0x{n:08X}, which no new {kind} can have"
+                        ));
+                    }
+                }
+                Ok(())
+            }
+            What::Several(all) => all.iter().try_for_each(of),
+            _ => Ok(()),
+        }
+    }
+    acts.iter().try_for_each(|a| of(&a.what))
+}
 
 /// The records the files in `work` number, by their kinds and names.
 fn given(work: &toml::Table) -> BTreeMap<(&str, &str), i64> {
@@ -66,12 +101,14 @@ impl Moves {
         let is_free = |kind: &str, n: i64| !taken.get(kind).is_some_and(|all| all.contains(&n));
         if new.iter().any(|(kind, n)| !is_free(kind, *n)) {
             // All of them by as much: some follow from others.
-            let fits = |by: &i64| {
-                let stays = |n: i64| n >> 24 == (n + by) >> 24;
-                new.iter()
-                    .all(|(kind, n)| stays(*n) && is_free(kind, n + by))
+            let left = |(kind, n): &(&str, i64)| {
+                let (_, last) = span(kind)?;
+                Some(i64::from(last) - n)
             };
-            let by = (1..FIRST).find(fits).unwrap_or(0);
+            let most = new.iter().map(|r| left(r).unwrap_or(0)).min().unwrap_or(0);
+            let fits = |by: &i64| new.iter().all(|(kind, n)| is_free(kind, n + by));
+            // With none left they stay as they are, and saving says whose numbers they have.
+            let by = (1..=most).find(fits).unwrap_or(0);
             out.extend(new.iter().map(|(_, n)| (*n, n + by)));
         }
         Self(out)
@@ -84,8 +121,13 @@ impl Moves {
 
     /// Has all that `t` says go by the new numbers.
     pub fn put(&self, t: &mut toml::Table) {
-        if !self.is_empty() {
-            t.iter_mut().for_each(|(_, v)| self.put_in(v));
+        if self.is_empty() {
+            return;
+        }
+        t.iter_mut().for_each(|(_, v)| self.put_in(v));
+        // The rows of a pack name another of its own by the number too: a copy of a look.
+        if let Some(file) = t.get_mut("file").and_then(toml::Value::as_table_mut) {
+            self.put_in_rows(file);
         }
     }
 
@@ -94,6 +136,60 @@ impl Moves {
             toml::Value::Integer(n) => *n = self.0.get(n).copied().unwrap_or(*n),
             toml::Value::Array(all) => all.iter_mut().for_each(|v| self.put_in(v)),
             toml::Value::Table(t) => self.put(t),
+            _ => {}
+        }
+    }
+
+    /// The same for what the act `file` has a file of rows say, and for what that said before.
+    fn put_in_rows(&self, file: &mut toml::Table) {
+        for says in ["was", "now"] {
+            let Some(toml::Value::String(text)) = file.get_mut(says) else {
+                continue;
+            };
+            let Ok(mut rows) = text.parse::<toml_edit::DocumentMut>() else {
+                continue;
+            };
+            let mut any = false;
+            for (_, item) in rows.iter_mut() {
+                self.put_in_item(item, &mut any);
+            }
+            if any {
+                *text = rows.to_string();
+            }
+        }
+    }
+
+    fn put_in_item(&self, item: &mut toml_edit::Item, any: &mut bool) {
+        match item {
+            toml_edit::Item::None => {}
+            toml_edit::Item::Value(v) => self.put_in_value(v, any),
+            toml_edit::Item::Table(t) => {
+                t.iter_mut().for_each(|(_, i)| self.put_in_item(i, any));
+            }
+            toml_edit::Item::ArrayOfTables(all) => {
+                let rows = all.iter_mut().flat_map(toml_edit::Table::iter_mut);
+                rows.for_each(|(_, i)| self.put_in_item(i, any));
+            }
+        }
+    }
+
+    fn put_in_value(&self, v: &mut toml_edit::Value, any: &mut bool) {
+        match v {
+            toml_edit::Value::Integer(n) => {
+                let Some(new) = self.0.get(n.value()) else {
+                    return;
+                };
+                let around = n.decor().clone();
+                let mut now: toml_edit::Value = format!("0x{new:08X}").parse().expect("a number");
+                *now.decor_mut() = around;
+                (*v, *any) = (now, true);
+            }
+            toml_edit::Value::Array(all) => {
+                all.iter_mut().for_each(|v| self.put_in_value(v, any));
+            }
+            toml_edit::Value::InlineTable(t) => {
+                t.iter_mut().for_each(|(_, v)| self.put_in_value(v, any));
+            }
             _ => {}
         }
     }

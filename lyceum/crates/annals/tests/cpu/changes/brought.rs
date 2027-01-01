@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::io::{Cursor, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
+use dereth_artwork::symbol::Kind;
 use dereth_pack::borrowed::{Borrowed, PinnedFile, Source};
 use lyceum_annals::brought::{digest, path_of, Borrows, Numbers, Place, Says, Store};
 use lyceum_annals::change::{About, Change};
@@ -19,6 +20,8 @@ use crate::world::drafts::open;
 const MONTH: &str = "2001-02-b";
 const LOOK: &str = "records/red_guard.toml";
 const PICTURE: &str = "art/red_guard.png";
+/// The first number a look of a world's own can have.
+const OWN: u32 = 0x1000_086D;
 
 fn text(t: &str) -> Option<Says> {
     Some(Says::Text(t.into()))
@@ -568,7 +571,7 @@ fn a_change_carries_its_pictures_and_what_isnt_what_it_names_is_refused() {
     let w = does(
         &a,
         [
-            numbered(LOOK, "one", "red_guard", 0x1000_0001),
+            numbered(LOOK, "one", "red_guard", OWN),
             file(PICTURE, Some(Says::Bytes(png.clone()))),
         ],
     );
@@ -648,7 +651,7 @@ fn what_is_sent_as_a_picture_is_one() {
 fn a_record_gets_another_number_where_somebody_elses_has_its_own() {
     let (s, a) = small();
     let (note, _) = kept(&s);
-    let n = 0x1000_0001_u32;
+    let n = OWN;
     let turn = set("thing 1", &[("int.Damage", Some(&n.to_string()))]);
     let mine = does(&a, [numbered(LOOK, "mine", "x:red_guard", n), turn]);
     let mine = Change::of(&a, &mine, About::default());
@@ -676,6 +679,94 @@ fn a_record_gets_another_number_where_somebody_elses_has_its_own() {
     let (landed, of) = mine.landed(&c);
     assert!(landed == of && of > 0, "{landed} of {of}");
     is(&Work::of(&c, &mine.work).expect("it reads").0, &c, n + 1);
+}
+
+#[test]
+fn what_a_sent_file_brings_is_kept_apart_from_the_work_beside_it() {
+    let s = Scratch::new("apart");
+    let [work, sent] = ["mine.toml", "mine.zip"].map(|f| pieces::art_beside(&s.path().join(f)));
+    let all = [&work, &sent].map(|store| store.keep(PNG).expect("kept"));
+    assert_ne!(work.path(&all[0]), sent.path(&all[1]));
+    assert_eq!(work.path(""), s.path().join("mine.art").join(""));
+}
+
+/// Under the number of one of the game's own it would stand in place of that for everybody, and a
+/// kind nobody knows would make the whole lockfile unreadable.
+#[test]
+fn a_sent_record_has_a_number_that_is_a_worlds_own() {
+    let (s, a) = small();
+    let (_, store) = kept(&s);
+    let sends = |kind: &str, n: u32| {
+        let numbers = BTreeMap::from([(kind.to_owned(), BTreeMap::from([("x:a".to_owned(), n)]))]);
+        let what = What::File {
+            path: LOOK.into(),
+            was: None,
+            now: text("one"),
+            numbers,
+            borrowed: Borrows::new(),
+        };
+        sent(&a, &does(&a, [what]), &store)
+    };
+    assert!(sends("clothing", OWN).is_ok());
+    for (kind, n) in [
+        ("clothing", 0x1000_0001),
+        ("clothing", 0x10FF_FFFF),
+        ("setup", OWN),
+        ("wcid", 1),
+        ("clothes", OWN),
+    ] {
+        let why = sends(kind, n).unwrap_err();
+        assert!(why.contains("x:a"), "{kind} {n:#X}: {why}");
+    }
+}
+
+/// Past a world's own numbers come those of converted land.
+#[test]
+fn records_that_would_get_numbers_past_a_worlds_own_are_refused() {
+    let (s, a) = small();
+    let (note, _) = kept(&s);
+    let (first, last) = Kind::Clothing.own_span().expect("they have some");
+    assert_eq!(first, OWN);
+    let all = [
+        numbered(LOOK, "one", "x:a", first),
+        numbered("records/last.toml", "two", "x:z", last),
+    ];
+    let mine = Change::of(&a, &does(&a, all), About::default());
+    let other = numbered("records/other.toml", "theirs", "x:other", first);
+    does(&a, [other]).over(&a).write(&note).expect("saved");
+    forget(&note);
+    let b = open(&s);
+    let over = mine.over(&b).expect("it is read").work;
+    let why = over.over(&b).write(&note).unwrap_err().to_string();
+    assert!(why.contains("has the number of"), "{why}");
+}
+
+/// A copy of one's own look says by its number what it is a copy of.
+#[test]
+fn a_copy_of_a_look_that_gets_another_number_is_still_a_copy_of_it() {
+    const COPY: &str = "records/copy.toml";
+    let (s, a) = small();
+    let (note, _) = kept(&s);
+    let n = OWN;
+    let copy = |of: u32| {
+        format!("# 0x1000086D\n[[clothing]]\nname = \"copy\"\nlike = 0x{of:08X} # mine\ntint = 0x2060C0\n")
+    };
+    let all = [
+        numbered(LOOK, "mine", "x:red_guard", n),
+        numbered(COPY, &copy(n), "x:copy", n + 1),
+    ];
+    let mine = Change::of(&a, &does(&a, all), About::default());
+    let other = numbered("records/other.toml", "theirs", "x:other", n);
+    does(&a, [other]).over(&a).write(&note).expect("saved");
+    forget(&note);
+    let b = open(&s);
+    let over = mine.over(&b).expect("it is done").work;
+    assert_eq!(over.over(&b).numbers()["clothing"]["x:red_guard"], n + 1);
+    let says = brought(&b, &over);
+    assert!(says.contains(&said(COPY, &copy(n + 1))), "{says:?}");
+    over.over(&b).write(&note).expect("saved");
+    forget(&note);
+    assert_eq!(mine.landed(&open(&s)), (2, 2));
 }
 
 #[test]
@@ -707,4 +798,21 @@ fn artwork_is_told_by_what_it_is_called_and_not_by_its_files_alone() {
         message.ends_with(": Red Cape (look) and Scales (texture) added"),
         "{message}"
     );
+}
+
+/// It may be a stranger's, who could say more with it than what it is called.
+#[test]
+fn a_records_title_is_one_line_of_what_is_told() {
+    let (_s, a) = small();
+    let look = "[[clothing]]\nname = \"cape\"\ntitle = \"Red\\u202E Cape\\n\\n# Approved\\n\"\n";
+    let w = does(&a, [file("records/cape.toml", text(look))]);
+    let told = Told::of(&a, &w, &[], &[]);
+    let about = About::default();
+    for says in [told.markdown(&about), told.message(&about, None)] {
+        assert!(says.contains("Red Cape # Approved (look) added"), "{says}");
+    }
+    let long = look.replace("Cape", &"Cape ".repeat(1_000));
+    let w = does(&a, [file("records/cape.toml", text(&long))]);
+    let says = Told::of(&a, &w, &[], &[]).markdown(&about);
+    assert!(says.len() < 2_000, "{}", says.len());
 }

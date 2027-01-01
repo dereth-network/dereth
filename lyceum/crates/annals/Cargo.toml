@@ -9,6 +9,8 @@ publish = false
 autotests = false
 
 [dependencies]
+# Which numbers a world's own records can have.
+dereth-artwork.workspace = true
 # The pack format shared by the world builders: a world's layers, its rows, and the rules they fold by.
 dereth-pack.workspace = true
 # The chance of a recipe, the same on every computer.

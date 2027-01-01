@@ -4758,6 +4758,7 @@ dependencies = [
 name = "lyceum-annals"
 version = "0.3.10"
 dependencies = [
+ "dereth-artwork",
  "dereth-pack",
  "dereth-primitives",
  "rayon",

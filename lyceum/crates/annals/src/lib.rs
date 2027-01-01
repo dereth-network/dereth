@@ -2,8 +2,9 @@
 //! memory, so any item reads as it stood in any month, with its history, and a change is tried
 //! without writing a file.
 //!
-//! **Depends on** the pack format (`dereth-pack`), whose rules of folding it keeps to, and
-//! the shared maths (`dereth-primitives`). **Used by** the world editor, its command line and its
+//! **Depends on** the pack format (`dereth-pack`), whose rules of folding it keeps to, a world's own
+//! records (`dereth-artwork`) for which numbers those can have, and the shared maths
+//! (`dereth-primitives`). **Used by** the world editor, its command line and its
 //! window.
 //!
 //! **Must never** name a game's kinds of row, fields or values: what there is comes from the

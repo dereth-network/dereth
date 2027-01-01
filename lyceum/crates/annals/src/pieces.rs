@@ -82,10 +82,16 @@ pub fn art_of(file: &Path) -> Store {
     }
 }
 
-/// The folder beside `file` for what it alone names.
+/// The folder beside `file` for what it alone names. One that is sent isn't called as the piece of
+/// work it was made of, which may lie beside it and has its own there.
 #[must_use]
 pub fn art_beside(file: &Path) -> Store {
-    Store::at(file.with_extension("art"))
+    if file.extension().is_none_or(|e| e == "toml") {
+        return Store::at(file.with_extension("art"));
+    }
+    let mut name = file.as_os_str().to_os_string();
+    name.push(".art");
+    Store::at(name.into())
 }
 
 /// The note of the piece of work `name` in `folder` that is being written into the world's files.

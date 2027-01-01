@@ -806,6 +806,19 @@ fn a_lockfile_says_where_borrowed_things_are_only_in_a_game_that_borrows() {
         .to_string();
     assert!(e.contains("is read from two files"), "{e}");
     assert!(Lock::<Toy>::parse(path, &text).is_err());
+
+    // A file is looked for by its id, and never anywhere else.
+    for id in ["../a", "..", "/a", "//server/a", "c:a", ""] {
+        let other = text.replace("capture = \"a\"", &format!("capture = \"{id}\""));
+        let e = Lock::<Borrowing>::parse(path, &other).unwrap_err();
+        assert!(e.to_string().contains("has no id"), "{id}: {e}");
+    }
+    // It reads back whatever a thing in it is called.
+    let odd = text
+        .replace("looks:coat", "looks:\u{200b}\u{7}'coat")
+        .replace('\u{7}', "\\u0007");
+    let odd = Lock::<Borrowing>::parse(path, &odd).unwrap();
+    assert_eq!(Lock::parse(path, &odd.render()).unwrap(), odd);
 }
 
 /// A world may be a stranger's, and is told on any system what would lead out on one.

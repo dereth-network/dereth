@@ -13,7 +13,8 @@
 //! (how each month numbers motions), `dereth-render-cpu` (pictures unpacked and packed),
 //! `dereth-gltf` (the scenes) and `dereth-builder` (a mesh's trees). **Used by** `lyceum-foundry`, which compiles a
 //! world's packs with it, and by `empyrean-import`, `lyceum-dats` and `lyceum-desk`, which lay what a
-//! world brings over the files of its months.
+//! world brings over the files of its months, and by `lyceum-annals`, which numbers it in the changes
+//! people send.
 //!
 //! **Must never** write a file, or read one but those a pack's rows name.
 

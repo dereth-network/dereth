@@ -1,6 +1,7 @@
 //! `lyceum month` and `lyceum change`: a world repository looked at and asked at any of its months,
 //! and a person's change of it written, read, told, put in its files, or made into a file to send.
 
+use std::collections::BTreeSet;
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -12,7 +13,7 @@ use lyceum_annals::change::{About, Change, Otherwise};
 use lyceum_annals::own::{MadeFrom, Own};
 use lyceum_annals::pieces::{self, Whose};
 use lyceum_annals::taken::{self, Becomes};
-use lyceum_annals::tell::{count, number, short, Told};
+use lyceum_annals::tell::{and_files, count, number, short, Told};
 use lyceum_annals::timeline::Seen;
 use lyceum_annals::words::Spot;
 use lyceum_annals::writing::{forget, replace, resume, Ended};
@@ -995,7 +996,11 @@ fn make(args: &Args) -> Done {
         .into());
     };
     replace(&out, &bytes)?;
-    println!("{}: {} changed", out.display(), number(n));
+    let files: BTreeSet<_> = (work.acts())
+        .flat_map(|a| a.what.paths().into_iter().map(|p| (&a.month, p)))
+        .collect();
+    let all = and_files(n, files.len());
+    println!("{}: {all} changed", out.display());
     Ok(true)
 }
 

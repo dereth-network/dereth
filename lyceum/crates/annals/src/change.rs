@@ -25,7 +25,7 @@ use crate::ops::{Outlook, Until};
 use crate::outcome::Outcome;
 use crate::parcel;
 use crate::patterns::Changed;
-use crate::renumbered::Moves;
+use crate::renumbered::{all_own, Moves};
 use crate::reply::Reply;
 use crate::repository::Home;
 use crate::rule::letters;
@@ -548,7 +548,7 @@ impl Change {
         let landed = own.came.par_iter().filter(|c| c.landed(annals)).count();
         let none = Work::default();
         let view = none.over(annals);
-        let files = files_after(&self.each());
+        let files = files_after(&own.each());
         let is = |((month, path), says): &((String, String), Option<Says>)| {
             let place = annals.layer(month).and_then(|at| {
                 Some(Place {
@@ -696,6 +696,7 @@ impl Change {
         if self.came.len().max(self.passed.len()) > MOST {
             return Err(format!("it changes more than {} entries", number(MOST)));
         }
+        all_own(&self.each())?;
         let a = &self.about;
         for (what, text) in [
             ("its ID", &a.id),
