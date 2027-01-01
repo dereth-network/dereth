@@ -33,7 +33,7 @@ pub use gear::{tier_for_level, Wielder, ARMOR_SLOTS};
 
 use dereth_progression::gear::{Slot, AMMUNITION};
 use dereth_progression::order::{Gear, Made, MadeItem, Order, MADE_VERSION, ORDER_VERSION};
-use dereth_progression::{check, Build, Sac, Sheet, SheetSkill, Tables};
+use dereth_progression::{check, Build, Sac, Sheet, SheetSkill, Tables, CREATION_RANKS};
 use empyrean_entity::enums::{
     PropertyAttribute, PropertyAttribute2nd, PropertyInt, PropertyInt64, Skill,
     SkillAdvancementClass,
@@ -273,7 +273,7 @@ pub fn sheet_of(w: &World, player: &Biota) -> Sheet {
         skills,
         augmentation_xp,
         heritage_augmentation: free.map(|a| player.get_property(a).unwrap_or(0)),
-        // A stored character's creation is not known: `verify-xp`'s own reading of it.
+        // A stored character's creation is not known: [`verify_sheet`] reads it as `verify-xp`.
         creation_xp: None,
         augmentations: extras::held(player),
     }
@@ -327,8 +327,19 @@ pub fn sheet_with(w: &World, player: &Biota, record: Option<&Character>) -> Shee
     sheet
 }
 
+/// What is wrong with `sheet`. Where its creation is not known, what it holds beyond what it earned
+/// is a whole number of creation's free ranks, as ACE's `verify-xp` takes a character.
 fn verify_sheet(w: &World, sheet: Sheet) -> Result<(), String> {
-    let found: Vec<String> = with_tables(w, |t| check(&t, &sheet))
+    let found = with_tables(w, |t| {
+        let mut found = check(&t, &sheet);
+        let ranks = usize::try_from(CREATION_RANKS).unwrap_or(usize::MAX);
+        let free = t.xp.trained_xp.get(ranks).map_or(0, |x| i64::from(*x));
+        if sheet.creation_xp.is_none() && (free == 0 || sheet.beyond_earned() % free != 0) {
+            found.push(sheet.unreconciled());
+        }
+        found
+    });
+    let found: Vec<String> = found
         .into_iter()
         .filter(|f| !f.warning)
         .map(|f| f.text)

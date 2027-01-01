@@ -127,7 +127,7 @@ mod real {
     use empyrean_command::empyrean::playtest_character::create::create;
     use empyrean_command::empyrean::playtest_character::{handle, verify};
     use empyrean_entity::enums::{
-        AccessLevel, PropertyAttribute, PropertyInstanceId, PropertyInt, WeenieType,
+        AccessLevel, PropertyAttribute, PropertyInstanceId, PropertyInt, PropertyInt64, WeenieType,
     };
     use empyrean_entity::Biota;
     use empyrean_store::adapter::BiotaConverter;
@@ -458,6 +458,19 @@ mod real {
         });
         let e = refused(&mut b, &stats);
         assert!(e.contains("the checks find it wrong"), "{e}");
+
+        // Experience from nowhere, every rank as it should be.
+        let more = edited(&file, &dir.join("more.sqlite"), |s| {
+            let mut p = BiotaConverter::convert_to_entity_biota(
+                &s.get_biota(old_id, false).unwrap(),
+                false,
+            );
+            let held = p.get_property(PropertyInt64::AvailableExperience);
+            p.set_property(PropertyInt64::AvailableExperience, held.unwrap_or(0) + 1);
+            assert!(s.save_biota(&mut p, false));
+        });
+        let e = refused(&mut b, &more);
+        assert!(e.contains("with creation's free ranks"), "{e}");
 
         let nobody = import(&mut b, &[file.to_str().unwrap(), "nobody"]);
         assert_eq!(

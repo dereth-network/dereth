@@ -6,13 +6,14 @@
 //!   experience earned less what is unspent, and the earned experience is the level's; the
 //!   experience held beyond that is creation's free ranks (526 for each skill it trained). Where
 //!   the character's creation is known (a build's), that must be exactly its free ranks; where it
-//!   is not (a character as stored), a whole number of them, which is how ACE's `verify-xp` takes
-//!   it;
+//!   is not (a character as stored), it is not checked here ([`Sheet::beyond_earned`]);
 //! - the credits are the heritage's and the levels' (and the quests', when they were done), the
 //!   spent ones are what the trained and specialized skills cost the heritage, at most 70 of them
 //!   on specializations, and the rest are unspent;
 //! - every rank is the rank its experience buys, within the curve's cap; a skill starts at 10
-//!   when specialized and 0 otherwise, and an untrained skill has no experience;
+//!   when specialized and 0 otherwise, and an untrained skill has no experience. A skill trained
+//!   past what the specialized curve costs and specialized afterwards keeps its experience, at
+//!   that curve's last rank;
 //! - the innate attributes are a legal creation, each 10 to 100 and together the heritage's
 //!   points, before the 5 each innate augmentation adds;
 //! - every skill is one the files have, none is specialized that only an augmentation can but by
@@ -63,6 +64,45 @@ pub struct Sheet {
     pub creation_xp: Option<i64>,
     /// Every augmentation and aura it holds, by its int property, and how many.
     pub augmentations: BTreeMap<u32, i32>,
+}
+
+impl Sheet {
+    /// The experience its values hold beyond what it earned and no longer has unspent: creation's
+    /// free ranks, for a character a player could have.
+    #[must_use]
+    pub fn beyond_earned(&self) -> i64 {
+        self.spent() - self.earned()
+    }
+
+    /// What its values and purchased augmentations cost, in all.
+    fn spent(&self) -> i64 {
+        self.attributes
+            .iter()
+            .map(|a| i64::from(a.3))
+            .chain(self.vitals.iter().map(|v| i64::from(v.2)))
+            .chain(self.skills.iter().map(|k| i64::from(k.xp)))
+            .sum::<i64>()
+            + self.augmentation_xp
+    }
+
+    /// What it earned, less what is unspent.
+    fn earned(&self) -> i64 {
+        self.total_xp - self.available_xp
+    }
+
+    /// What is wrong with a character whose experience does not come out.
+    #[must_use]
+    pub fn unreconciled(&self) -> Finding {
+        Finding {
+            field: Field::Experience,
+            text: format!(
+                "The experience spent ({}) is not the experience earned less the unspent ({}), with creation's free ranks.",
+                self.spent(),
+                self.earned()
+            ),
+            warning: false,
+        }
+    }
 }
 
 /// What a finding is about, so a view can take the builder to it.
@@ -130,32 +170,9 @@ pub fn check(t: &Tables<'_>, s: &Sheet) -> Vec<Finding> {
             "The unspent experience is more than was earned.".into(),
         );
     }
-    let spent: i64 = s
-        .attributes
-        .iter()
-        .map(|a| i64::from(a.3))
-        .chain(s.vitals.iter().map(|v| i64::from(v.2)))
-        .chain(s.skills.iter().map(|k| i64::from(k.xp)))
-        .sum::<i64>()
-        + s.augmentation_xp;
-    let earned = s.total_xp - s.available_xp;
-    let free_ranks_xp =
-        t.xp.trained_xp
-            .get(usize::try_from(crate::CREATION_RANKS).unwrap_or(usize::MAX))
-            .map_or(0, |x| i64::from(*x));
-    let reconciles = match s.creation_xp {
-        Some(created) => spent == earned + created,
-        // As ACE's `verify-xp` takes a character: what it holds beyond what it earned is a whole
-        // number of creation's free ranks.
-        None => free_ranks_xp > 0 && (spent - earned) % free_ranks_xp == 0,
-    };
-    if !reconciles {
-        refuse(
-            Field::Experience,
-            format!(
-                "The experience spent ({spent}) is not the experience earned less the unspent ({earned}), with creation's free ranks."
-            ),
-        );
+    if s.creation_xp.is_some_and(|x| x != s.beyond_earned()) {
+        let f = s.unreconciled();
+        refuse(f.field, f.text);
     }
 
     // The ranks.
@@ -164,12 +181,14 @@ pub fn check(t: &Tables<'_>, s: &Sheet) -> Vec<Finding> {
             &mut refuse,
             Field::Attribute(id),
             &t.xp.attribute_xp,
+            last(&t.xp.attribute_xp),
             ranks,
             xp,
         );
     }
     for &(id, ranks, xp) in &s.vitals {
-        rank_check(&mut refuse, Field::Vital(id), &t.xp.vital_xp, ranks, xp);
+        let (field, curve) = (Field::Vital(id), &t.xp.vital_xp);
+        rank_check(&mut refuse, field, curve, last(curve), ranks, xp);
     }
 
     // The innate attributes, as created: less the 5 each innate augmentation adds.
@@ -254,7 +273,9 @@ pub fn check(t: &Tables<'_>, s: &Sheet) -> Vec<Finding> {
             refuse(field, format!("{name} starts at {}.", k.start));
         }
         if let Some(curve) = budget::skill_curve(t, k.sac) {
-            rank_check(&mut refuse, field, curve, k.ranks, k.xp);
+            // Specialized after it was trained further than this curve goes, it keeps it all.
+            let most = last(curve).max(last(&t.xp.trained_xp));
+            rank_check(&mut refuse, field, curve, most, k.ranks, k.xp);
         }
     }
     let credits = budget.credits() + s.quest_credits;
@@ -376,16 +397,21 @@ fn held_check(refuse: &mut impl FnMut(Field, String), s: &Sheet) {
     }
 }
 
+/// What the whole of `curve` costs.
+fn last(curve: &[u32]) -> u32 {
+    curve.last().copied().unwrap_or(0)
+}
+
 /// A rank and its experience agree: the rank is what the experience buys along `curve`, and the
-/// experience is within the curve.
+/// experience is at most `cap`.
 fn rank_check(
     refuse: &mut impl FnMut(Field, String),
     field: Field,
     curve: &[u32],
+    cap: u32,
     ranks: u32,
     xp: u32,
 ) {
-    let cap = curve.last().copied().unwrap_or(0);
     if xp > cap {
         refuse(
             field,

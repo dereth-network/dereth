@@ -255,13 +255,41 @@ fn creation_gives_each_skill_it_trains_five_free_ranks_and_the_checks_count_them
     let mut s = b.sheet();
     s.creation_xp = s.creation_xp.map(|x| x + 526);
     assert!(!check(&t, &s).is_empty());
-    // A character as stored, its creation unknown: a whole number of free ranks, as `verify-xp`
-    // reads it, and nothing else.
+    // A character as stored, its creation unknown: what it holds beyond what it earned is told.
     let mut s = b.sheet();
     s.creation_xp = None;
     assert!(check(&t, &s).is_empty());
-    s.available_xp -= 1;
-    assert!(!check(&t, &s).is_empty());
+    assert_eq!(s.beyond_earned(), 526 * 9);
+}
+
+#[test]
+fn a_skill_trained_past_the_specialized_curve_and_then_specialized_keeps_its_experience() {
+    let owned = era(false);
+    let t = owned.tables();
+    let plan = Archetype::named("melee-heavy").unwrap().plan;
+    let mut s = build(&t, 275, heritage::ALUVIAN, &plan).unwrap().sheet();
+    s.creation_xp = None;
+    let (trained, specialized) = (
+        *t.xp.trained_xp.last().unwrap(),
+        *t.xp.specialized_xp.last().unwrap(),
+    );
+    assert!(trained > specialized);
+    let top = u32::try_from(t.xp.specialized_xp.len()).unwrap() - 1;
+    let k = s
+        .skills
+        .iter_mut()
+        .find(|k| k.sac == Sac::Specialized)
+        .unwrap();
+    (k.ranks, k.xp) = (top, trained);
+    assert_eq!(check(&t, &s), []);
+    // More than training it can have cost is refused.
+    let k = s
+        .skills
+        .iter_mut()
+        .find(|k| k.sac == Sac::Specialized)
+        .unwrap();
+    k.xp = trained + 1;
+    assert_eq!(check(&t, &s).len(), 1);
 }
 
 #[test]
