@@ -361,11 +361,11 @@ fn linked_folder(name: &str, from: &[&Path], files: Vec<PathBuf>) -> PathBuf {
 /// The test-only variable naming a directory of historical dat captures: one folder per capture,
 /// named by its date, holding the files of that capture (`portal.dat`, `cell.dat`,
 /// `client_portal.dat`, `client_cell_1.dat`, `client_highres.dat`, `client_local_english.dat`,
-/// any subset, the names in lower case).
+/// any subset, in upper or lower case).
 pub const DAT_CAPTURES_DIR_VAR: &str = "DERETH_TEST_DAT_CAPTURES_DIR";
 
 /// Every capture file under `DERETH_TEST_DAT_CAPTURES_DIR`, as `(capture folder, file name,
-/// path)`, oldest capture first. The directory is protected for the run, as the retail install
+/// path)`, oldest capture first, the file name in lower case. The directory is protected for the run, as the retail install
 /// is.
 ///
 /// # Panics
@@ -383,6 +383,11 @@ pub fn dat_captures_or_fail() -> Vec<(String, String, PathBuf)> {
             )
         });
     crate::protect_install(&dir);
+    captures_in(&dir)
+}
+
+/// The files of [`dat_captures_or_fail`] in the folder `dir`.
+fn captures_in(dir: &std::path::Path) -> Vec<(String, String, PathBuf)> {
     let read = |d: &std::path::Path| {
         std::fs::read_dir(d).unwrap_or_else(|e| {
             panic!(
@@ -392,13 +397,13 @@ pub fn dat_captures_or_fail() -> Vec<(String, String, PathBuf)> {
         })
     };
     let mut out = Vec::new();
-    for capture in read(&dir).flatten() {
+    for capture in read(dir).flatten() {
         if !capture.path().is_dir() {
             continue;
         }
         let folder = capture.file_name().to_string_lossy().into_owned();
         for file in read(&capture.path()).flatten() {
-            let name = file.file_name().to_string_lossy().into_owned();
+            let name = file.file_name().to_string_lossy().to_ascii_lowercase();
             if name.ends_with(".dat") && file.path().is_file() {
                 out.push((folder.clone(), name, file.path()));
             }
@@ -529,6 +534,26 @@ mod classic_tests {
 #[cfg(test)]
 mod scratch_tests {
     use super::*;
+
+    /// Behaviour: none (a capture's files are found however their names are written).
+    #[test]
+    fn a_captures_files_are_found_in_upper_and_lower_case() {
+        let dir = ScratchDir::new("captures").unwrap();
+        let held = [
+            ("2003-11-10", "portal.dat"),
+            ("2004-01-28", "PORTAL.DAT"),
+            ("2004-01-28", "readme.txt"),
+        ];
+        for (capture, name) in held {
+            std::fs::create_dir_all(dir.path().join(capture)).unwrap();
+            std::fs::write(dir.path().join(capture).join(name), b"").unwrap();
+        }
+        let of = |(capture, name): (&str, &str)| {
+            let path = dir.path().join(capture).join(name);
+            (capture.to_owned(), name.to_ascii_lowercase(), path)
+        };
+        assert_eq!(captures_in(dir.path()), [of(held[0]), of(held[1])]);
+    }
 
     /// Behaviour: none (temporary directory owners remain independent and support checked cleanup).
     #[test]
