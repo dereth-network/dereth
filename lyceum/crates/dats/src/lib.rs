@@ -40,7 +40,8 @@
 //! its months has any ([`State::NoLand`]), and no other land is given for it.
 //!
 //! **What a world brings of its own**, its textures, models and looks ([`Months::bring`]), lies over
-//! the files of its month and of every later one, in memory only.
+//! the files of its month and of every later one, in memory only. What it borrows from another month
+//! is read from the files of that one ([`Months::borrowed`] says which of them have to be got).
 //!
 //! **Depends on** `dereth-artwork` for what a world brings of its own, `dereth-dat` for the data files, `dereth-restore` for the steps that make a month's
 //! files, `dereth-datfetch` for where captures are had from and how they are got, `dereth-pack` for
@@ -50,6 +51,7 @@
 //! **Must never** get anything that nobody asked for, write into a world, or make its host wait for
 //! more than a record.
 
+mod borrowed;
 mod brought;
 mod capture;
 mod index;
@@ -63,6 +65,7 @@ mod pair;
 mod recipe;
 mod store;
 
+pub use borrowed::Lender;
 pub use brought::Brought;
 pub use index::{Changes, Did, Index, Numbers};
 pub use land::{LandDid, Tally};

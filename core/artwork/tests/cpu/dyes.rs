@@ -155,7 +155,7 @@ struct Month {
 }
 
 fn month(own: &Own, update: &str, era: EraId) -> Result<Month, Error> {
-    let all = own.make(update, era, &|id| files(era, id))?;
+    let all = own.make(update, era, &|id| files(era, id), &nowhere)?;
     Ok(Month {
         era,
         made: all.into_iter().map(|m| (m.id.raw(), m)).collect(),
@@ -332,7 +332,7 @@ fn a_dye_that_can_not_be_had_leaves_out_its_own_row_alone() {
         let feet = piece("feet", BOOTS, 3);
         let june = MODEL.to_owned() + &piece("chest", CHESTS, 9);
         let own = brings(suit(&june, "chest", dye(&DYED)), &feet);
-        let (all, wrong) = own.what_makes("july", era, &|id| files(era, id));
+        let (all, wrong, _) = own.what_makes("july", era, &|id| files(era, id), &nowhere);
         let said: Vec<String> = wrong.iter().map(why).collect();
         assert_eq!(said.len(), 1, "{said:?}");
         assert!(said[0].contains("wear:feet scheme 4 and 1 more: (1280, 64)"));
@@ -351,7 +351,7 @@ fn a_dye_picture_that_does_not_fit_leaves_the_rest_of_the_world() {
     let june = format!("{MODEL}{AZURE}");
     let own = brings(suit(&june, "chest", small), &piece("chest", CHESTS, 9));
     let of = |id: DataId| files(era, id).or_else(|| below(id));
-    let (all, wrong) = own.what_makes("july", era, &of);
+    let (all, wrong, _) = own.what_makes("july", era, &of, &nowhere);
     let said: Vec<String> = wrong.iter().map(why).collect();
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].contains("2 x 2, and the picture it is for 4 x 2"));
@@ -375,7 +375,7 @@ fn a_model_made_for_a_body_takes_dyes_in_the_space_of_its_part() {
         own.put("june", "looks", suit(&rows, "part_01", dye(&DYED)))
             .unwrap();
         own.number_plain().unwrap();
-        let all = own.make("june", era, &below).unwrap();
+        let all = own.make("june", era, &below, &nowhere).unwrap();
         Month {
             era,
             made: all.into_iter().map(|m| (m.id.raw(), m)).collect(),

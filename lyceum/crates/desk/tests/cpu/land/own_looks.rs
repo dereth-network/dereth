@@ -353,3 +353,52 @@ fn a_month_is_played_with_a_look_that_is_not_saved() {
         "{said}"
     );
 }
+
+/// A world that borrows a palette from a month whose files aren't here; `lock` is what its lockfile
+/// says of it.
+fn with_borrowed(lock: &str) -> (Scratch, Window) {
+    let s = Scratch::new();
+    let places = world(&s);
+    let forge = "small/patches/2001-01-forge/packs/own/records";
+    let row = "[[borrowed]]\nname = \"gray\"\nfrom = \"elsewhere\"\nrecords = [0x04000010]\n";
+    s.put(&format!("{forge}/gray.toml"), row);
+    s.put("small/world.lock", lock);
+    let w = open(&nothing(), &s, Some(places));
+    (s, w)
+}
+
+/// What the lockfile says of it once it was looked up: it is in a file nobody has.
+fn borrowed() -> String {
+    format!(
+        "[palette]\n\"own:gray\" = 0x04003210\n\n[borrowed.\"own:gray\"]\n\
+         from = \"elsewhere\"\nnamed = [0x04000010]\n\n\
+         [[borrowed.\"own:gray\".file]]\ncapture = \"portal-of-nobody\"\n\
+         sha256 = \"{}\"\nrecords = [0x04000010]\n",
+        "0".repeat(64)
+    )
+}
+
+#[test]
+fn where_something_borrowed_is_stays_known_while_other_artwork_is_changed() {
+    let lock = borrowed();
+    let (_s, mut w) = with_borrowed(&lock);
+    let said = |w: &Window, what: &str| w.names().iter().any(|n| n.contains(what));
+    at(&mut w, FORGED, &Page::Wrong);
+    assert!(said(&w, "of-nobody isn't at hand"), "{:?}", w.names());
+    choose(&mut w, "thing 1");
+    press(&mut w, "Edit Look");
+    press(&mut w, "Make a Copy");
+    at(&mut w, FORGED, &Page::Wrong);
+    assert!(said(&w, "of-nobody isn't at hand"), "{:?}", w.names());
+    assert!(!said(&w, "doesn't say yet"), "{:?}", w.names());
+}
+
+#[test]
+fn something_borrowed_that_was_not_looked_up_keeps_no_other_look_from_its_number() {
+    let (_s, mut w) = with_borrowed("");
+    choose(&mut w, "thing 1");
+    press(&mut w, "Edit Look");
+    press(&mut w, "Make a Copy");
+    let all = numbers(&w);
+    assert!(all.keys().any(|k| k.0 == "clothing"), "{all:?}");
+}

@@ -47,8 +47,8 @@ fn made_of(files: PackFiles, body: &[u8]) -> Result<(BTreeMap<u32, Made>, WorldL
     };
     let mut own = world();
     own.put("june", "looks", files)?;
-    own.number("june", EraId::Infiltration, &below)?;
-    let all = own.make("june", EraId::Infiltration, &below)?;
+    own.number("june", EraId::Infiltration, &below, &nowhere)?;
+    let all = own.make("june", EraId::Infiltration, &below, &nowhere)?;
     let all = all.into_iter().map(|m| (m.id.raw(), m)).collect();
     Ok((all, own.lock.clone()))
 }

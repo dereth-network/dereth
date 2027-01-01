@@ -40,7 +40,7 @@ pub const LAND: u32 = 0xC000;
 const TOP: u32 = 0xFFFF;
 
 /// Each type's band, by its top byte.
-pub const BANDS: [Band; 11] = [
+pub const BANDS: [Band; 18] = [
     // GfxObj.
     Band {
         kind: 0x01,
@@ -83,6 +83,12 @@ pub const BANDS: [Band; 11] = [
         retail_end: 0x22D2,
         props: 0x8000,
     },
+    // MotionTable.
+    Band {
+        kind: 0x09,
+        retail_end: 0x0231,
+        props: 0x8000,
+    },
     // Environment.
     Band {
         kind: 0x0D,
@@ -105,6 +111,42 @@ pub const BANDS: [Band; 11] = [
     Band {
         kind: 0x11,
         retail_end: 0x3766,
+        props: 0x8000,
+    },
+    // CombatTable.
+    Band {
+        kind: 0x30,
+        retail_end: 0x004D,
+        props: 0x8000,
+    },
+    // Wave.
+    Band {
+        kind: 0x0A,
+        retail_end: 0x05B5,
+        props: 0x8000,
+    },
+    // SoundTable.
+    Band {
+        kind: 0x20,
+        retail_end: 0x00DA,
+        props: 0x8000,
+    },
+    // ParticleEmitter.
+    Band {
+        kind: 0x32,
+        retail_end: 0x0A83,
+        props: 0x8000,
+    },
+    // PhysicsScript.
+    Band {
+        kind: 0x33,
+        retail_end: 0x139F,
+        props: 0x8000,
+    },
+    // PhysicsScriptTable.
+    Band {
+        kind: 0x34,
+        retail_end: 0x00D7,
         props: 0x8000,
     },
 ];
@@ -183,6 +225,6 @@ mod tests {
                 assert_eq!(divine_type(DataId(hi)), ty, "{hi:#010X}");
             }
         }
-        assert_eq!(worlds(0x09), None, "a type the bands do not number");
+        assert_eq!(worlds(0x12), None, "a type the bands do not number");
     }
 }

@@ -1,6 +1,7 @@
 //! Build a restored month's pack and the overlay it was checked on in one new folder.
 //! A failed check must leave both the previous month and the destination alone.
 
+use std::cell::RefCell;
 use std::fs;
 use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
@@ -16,6 +17,7 @@ use empyrean_world_db::layers::{Folding, Restored};
 
 use dereth_artwork::own::Own;
 
+use super::borrow::AtHand;
 use super::restores::{self, Scratch};
 
 /// The pack's name in a month's folder.
@@ -240,16 +242,27 @@ impl Stage {
         let recipe = Recipe::from_json(&super::digest::restore_of(restore).recipe)
             .map_err(|e| format!("{layer}/restore.toml: {e}"))?;
         let overlay = self.folder.ready().join(OVERLAY);
+        let hand = AtHand::new(dats, capture);
+        let without = RefCell::new(Vec::new());
         let fills = crate::restore::build_month(
             &recipe,
             dats,
             capture,
-            &|made| super::own::lay(&self.own, layer, restore, dats, made, &self.key),
+            &|made| {
+                let from = (dats, &hand);
+                let left = super::own::lay(&self.own, layer, restore, from, made, &self.key)?;
+                without.replace(left);
+                Ok(())
+            },
             self.previous.as_deref(),
             &overlay,
             &self.key,
         )?;
-        Ok(restores::built(overlay, &fills))
+        let without = without.into_inner();
+        for line in &without {
+            println!("{line}");
+        }
+        Ok(restores::said(restores::built(overlay, &fills), without))
     }
 
     /// Write the file `name` beside the pack and the overlay.

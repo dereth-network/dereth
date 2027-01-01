@@ -53,6 +53,11 @@ pub trait Dialect:
     /// step of a later version than its own then keeps no world shut.
     const READS_RESTORES: bool = true;
 
+    /// Whether a world may borrow records from another month's data files, so that its lockfile has
+    /// a part for them ([`crate::borrowed`]). In another game's, or for a program that can't make
+    /// them, that part is refused.
+    const BORROWS: bool = false;
+
     /// What the game's symbols name.
     type Kind: SymbolKind;
 

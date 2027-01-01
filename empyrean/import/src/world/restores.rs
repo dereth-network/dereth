@@ -15,6 +15,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use dereth_dat::overlay::OverlayDir;
+use dereth_dat::{DatFile, ModernDat};
 use dereth_datfetch::Catalogue;
 use dereth_pack::lineage::{Restore, RestoreStep};
 use dereth_restore::fill::Fill;
@@ -23,6 +25,8 @@ use empyrean_world_db::closure::Dats;
 pub(super) use empyrean_world_db::layers::Restored;
 
 use dereth_artwork::own::Own;
+
+use super::borrow::AtHand;
 
 /// How many months' restores are built at once: each holds its data files' records in memory.
 const MOST_AT_ONCE: usize = 6;
@@ -155,8 +159,17 @@ pub fn build(
                 if !matches!(built, Restored::Built { .. }) {
                     return built;
                 }
-                let laid = super::own::lay(own, layer, restore, d, &dir, &key);
-                laid.map_or_else(Restored::Wrong, |()| built)
+                let capture = |id: &str| capture_file(&c.join(id));
+                let hand = AtHand::new(d, &capture);
+                let lacks = hand.lacks(own, layer);
+                if !lacks.is_empty() {
+                    return Restored::NotChecked(format!(
+                        "closure not checked: what the world borrows is in files that aren't to hand: {}",
+                        lacks.join(", ")
+                    ));
+                }
+                let laid = super::own::lay(own, layer, restore, (d, &hand), &dir, &key);
+                laid.map_or_else(Restored::Wrong, |without| said(built, without))
             },
             _ => Restored::NotChecked(
                 "closure not checked: the layer's month is restored, and its restore needs the data files and the captures it names (--dats, --captures)"
@@ -212,6 +225,60 @@ pub fn built(dir: PathBuf, fills: &BTreeMap<String, Fill>) -> Restored {
         filled,
         lacking,
     }
+}
+
+/// `built` that says `more` too.
+pub(super) fn said(mut built: Restored, more: Vec<String>) -> Restored {
+    if let Restored::Built { filled, .. } = &mut built {
+        filled.extend(more);
+    }
+    built
+}
+
+/// The portal file of the month of `layer` as its `restore` makes it from `dats` and the captures in
+/// `captures`, built in the folder `scratch`. Nothing the world brings is in it.
+///
+/// # Errors
+/// A file it is made from that isn't there, and a restore that is wrong.
+pub(super) fn portal(
+    layer: &str,
+    restore: &Restore,
+    dats: &Dats,
+    captures: Option<&Path>,
+    scratch: &Scratch,
+) -> Result<DatFile, String> {
+    let base = restore
+        .files
+        .get("portal")
+        .and_then(|p| dats.path("portal", p.base))
+        .ok_or_else(|| format!("{layer}: its portal file isn't among the data files given"))?;
+    // The others aren't needed for it, nor what they are made from.
+    let mut restore = restore.clone();
+    restore.files.retain(|name, _| name == "portal");
+    let built = build(
+        &[(layer.to_owned(), restore)],
+        &Catalogue::built_in(),
+        Some(dats),
+        Some(captures.unwrap_or(Path::new(""))),
+        &scratch.0,
+        &Own::default(),
+    );
+    let dir = match built.into_values().next() {
+        Some(Restored::Built { dir, .. }) => dir,
+        Some(Restored::NotChecked(why) | Restored::Wrong(why)) => {
+            return Err(format!("{layer}: {why}"))
+        }
+        None => return Err(format!("{layer}: its data files can't be built")),
+    };
+    let file = DatFile::open(base).map_err(|e| format!("{}: {e}", base.display()))?;
+    let over = OverlayDir::new(&dir)
+        .map_err(|e| e.to_string())?
+        .layer_over(ModernDat::Portal, &file, None)
+        .map_err(|e| e.to_string())?;
+    Ok(match over {
+        Some(l) => file.layered(std::sync::Arc::new(l)),
+        None => file,
+    })
 }
 
 /// Build `restore` into the overlay folder `dir`, of the world `key`.

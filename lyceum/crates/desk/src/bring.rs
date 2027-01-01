@@ -77,7 +77,7 @@ impl World {
             let more = own.put_what_reads(update, &pack.name, files);
             wrong.extend(more.iter().map(Fault::of));
         }
-        own.lock = lock(&view.numbers());
+        own.lock = lock(&view.numbers(), &own.lock);
         Laid { own, wrong }
     }
 }
@@ -156,9 +156,13 @@ fn row_at(text: &str, line: usize) -> Option<String> {
     named.next()
 }
 
-/// The lockfile with these numbers.
-fn lock(numbers: &Numbers) -> WorldLock {
+/// The lockfile `saved` with these numbers in place of its own: where what is borrowed is stays as
+/// it says.
+fn lock(numbers: &Numbers, saved: &WorldLock) -> WorldLock {
     let mut out = WorldLock::default();
+    for (name, at) in saved.all_borrowed() {
+        out.borrow_from(name, at.clone());
+    }
     for (kind, all) in numbers {
         let Some(kind) = Kind::parse(kind) else {
             continue;
@@ -176,7 +180,7 @@ fn lock(numbers: &Numbers) -> WorldLock {
 /// There are no more to be had.
 pub(crate) fn number(view: &View<'_>, kind: &str, symbol: &str) -> Result<u32, String> {
     let kind = Kind::parse(kind).ok_or("no such record")?;
-    let mut lock = lock(&view.numbers());
+    let mut lock = lock(&view.numbers(), &WorldLock::default());
     own::number(&mut lock, [(kind, symbol)]).map_err(|e| e.to_string())?;
     lock.get(kind, symbol).ok_or_else(|| "no number".to_owned())
 }
@@ -206,13 +210,15 @@ pub(crate) fn numbered(
         true => files.get().and_then(|m| m.own(at).ok().flatten()),
         false => None,
     };
-    let done = month.map(|month| {
+    let lender = files.get().map(|m| m.lender(&own, &act.month));
+    let done = month.zip(lender).map(|(month, lender)| {
         let era = match month.era() {
             ContainerEra::Classic => EraId::Infiltration,
             ContainerEra::Modern => EraId::Eor,
         };
         let below = |id| Some((month.read(File::Portal, id)?, 1));
-        own.number(&act.month, era, &below)
+        let others = |file: &_, id| lender.read(file, id);
+        own.number(&act.month, era, &below, &others)
     });
     // What stops the records from being made is told where they are listed: it is no reason to
     // leave the others without a number.

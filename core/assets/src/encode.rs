@@ -34,7 +34,7 @@ use crate::hook::{AnimHook, HookData};
 use crate::material::{pre_tod_image_format, PFID_CUSTOM_B8G8R8, PFID_INDEX16, PFID_P8};
 use crate::motion::{
     ClothingTable, GfxObjDegradeInfo, MotionData, MotionTable, MotionTableOrder, PhysicsScript,
-    CLASSIC_PALETTE_SCALE,
+    PhysicsScriptTable, CLASSIC_PALETTE_SCALE,
 };
 use crate::region::{
     GameTime, LandDefs, LandSurf, Region, RegionMisc, SkyInfo, LAND_HEIGHT_TABLE_LEN,
@@ -1184,6 +1184,27 @@ impl PhysicsScript {
             }),
             EraId::Infiltration | EraId::Eor | EraId::NewDereth => Ok(self.encode()),
         }
+    }
+}
+
+impl PhysicsScriptTable {
+    /// The `0x34` record: the id, then each effect's number and its rows (how strong it is up to,
+    /// and the script), by their numbers in order. The files list them in no order that means
+    /// anything.
+    #[must_use]
+    pub fn encode(&self) -> Vec<u8> {
+        let mut o = Out(Vec::with_capacity(8 + self.script_table.len() * 16));
+        o.id(self.id);
+        o.count(self.script_table.len());
+        for (effect, rows) in &self.script_table {
+            o.u32(*effect);
+            o.count(rows.len());
+            for row in rows {
+                o.f32(row.modifier);
+                o.id(row.script_id);
+            }
+        }
+        o.0
     }
 }
 

@@ -1,9 +1,11 @@
 //! The months a world can be hosted at, and which one a person means.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 pub(super) use dereth_dat::PairIterations as Pair;
 use dereth_datfetch::Catalogue;
+use dereth_pack::borrowed::Source;
 use dereth_pack::land::{self, WorldLand};
 use dereth_pack::lineage::{pair_of, LayerDef, Lineage, RestoreStep};
 use dereth_pack::store::DiskStore;
@@ -26,6 +28,8 @@ pub(super) struct Month {
     pub(super) pair: Option<Pair>,
     /// The captures its data files are built from.
     pub(super) captures: Vec<String>,
+    /// The whole sets of data files, by their ids, that hold what its world borrows.
+    pub(super) sets: Vec<String>,
     /// What its data files are built by, when they aren't the base pair as it is: a digest.
     pub(super) recipe: Option<String>,
     /// The image files its pictures are made from: each one's address and SHA-256.
@@ -133,6 +137,7 @@ fn month(l: &LayerDef, world: &toml::Table, pins: Vec<Pin>) -> Result<Month, Str
         state: if written { "written" } else { "draft" },
         pair: None,
         captures,
+        sets: Vec::new(),
         // Another version of this tool may make other files of the same recipe.
         recipe: l.restore.as_ref().map(|r| {
             let made = crate::world::digest::restore_of(r).digest;
@@ -145,6 +150,20 @@ fn month(l: &LayerDef, world: &toml::Table, pins: Vec<Pin>) -> Result<Month, Str
 }
 
 impl Month {
+    /// The same month, needing the files of what the world borrows too.
+    pub(super) fn borrowing(mut self, files: BTreeSet<Source>) -> Self {
+        for file in files {
+            let (list, id) = match file {
+                Source::Capture(id) => (&mut self.captures, id),
+                Source::Set(id) => (&mut self.sets, id),
+            };
+            if !list.contains(&id) {
+                list.push(id);
+            }
+        }
+        self
+    }
+
     /// What its data files are built by with those image files that are `here`, by their SHA-256:
     /// its recipe, which others they go without, and the digest of what the world brings of its
     /// `own`.

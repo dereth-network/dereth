@@ -11,7 +11,7 @@ command, see [README.md](README.md).
 mypack/
   pack.toml                    name, version, game, authors, license, description
   art/*.png                    pictures for new textures
-  records/*.toml               new records: pictures, textures, surfaces, models, pieces, clothing; the game's tables
+  records/*.toml               new records: pictures, textures, surfaces, models, pieces, clothing, looks of other months; the game's tables
   edits/landblocks/XXYY.toml   changes to one landblock
   edits/scenery/XXXYYY.toml    what grows on one tile of the world's scenery layer
   server/sql/**/*.sql          the server's content, as ACE's SQL
@@ -171,6 +171,52 @@ Without one, or with 0, the piece has its own colors.
   where the later files have 24 to 192, and about 10 to 60 other colors for each part of the body.
   Boots and gloves with dyes of their own have four other colors each, and those are colors of a
   shirt: specks of a shirt worn with them can change color. The plain shirts show next to none.
+
+### Looks from another month
+
+A world made of the game's months can use a creature or an armor of another month, such as one of
+2010 in a world that begins in June 2003. A world on a land of its own can't.
+
+```toml
+[[borrowed]]
+name = "guard"
+from = "2010-06-shifting-gears"                # a month, or a set of data files: "end-of-retail"
+records = [0x02001234, 0x09000123, 0x04001EE3] # a setup, its motion table, its palette
+```
+
+One row is one thing. It names at most one of each: a setup, a palette, a motion table, a combat
+table, a clothing table, a sound table, a script table (its effects) and a picture. What those need
+comes along: models, textures, pictures, palettes, animations, sounds, scripts and particles.
+
+- **For a creature,** name all that its weenie names: the setup (data id 1), the motion table (2), the
+  combat table (4), the palette (6), the clothing table (7), the sound table (3) and the script
+  table (22). Without its palette and its clothing it can't have other colors.
+- **For armor or clothing,** name the clothing table.
+
+Then number the world, which looks up where each of these is:
+
+```text
+empyrean-import world number --world <world.toml> --dats <dir> --captures <dir>
+```
+
+`world.lock` has the new ids, by the row's name (`"mypack:guard"` in `[setup]`, `[clothing]` and so
+on): write those in the weenie. It also says which files the records are in, so everyone who plays or
+changes the world gets the same ones, and those files are downloaded with the month's own. When
+`from` or `records` change, number it again.
+
+Not everything fits in an older month. The command says what is left out:
+
+- motions that month has no number for, and body types its people can't be;
+- a few sounds and effects that month has no number for;
+- some colors: a picture of before Throne of Destiny (July 2005) has at most 256, and a later one up to 2,048;
+- the larger versions of pictures that the last data files hold.
+
+A few kinds of effect, such as moving textures, are in no file of the first months. They are brought
+along and not listed, and a client of that time may not show them.
+
+A world has room for about 6,800 pictures of its own, borrowed ones included. A script table brings
+about 100 on average, so about 65 creatures with effects of their own fit in a world. Two rows that
+name the same table each bring it.
 
 ### New models
 

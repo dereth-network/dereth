@@ -16,7 +16,7 @@ use lyceum_widgets::theme::{self, Look, PAD};
 
 use super::{hash, image, Shape, Shapes, MODEL};
 use crate::draw;
-use crate::files::Said;
+use crate::files::{here, lack_borrowed, Said};
 use crate::panel::{Now, Wish};
 use crate::pick::{choices, Pick};
 use crate::thing::{value, Thing};
@@ -390,10 +390,18 @@ fn body(
     };
     if shapes.pane.is_missing(body, shape.given.n) {
         // What was just added to the world is still to be laid over the files.
-        if !shapes.given.has(&(now.at, now.files.lay(now))) {
+        let months = now.files.there();
+        let key = months
+            .as_ref()
+            .map(|m| (here(m, now.at), now.files.lay(now)));
+        if !key.is_some_and(|k| shapes.given.has(&k)) {
             return Ok(None);
         }
         let month = now.month(now.at);
+        // It may be one of those that are still to be downloaded.
+        if let Some(said) = months.and_then(|m| lack_borrowed(&m, now.at, month)) {
+            return Err(said);
+        }
         return Err(said(format!("The model isn't in {month}'s DAT files")));
     }
     let artist = shapes.artist.as_ref();

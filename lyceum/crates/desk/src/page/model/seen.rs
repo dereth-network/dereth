@@ -78,7 +78,8 @@ impl Asked {
         }
         own.number_plain().map_err(|e| e.to_string())?;
         let id = |kind, name: &str| own.lock.get(kind, &format!("{PACK}:{name}"));
-        let (month, wrong) = month.bringing(&own, update);
+        let lender = self.months.lender(&own, update);
+        let (month, wrong) = month.bringing(&own, update, &lender);
         let mut wrong = wrong.iter().map(Fault::of);
         if let Some(fault) = wrong.find(|f| f.file.starts_with(PACK)) {
             return Err(fault.why);

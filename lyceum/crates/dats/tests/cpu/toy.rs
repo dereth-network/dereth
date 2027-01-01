@@ -101,8 +101,9 @@ pub const OWN_PICTURE: u32 = 0x0600_0009;
 /// What the interface is laid out by.
 pub const LAYOUT: u32 = 0x2100_0001;
 
-/// The captures the first months are made from, and those of today's layout.
-const CAPTURES: [&str; 7] = [
+/// The captures the first months are made from, those of today's layout, and one that no month is
+/// made from.
+const CAPTURES: [&str; 8] = [
     "portal-old",
     "portal-new",
     "cell-old",
@@ -110,7 +111,15 @@ const CAPTURES: [&str; 7] = [
     "cell-more",
     "portal-late",
     "cell-late",
+    "portal-lent",
 ];
+
+/// A palette of two colors that a world may borrow.
+pub const GRAY: u32 = 0x0400_0010;
+pub fn gray() -> Vec<u8> {
+    let words = [GRAY, 2, 0xFF80_8080, 0xFF40_4040];
+    words.map(u32::to_le_bytes).concat()
+}
 
 /// The home landblock's records.
 pub const LAND: u32 = 0x1234_FFFF;
@@ -162,6 +171,7 @@ fn records(id: &str) -> Vec<(u32, u32, Vec<u8>)> {
             text(0x0100_0001, "a stone with moss"),
             text(0x0100_0002, "a house"),
             text(0x0100_0009, "a tree that is gone now"),
+            (GRAY, gray()),
         ]),
         // It says four rooms: one it has, two that only the pair has, and one that no file has.
         "cell-old" => old(vec![
@@ -197,6 +207,7 @@ fn records(id: &str) -> Vec<(u32, u32, Vec<u8>)> {
             (0x0100_0002, 33, b"a house of the year before".to_vec()),
             (0x0100_0002 + 7, 36, b"what came and went after".to_vec()),
         ],
+        "portal-lent" => old(vec![(GRAY, gray())]),
         "cell-late" => vec![(LAND, 20, land(LAND, true, 6))],
         "words" => vec![
             (LAYOUT, 1, [LAYOUT, PICTURE].map(u32::to_le_bytes).concat()),

@@ -23,6 +23,7 @@ use dereth_restore::image::Image;
 use dereth_restore::recipe::{compose, Named, Recipe};
 use dereth_restore::Capture;
 
+use crate::borrowed::Lender;
 use crate::brought::Brought;
 use crate::capture::{Had, Kept};
 use crate::packed::{self, Reader};
@@ -148,10 +149,11 @@ impl Month {
     }
 
     /// The month with what `own` brings to the month of `update` over its files, in place of what the
-    /// world brings; and what of it can't be made.
+    /// world brings; and what of it can't be made. `lender` reads what it borrows.
     #[must_use]
-    pub fn bringing(&self, own: &Own, update: &str) -> (Self, Vec<Error>) {
-        let mut brought = Brought::of(own, update, &self.with(Arc::default()));
+    pub fn bringing(&self, own: &Own, update: &str, lender: &Lender) -> (Self, Vec<Error>) {
+        let lent = (lender, BTreeSet::new());
+        let mut brought = Brought::of(own, update, &self.with(Arc::default()), lent);
         let wrong = std::mem::take(&mut brought.wrong);
         (self.with(Arc::new(brought)), wrong)
     }
@@ -163,7 +165,7 @@ impl Month {
         records.insert(id.raw(), bytes.into());
         self.with(Arc::new(Brought {
             records,
-            wrong: Vec::new(),
+            ..Brought::default()
         }))
     }
 

@@ -68,6 +68,11 @@ dereth-dat = { workspace = true, features = ["test-support"] }
 # The captures a test's months are made from.
 dereth-datfetch = { workspace = true, features = ["files"] }
 sha2.workspace = true
+# The pictures an example writes, and the device they are drawn on.
+png.workspace = true
+dereth-render.workspace = true
+# What puts clothing on a body, as the client does.
+dereth-scene.workspace = true
 
 [lints]
 workspace = true

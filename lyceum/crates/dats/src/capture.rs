@@ -146,6 +146,27 @@ impl Had {
         })
     }
 
+    /// The record `id` of it, whose pair's own file is `pair`.
+    ///
+    /// # Errors
+    /// One it hasn't, or that doesn't read.
+    pub fn read_one(
+        &self,
+        id: DataId,
+        pair: &DatFile,
+        kept: &Records,
+    ) -> Result<Vec<u8>, DatError> {
+        match self.row(id).ok_or(DatError::NotFound(id))?.spot {
+            Some(spot) => Ok(kept.read(spot)?),
+            None => pair.base().read(id),
+        }
+    }
+
+    fn row(&self, id: DataId) -> Option<&Row> {
+        let i = self.rows.binary_search_by_key(&id.raw(), |r| r.id).ok()?;
+        Some(&self.rows[i])
+    }
+
     /// Keeps what the capture `id` has, for months over a pair whose file is of iteration `base`.
     ///
     /// # Errors
@@ -217,15 +238,6 @@ impl fmt::Debug for Kept<'_> {
 }
 
 impl Kept<'_> {
-    fn row(&self, id: DataId) -> Option<&Row> {
-        let i = self
-            .had
-            .rows
-            .binary_search_by_key(&id.raw(), |r| r.id)
-            .ok()?;
-        Some(&self.had.rows[i])
-    }
-
     fn entry_of(&self, row: &Row) -> BtEntry {
         let size = match row.spot {
             Some(spot) => spot.size,
@@ -249,14 +261,11 @@ impl WorldRecords for Kept<'_> {
     }
 
     fn entry(&self, id: DataId) -> Option<BtEntry> {
-        self.row(id).map(|r| self.entry_of(r))
+        self.had.row(id).map(|r| self.entry_of(r))
     }
 
     fn read(&self, id: DataId) -> Result<Vec<u8>, DatError> {
-        match self.row(id).ok_or(DatError::NotFound(id))?.spot {
-            Some(spot) => Ok(self.records.read(spot)?),
-            None => self.pair.file.base().read(id),
-        }
+        self.had.read_one(id, &self.pair.file, self.records)
     }
 
     /// None: a month's come from its pair.
@@ -275,7 +284,7 @@ impl Capture for Kept<'_> {
     }
 
     fn hash(&self, id: DataId) -> Result<Hash, DatError> {
-        let row = self.row(id).ok_or(DatError::NotFound(id))?;
+        let row = self.had.row(id).ok_or(DatError::NotFound(id))?;
         let known = match row.spot {
             Some(spot) => self.writer.hash(spot),
             None => self.pair.hash(id),

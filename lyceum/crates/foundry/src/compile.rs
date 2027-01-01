@@ -809,7 +809,15 @@ pub fn number(
             | Kind::Surface
             | Kind::Palette
             | Kind::PaletteSet
-            | Kind::Clothing => {
+            | Kind::Clothing
+            | Kind::Animation
+            | Kind::MotionTable
+            | Kind::CombatTable
+            | Kind::Wave
+            | Kind::SoundTable
+            | Kind::Emitter
+            | Kind::Script
+            | Kind::ScriptTable => {
                 let (lo, hi) = kind.span().unwrap_or((0, 0));
                 // The portal files' records only: a cell file's (a landblock's land, `0xXXYYFFFF`)
                 // shares these spans' numbers, and a finer or imported land stages one for every

@@ -65,6 +65,7 @@ use empyrean_world_db::closure::Dats;
 
 use dereth_artwork::own::Own;
 
+use super::borrow;
 use super::names::{self, Missing, Stop};
 use super::own;
 use super::stage::Stage;
@@ -266,6 +267,7 @@ fn host(
         own.check(&month.id).map_err(|e| e.to_string())?;
         own
     };
+    let month = &(month.clone()).borrowing(borrow::files(&own, &month.id));
     let needs = files::look(month, places, catalogue).map_err(|lacks| {
         let said = lacks.said.join("\n  ");
         let said = format!("{} can't be hosted yet:\n  {said}", month.id);
@@ -286,6 +288,7 @@ fn host(
     let language = ModernDat::Local.in_dir(&files.pair);
     let mut base = base.to_vec();
     base.extend(language.is_file().then_some(language));
+    base.extend(files.sets.clone());
 
     let made = Made::new(&o.out, month, hosted.as_ref())?;
     if !made.fresh {

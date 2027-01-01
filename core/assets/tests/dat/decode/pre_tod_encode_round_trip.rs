@@ -5,8 +5,10 @@
 //! Fixture: the February 2005 portal and cell files (`DERETH_TEST_PRETOD_DAT_DIR`); the end-of-retail
 //! files and the held captures (`DERETH_TEST_DAT_CAPTURES_DIR`) for animations and motion tables.
 
+use dereth_assets::audio::{SoundTable, Wave};
 use dereth_assets::effect_numbering::EffectNumbering;
-use dereth_assets::motion::GfxObjDegradeInfo;
+use dereth_assets::motion::{GfxObjDegradeInfo, PhysicsScript, PhysicsScriptTable};
+use dereth_assets::world::ParticleEmitterInfo;
 use dereth_assets::{
     Animation, CellLandblock, ClothingTable, Decode, EnvCell, Environment, GfxObj, HookData,
     LandblockInfo, MotionTable, RenderSurface, Setup, Surface,
@@ -176,6 +178,62 @@ fn every_held_captures_animations_and_motion_tables_encode_back_to_their_own_byt
         launch += usize::from(era == EraId::Launch);
     }
     assert!(launch > 0, "an October 1999 file is held");
+}
+
+/// Sounds and effects have had one layout in every month. A script table lists its effects in no
+/// order that means anything, so it writes back to the same rows and not to the same bytes.
+#[test]
+fn every_held_captures_sounds_and_effects_encode_back_to_their_own_bytes() {
+    fn of<T: Decode>(era: ContainerEra, id: DataId, b: &[u8]) -> T {
+        T::decode_payload_in(era, id, b).unwrap()
+    }
+    let mut files = 0;
+    for (capture, name, path) in dereth_dat::testing::dat_captures_or_fail() {
+        if name != "portal.dat" && name != "client_portal.dat" {
+            continue;
+        }
+        let file = DatFile::open(&path).unwrap();
+        let era = file.era();
+        let ids = |first: u32| -> Vec<DataId> {
+            let all = file.iter_ids();
+            all.filter(|id| id.raw() >> 24 == first).collect()
+        };
+        let read = |id| file.read(id).unwrap();
+        let counts = [
+            round_trip(&ids(0x0A), read, |id, b| {
+                let wave: Wave = of(era, id, b);
+                wave.encode(wave.payload(b).unwrap())
+            }),
+            round_trip(&ids(0x20), read, |id, b| {
+                of::<SoundTable>(era, id, b).encode()
+            }),
+            round_trip(&ids(0x32), read, |id, b| {
+                of::<ParticleEmitterInfo>(era, id, b).encode()
+            }),
+            round_trip(&ids(0x33), read, |id, b| {
+                of::<PhysicsScript>(era, id, b).encode()
+            }),
+        ];
+        let tables = ids(0x34);
+        for id in &tables {
+            let bytes = read(*id);
+            let table: PhysicsScriptTable = of(era, *id, &bytes);
+            let again = table.encode();
+            assert_eq!(again.len(), bytes.len(), "{capture} {id:?}");
+            assert_eq!(
+                of::<PhysicsScriptTable>(era, *id, &again),
+                table,
+                "{capture} {id:?}"
+            );
+        }
+        assert!(
+            counts.iter().all(|n| *n > 0) && !tables.is_empty(),
+            "{capture}"
+        );
+        println!("{capture}: {counts:?}, {} script tables", tables.len());
+        files += 1;
+    }
+    assert!(files > 0);
 }
 
 #[test]

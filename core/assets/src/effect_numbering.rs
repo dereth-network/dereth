@@ -52,6 +52,11 @@ impl EffectNumbering {
         earlier_scripts: false,
         earlier_sounds: false,
     };
+    /// The numbers from May 2006 to June 2012, when the scripts had moved and the sounds had not.
+    pub const BEFORE_JULY_2012: Self = Self {
+        earlier_scripts: false,
+        earlier_sounds: true,
+    };
     /// The `portal.dat` files' numbers.
     pub const EARLIER: Self = Self {
         earlier_scripts: true,

@@ -115,8 +115,14 @@ pub const GATES: &[Gate] = &[
     Gate {
         name: "dat",
         title: "Dat container + asset decode",
-        // The scenery layer's `dat` binary checks its records' range against the portal file.
-        crates: &["dereth-dat", "dereth-assets", "dereth-scenery"],
+        // The scenery layer's `dat` binary checks its records' range against the portal file, and the
+        // artwork's takes looks from the files of one era into those of another.
+        crates: &[
+            "dereth-dat",
+            "dereth-assets",
+            "dereth-artwork",
+            "dereth-scenery",
+        ],
         harnesses: &[],
     },
     Gate {
@@ -396,6 +402,7 @@ fn tier_features(krate: &str) -> &'static [&'static str] {
         | "lyceum-foundry"
         | "lyceum-stage"
         | "lyceum-window"
+        | "dereth-artwork"
         | "dereth-assets"
         | "dereth-scenery"
         | "dereth-audio"

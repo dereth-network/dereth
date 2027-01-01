@@ -4,7 +4,7 @@
 //! A month's files are made when somebody works in it ([`Months::want`]), from the captures on this
 //! computer. What isn't on it is only ever got when a person says so ([`Months::get`]).
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock, Weak};
@@ -14,10 +14,12 @@ use dereth_artwork::own::Own as Brings;
 use dereth_dat::{holds_classic_dats, holds_modern_dats, PairIterations};
 use dereth_datfetch::files::{capture_file, data_folders, image_held, End, Net, Place, Run, DEPTH};
 use dereth_datfetch::{CaptureSource, Catalogue, Fetch, Stage};
+use dereth_pack::borrowed::Source;
 use dereth_pack::land::WorldLand;
 use dereth_primitives::asset::ContainerEra;
 use dereth_restore::recipe::Recipe;
 
+use crate::borrowed::{self, Lender, Spot};
 use crate::brought::Brought;
 use crate::capture::{self, Had};
 use crate::index::{Changes, Index};
@@ -126,6 +128,8 @@ struct Shared {
     /// The image files at hand that pictures of the months are made from, by their SHA-256.
     images: HashMap<String, PathBuf>,
     captures: HashMap<String, CaptureSource>,
+    /// The iteration of the portal file of each whole set of data files, by the set's id.
+    sets: HashMap<String, u32>,
     wake: Box<dyn Fn() + Send + Sync>,
     now: Mutex<Now>,
     /// Told when a thread has nothing more to do.
@@ -159,6 +163,8 @@ struct Now {
     open: VecDeque<(usize, Arc<Month>)>,
     /// What the world brings of its own: a month for each of its updates.
     brings: Arc<Brings>,
+    /// The files it borrows from, in any month.
+    lends: BTreeSet<Source>,
     /// Months shown with it.
     over: VecDeque<Over>,
     makes: bool,
@@ -227,6 +233,9 @@ impl Months {
             None => Makes::read(layer, &places.base),
         };
         let makes: Vec<Result<Makes, String>> = layers.iter().map(makes).collect();
+        let sets = catalogue.sets.iter();
+        let sets = sets.filter_map(|s| Some((s.id.clone(), s.iterations.portal?)));
+        let sets: HashMap<String, u32> = sets.collect();
         let captures = catalogue.captures.into_iter();
         let captures: HashMap<_, _> = captures.map(|c| (c.id.clone(), c)).collect();
         let mut now = Now::default();
@@ -290,6 +299,7 @@ impl Months {
             images,
             pairs: RwLock::default(),
             captures,
+            sets,
             wake: Box::new(wake),
             now: Mutex::new(now),
             rests: Condvar::new(),
@@ -371,6 +381,13 @@ impl Months {
             return;
         }
         let mut now = self.0.hold();
+        // Who asked for a month that has all it lacked didn't ask for what it lacks from now on.
+        let has_all = |now: &Now, at: usize| {
+            self.0.is_own(now, at) && self.0.lacks_borrowed(now, at).is_empty()
+        };
+        let asked = now.asked.iter().map(|a| a.at);
+        let done: Vec<usize> = asked.filter(|at| has_all(&now, *at)).collect();
+        now.asked.retain(|a| !done.contains(&a.at));
         let updates: Vec<&str> = brings.updates().collect();
         let digest = |at: usize| brings.digest(updates.get(at)?);
         let digests: HashMap<usize, Option<String>> =
@@ -380,6 +397,9 @@ impl Months {
         let mut index = Index::clone(&now.index);
         index.bring(brings.numbered());
         now.index = Arc::new(index);
+        now.lends = updates
+            .last()
+            .map_or_else(BTreeSet::new, |u| borrowed::sources(&brings, u));
         now.brings = Arc::new(brings);
         drop(now);
         (self.0.wake)();
@@ -396,6 +416,20 @@ impl Months {
         let mut over = now.over.iter();
         let it = over.find(|o| o.at == at && o.whose == whose && Arc::ptr_eq(&o.month, &month));
         Ok(it.map(|o| Arc::clone(&o.brought)))
+    }
+
+    /// What reads the records that `own` borrows from other months up to `update`, from the files
+    /// that are here now.
+    #[must_use]
+    pub fn lender(&self, own: &Brings, update: &str) -> Lender {
+        self.0.lender(own, update).0
+    }
+
+    /// How it is with the files that what the month at `at` borrows from another is read from;
+    /// nothing when they are all here, or it borrows nothing. [`Self::get`] gets them too.
+    #[must_use]
+    pub fn borrowed(&self, at: usize) -> Option<State> {
+        self.0.borrowed(&self.0.hold(), at)
     }
 
     /// Makes the files of these months, the first first, as far as what is on this computer goes.
@@ -418,7 +452,10 @@ impl Months {
         self.0.look_for_captures();
         let mut now = self.0.hold();
         now.failed.remove(&at);
-        let lacked = self.0.lacks(&now, at);
+        let mut lacked = self.0.lacks(&now, at);
+        lacked.extend(self.0.lacks_borrowed(&now, at));
+        lacked.sort_unstable();
+        lacked.dedup();
         now.asked.retain(|a| a.at != at);
         now.asked.push(Asked { at, lacked });
         drop(now);
@@ -447,13 +484,14 @@ impl Months {
         self.0.places.net.is_some()
     }
 
-    /// How many months were made here, and base pairs found, and how often what the world brings was
-    /// given: another number, and the nearest may be another.
+    /// How many months were made here, and base pairs found, and files that the world borrows from,
+    /// and how often what it brings was given: another number, and the nearest may be another.
     #[must_use]
     pub fn made(&self) -> usize {
         let own = usize::from(self.0.own.as_ref().is_some_and(|o| o.pair().is_some()));
         let now = self.0.hold();
-        now.kept.len() + self.0.pairs().len() + own + now.index.version().1
+        let lent = now.lends.iter().filter(|s| self.0.spot(&now, s).is_some());
+        now.kept.len() + self.0.pairs().len() + own + lent.count() + now.index.version().1
     }
 
     /// What each month changed in the files, as far as it is known now.
@@ -627,6 +665,7 @@ impl Shared {
         let mut can = (0..self.makes.len()).filter(|at| self.makes[*at].is_ok());
         let now = self.hold();
         can.any(|at| self.pair_of(at).is_none() || !self.lacks(&now, at).is_empty())
+            || now.lends.iter().any(|s| self.spot(&now, s).is_none())
     }
 
     /// Looks for more every few seconds, as long as a month waits for them.
@@ -689,6 +728,109 @@ impl Shared {
         .collect()
     }
 
+    /// Where the file `source` of another month is on this computer.
+    fn spot(&self, now: &Now, source: &Source) -> Option<Spot> {
+        let pairs = self.pairs();
+        let over = |base: u32| pairs.iter().find(|p| p.iterations.portal == base).cloned();
+        match source {
+            Source::Set(id) => over(*self.sets.get(id)?).map(Spot::Pair),
+            Source::Capture(id) => {
+                let bases = now.read.iter().filter(|r| r.0 == *id);
+                let kept = bases.filter_map(|r| over(r.1)).next();
+                // A file that was got is gone once it is kept.
+                let file = || now.hand.get(id).cloned().map(Spot::File);
+                kept.map(Spot::Kept).or_else(file)
+            }
+        }
+    }
+
+    /// The files that what the month at `at` borrows is read from, and where those are.
+    fn lent(&self, now: &Now, at: usize) -> Vec<(Source, Option<Spot>)> {
+        let Some(update) = now
+            .brings
+            .updates()
+            .nth(at)
+            .filter(|_| !now.lends.is_empty())
+        else {
+            return Vec::new();
+        };
+        let all = borrowed::sources(&now.brings, update).into_iter();
+        all.map(|s| (s.clone(), self.spot(now, &s))).collect()
+    }
+
+    /// What reads what `own` borrows up to `update`, and the files of it that aren't here.
+    fn lender(&self, own: &Brings, update: &str) -> (Lender, BTreeSet<Source>) {
+        let now = self.hold();
+        let (mut here, mut gone) = (BTreeMap::new(), BTreeSet::new());
+        for source in borrowed::sources(own, update) {
+            match self.spot(&now, &source) {
+                Some(spot) => drop(here.insert(source, spot)),
+                None => drop(gone.insert(source)),
+            }
+        }
+        (Lender::new(self.places.store.clone(), here), gone)
+    }
+
+    /// The captures among them that aren't here and can be got.
+    fn lacks_borrowed(&self, now: &Now, at: usize) -> Vec<String> {
+        let gone = self
+            .lent(now, at)
+            .into_iter()
+            .filter(|(_, spot)| spot.is_none());
+        let ids = gone.filter_map(|(source, _)| match source {
+            Source::Capture(id) => Some(id),
+            Source::Set(_) => None,
+        });
+        ids.filter(|id| self.captures.contains_key(id)).collect()
+    }
+
+    fn borrowed(&self, now: &Now, at: usize) -> Option<State> {
+        let mut gone = self.lent(now, at);
+        gone.retain(|(_, spot)| spot.is_none());
+        let first = gone.first()?;
+        if let Some(why) = now.failed.get(&at) {
+            return Some(State::Failed(why.clone()));
+        }
+        let lacks = self.lacks_borrowed(now, at);
+        if lacks.len() < gone.len() {
+            let other = gone
+                .iter()
+                .find(|(s, _)| !lacks.iter().any(|l| l == s.id()));
+            let id = other.unwrap_or(first).0.id();
+            return Some(State::Never(format!("{id} isn't on this computer")));
+        }
+        Some(self.getting(now, at, &lacks))
+    }
+
+    /// How it is with the captures `lacks`, which the month at `at` lacks: they have to be got, or
+    /// are being got.
+    fn getting(&self, now: &Now, at: usize, lacks: &[String]) -> State {
+        let size = |id: &str| {
+            self.captures
+                .get(id)
+                .map_or(0, CaptureSource::download_bytes)
+        };
+        let part = |id: &str| match &now.getting {
+            Some((it, done)) if it == id => *done,
+            _ => now.parts.get(id).copied().unwrap_or(0).min(size(id)),
+        };
+        if let Some(asked) = now.asked.iter().find(|a| a.at == at) {
+            let got = |id: &String| {
+                if lacks.contains(id) {
+                    part(id)
+                } else {
+                    size(id)
+                }
+            };
+            return State::Getting {
+                done: asked.lacked.iter().map(got).sum(),
+                of: asked.lacked.iter().map(|id| size(id)).sum(),
+            };
+        }
+        let bytes = lacks.iter().map(|id| size(id) - part(id)).sum();
+        State::Needs { bytes }
+    }
+
     fn state(&self, now: &Now, at: usize) -> State {
         let makes = match self.makes.get(at) {
             None => return State::Never("this month doesn't exist".to_owned()),
@@ -716,37 +858,12 @@ impl Shared {
         if let Some(why) = now.failed.get(&at) {
             return State::Failed(why.clone());
         }
-        let size = |id: &str| {
-            self.captures
-                .get(id)
-                .map_or(0, CaptureSource::download_bytes)
-        };
-        let part = |id: &str| match &now.getting {
-            Some((it, done)) if it == id => *done,
-            _ => now.parts.get(id).copied().unwrap_or(0).min(size(id)),
-        };
         let lacks = self.lacks(now, at);
         if let Some(id) = lacks.iter().find(|id| !self.captures.contains_key(*id)) {
             return State::Never(format!("there's no known download for {id}"));
         }
-        if let Some(asked) = now.asked.iter().find(|a| a.at == at) {
-            if !lacks.is_empty() {
-                let got = |id: &String| {
-                    if lacks.contains(id) {
-                        part(id)
-                    } else {
-                        size(id)
-                    }
-                };
-                return State::Getting {
-                    done: asked.lacked.iter().map(got).sum(),
-                    of: asked.lacked.iter().map(|id| size(id)).sum(),
-                };
-            }
-        }
         if !lacks.is_empty() {
-            let bytes = lacks.iter().map(|id| size(id) - part(id)).sum();
-            return State::Needs { bytes };
+            return self.getting(now, at, &lacks);
         }
         let laid = self.laid(at);
         let read =
@@ -802,6 +919,14 @@ impl Shared {
             return (month, Arc::default());
         };
         let known = |now: &mut Now| {
+            // What it was made without may have come since.
+            let gone = |now: &Now, o: &Over| {
+                let mut lacks = o.brought.lacks.iter();
+                lacks.all(|s| self.spot(now, s).is_none())
+            };
+            let stays: Vec<bool> = now.over.iter().map(|o| gone(now, o)).collect();
+            let mut stays = stays.into_iter();
+            now.over.retain(|_| stays.next().unwrap_or(true));
             let same =
                 |o: &Over| o.at == at && o.whose == whose && Arc::ptr_eq(&o.pair, month.pair());
             let i = now.over.iter().position(same)?;
@@ -812,7 +937,8 @@ impl Shared {
         if let Some(it) = known(&mut self.hold()) {
             return it;
         }
-        let brought = Arc::new(Brought::of(&brings, update, &month));
+        let (lender, gone) = self.lender(&brings, update);
+        let brought = Arc::new(Brought::of(&brings, update, &month, (&lender, gone)));
         let made = Arc::new(month.with(Arc::clone(&brought)));
         let digest = brings.digest(update).unwrap_or_default();
         let mut now = self.hold();
@@ -1055,7 +1181,8 @@ impl Shared {
 
     /// The next capture that somebody asked for and that isn't here.
     fn next(&self, now: &Now) -> Option<CaptureSource> {
-        let ids = now.asked.iter().flat_map(|a| self.lacks(now, a.at));
+        let of = |at: usize| [self.lacks(now, at), self.lacks_borrowed(now, at)].concat();
+        let ids = now.asked.iter().flat_map(|a| of(a.at));
         ids.filter_map(|id| self.captures.get(&id)).next().cloned()
     }
 

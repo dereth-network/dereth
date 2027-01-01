@@ -17,11 +17,15 @@
 //! Ids are per world: one world's lockfile says nothing about another's. A symbol keeps its id as
 //! long as the lockfile holds it, and the lockfile keeps a symbol no source uses any more, so an id
 //! is never handed to something else in the same world.
+//!
+//! In a game whose worlds can borrow from another month's files, it says too which files those are
+//! ([`crate::borrowed`]).
 
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 use std::path::Path;
 
+use crate::borrowed::{Borrowed, BORROWED};
 use crate::dialect::Dialect;
 use crate::error::{Error, Loc};
 use crate::store::{DiskStore, SourceStore};
@@ -30,12 +34,15 @@ use crate::symbol::SymbolKind;
 /// The ids of a world's symbols, by kind.
 pub struct Lock<D: Dialect> {
     ids: BTreeMap<D::Kind, BTreeMap<String, u32>>,
+    /// Where what the world borrows is, by what it is called.
+    borrowed: BTreeMap<String, Borrowed>,
 }
 
 impl<D: Dialect> Default for Lock<D> {
     fn default() -> Self {
         Self {
             ids: BTreeMap::new(),
+            borrowed: BTreeMap::new(),
         }
     }
 }
@@ -44,13 +51,14 @@ impl<D: Dialect> Clone for Lock<D> {
     fn clone(&self) -> Self {
         Self {
             ids: self.ids.clone(),
+            borrowed: self.borrowed.clone(),
         }
     }
 }
 
 impl<D: Dialect> PartialEq for Lock<D> {
     fn eq(&self, other: &Self) -> bool {
-        self.ids == other.ids
+        self.ids == other.ids && self.borrowed == other.borrowed
     }
 }
 
@@ -58,7 +66,10 @@ impl<D: Dialect> Eq for Lock<D> {}
 
 impl<D: Dialect> fmt::Debug for Lock<D> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Lock").field("ids", &self.ids).finish()
+        f.debug_struct("Lock")
+            .field("ids", &self.ids)
+            .field("borrowed", &self.borrowed)
+            .finish()
     }
 }
 
@@ -92,6 +103,16 @@ impl<D: Dialect> Lock<D> {
         let at = Loc::new(path, 0);
         let mut lock = Self::default();
         for (kind, symbols) in table {
+            if D::BORROWS && kind == BORROWED {
+                let toml::Value::Table(all) = symbols else {
+                    return Err(Error::source(&at, format!("[{kind}] is a table")));
+                };
+                for (name, value) in all {
+                    let its = Borrowed::read(path, &name, value)?;
+                    lock.borrowed.insert(name, its);
+                }
+                continue;
+            }
             let k = D::Kind::from_name(&kind)
                 .ok_or_else(|| Error::source(&at, format!("[{kind}] is not a kind of symbol")))?;
             let toml::Value::Table(symbols) = symbols else {
@@ -130,6 +151,9 @@ impl<D: Dialect> Lock<D> {
                     let _ = writeln!(out, "{symbol:?} = {id}");
                 }
             }
+        }
+        for (name, its) in &self.borrowed {
+            its.write(name, &mut out);
         }
         out
     }
@@ -174,10 +198,26 @@ impl<D: Dialect> Lock<D> {
             .flat_map(|m| m.iter().map(|(s, id)| (s.as_str(), *id)))
     }
 
-    /// Whether the lockfile holds no id at all.
+    /// Where the borrowed thing `name` is.
+    #[must_use]
+    pub fn borrowed(&self, name: &str) -> Option<&Borrowed> {
+        self.borrowed.get(name)
+    }
+
+    /// Say that the borrowed thing `name` is where `its` says.
+    pub fn borrow_from(&mut self, name: &str, its: Borrowed) {
+        self.borrowed.insert(name.to_owned(), its);
+    }
+
+    /// Everything the world borrows, by what it is called.
+    pub fn all_borrowed(&self) -> impl Iterator<Item = (&str, &Borrowed)> + '_ {
+        self.borrowed.iter().map(|(name, its)| (name.as_str(), its))
+    }
+
+    /// Whether the lockfile holds no id at all, and says of nothing where it is borrowed from.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.ids.values().all(BTreeMap::is_empty)
+        self.ids.values().all(BTreeMap::is_empty) && self.borrowed.is_empty()
     }
 
     /// Whether any symbol of any kind holds `id` among the data-file kinds.

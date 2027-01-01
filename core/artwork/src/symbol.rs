@@ -47,6 +47,22 @@ pub enum Kind {
     /// A clothing table (`0x10`): what a piece of clothing puts on each body, and its color
     /// schemes.
     Clothing,
+    /// An animation (`0x03`).
+    Animation,
+    /// A motion table (`0x09`): what a body does for each command.
+    MotionTable,
+    /// A combat table (`0x30`): the attacks a body has.
+    CombatTable,
+    /// A wave (`0x0A`): one sound as it is played.
+    Wave,
+    /// A sound table (`0x20`): the waves a body has for each kind of sound.
+    SoundTable,
+    /// A particle emitter (`0x32`).
+    Emitter,
+    /// A script (`0x33`): the steps of one effect.
+    Script,
+    /// A script table (`0x34`): the scripts a body has for each kind of effect.
+    ScriptTable,
     /// A weenie class id, numbered in the server's content.
     Wcid,
     /// A placed instance's id, `0x7XXYYnnn` in its landblock.
@@ -60,7 +76,7 @@ pub enum Kind {
 
 impl Kind {
     /// Every kind, in the order the lockfile lists them.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 22] = [
         Self::GfxObj,
         Self::Setup,
         Self::Environment,
@@ -71,6 +87,14 @@ impl Kind {
         Self::Palette,
         Self::PaletteSet,
         Self::Clothing,
+        Self::Animation,
+        Self::MotionTable,
+        Self::CombatTable,
+        Self::Wave,
+        Self::SoundTable,
+        Self::Emitter,
+        Self::Script,
+        Self::ScriptTable,
         Self::Wcid,
         Self::Guid,
         Self::Cell,
@@ -91,6 +115,14 @@ impl Kind {
             Self::Palette => "palette",
             Self::PaletteSet => "palette-set",
             Self::Clothing => "clothing",
+            Self::Animation => "animation",
+            Self::MotionTable => "motion-table",
+            Self::CombatTable => "combat-table",
+            Self::Wave => "wave",
+            Self::SoundTable => "sound-table",
+            Self::Emitter => "emitter",
+            Self::Script => "script",
+            Self::ScriptTable => "script-table",
             Self::Wcid => "wcid",
             Self::Guid => "guid",
             Self::Cell => "cell",
@@ -120,6 +152,14 @@ impl Kind {
             Self::Palette => 0x04,
             Self::PaletteSet => 0x0F,
             Self::Clothing => 0x10,
+            Self::Animation => 0x03,
+            Self::MotionTable => 0x09,
+            Self::CombatTable => 0x30,
+            Self::Wave => 0x0A,
+            Self::SoundTable => 0x20,
+            Self::Emitter => 0x32,
+            Self::Script => 0x33,
+            Self::ScriptTable => 0x34,
             Self::Environment => 0x0D,
             Self::Degrade => 0x11,
             Self::Wcid | Self::Guid | Self::Cell | Self::Treasure => return None,

@@ -12,7 +12,9 @@
 
 use std::path::{Path, PathBuf};
 
-use dereth_artwork::own::{self, Own, LOCK};
+use dereth_artwork::borrow::summary;
+use dereth_artwork::make::Made;
+use dereth_artwork::own::{self, Own, Without, LOCK};
 use dereth_dat::overlay::OverlayDir;
 use dereth_dat::{decompose, ContainerEra, DatFile, ModernDat};
 use dereth_pack::error::{Error, Loc};
@@ -23,7 +25,8 @@ use empyrean_world_db::closure::Dats;
 use empyrean_world_db::layers::Folding;
 use empyrean_world_db::world::Ac1World;
 
-use super::restores::{self, Restored, Scratch};
+use super::borrow::{self, AtHand};
+use super::restores::{self, Scratch};
 
 /// What the updates written in the world `world` bring, with what isn't saved yet, in the folder
 /// `unsaved`, in place of what is.
@@ -113,7 +116,8 @@ pub(super) fn restore_portals(f: &mut Folding, own: &Own) {
 }
 
 /// Lay what `own` brings to the month of `layer` into `overlay`, which `restore` was built into
-/// from `dats` for the world `key`.
+/// from `dats` for the world `key`; `hand` has the files of what it borrows. What the month can't
+/// have of that is answered in words.
 ///
 /// # Errors
 /// What [`Own::make`] refuses, and files that don't read or write.
@@ -121,12 +125,12 @@ pub(super) fn lay(
     own: &Own,
     layer: &str,
     restore: &Restore,
-    dats: &Dats,
+    (dats, hand): (&Dats, &AtHand<'_>),
     overlay: &Path,
     key: &str,
-) -> Result<(), String> {
+) -> Result<Vec<String>, String> {
     if own.is_empty(layer) {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let base = restore
         .files
@@ -151,12 +155,12 @@ pub(super) fn lay(
         },
         |l| l.manifest().base_name.clone(),
     );
-    let made = {
+    let (made, without) = {
         let month = match layer_over {
             Some(l) => file.layered(std::sync::Arc::new(l)),
             None => file.base(),
         };
-        make(own, layer, &month)?
+        make(own, layer, &month, hand)?
     };
     let written = (|| {
         let mut w = dir
@@ -169,7 +173,8 @@ pub(super) fn lay(
         w.add_iteration(revision, 0).map_err(|e| e.to_string())?;
         w.flush(0).map_err(|e| e.to_string())
     })();
-    written.map_err(|e: String| format!("{}: {e}", overlay.display()))
+    written.map_err(|e: String| format!("{}: {e}", overlay.display()))?;
+    Ok(summary(&without))
 }
 
 /// The era whose layout the records of `month` have: how they are written follows from the files,
@@ -185,9 +190,16 @@ fn make(
     own: &Own,
     layer: &str,
     month: &DatFile,
-) -> Result<Vec<dereth_artwork::make::Made>, String> {
-    own.make(layer, era_of(month), &|id| record(month, id))
-        .map_err(|e| e.to_string())
+    hand: &AtHand<'_>,
+) -> Result<(Vec<Made>, Vec<Without>), String> {
+    let below = |id| record(month, id);
+    let (made, wrong, without) = own.what_makes(layer, era_of(month), &below, &|file, id| {
+        hand.read(file, id)
+    });
+    match wrong.first() {
+        Some(e) => Err(e.to_string()),
+        None => Ok((made, without)),
+    }
 }
 
 fn record(month: &DatFile, id: DataId) -> Option<(Vec<u8>, u16)> {
@@ -197,7 +209,8 @@ fn record(month: &DatFile, id: DataId) -> Option<(Vec<u8>, u16)> {
 
 const USAGE: &str = "usage: empyrean-import world number --world <world.toml> [--dats <folder>]... [--captures <folder>]";
 
-/// `world number`: give every record the world brings that has no id one, in its `world.lock`.
+/// `world number`: give every record the world brings that has no id one, in its `world.lock`, and
+/// have that say which files what it borrows is in.
 pub(super) fn run_number(args: &[String]) -> Result<bool, String> {
     let (mut world, mut dats, mut captures) = (None, Vec::new(), None);
     let mut it = args.iter();
@@ -229,30 +242,67 @@ fn number(world: &Path, dats: &[PathBuf], captures: Option<&Path>) -> Result<Str
         kinds.map(|k| lock.of(k).count()).sum()
     };
     let last = own.last().map(str::to_owned);
-    match last {
-        Some(last) if own.needs_files(&last) => {
+    let looked_up = match &last {
+        Some(last) => borrow::pin(&mut own, world, last, dats, captures)?,
+        None => 0,
+    };
+    match &last {
+        Some(last) if own.needs_files(last) => {
             if dats.is_empty() {
                 return Err(
                     "a palette set in another color makes as many palettes as the set it is like has, so this needs the data files (--dats, --captures)"
                         .into(),
                 );
             }
-            let (_scratch, month) = month(world, &last, &own, dats, captures)?;
-            own.number(&last, era_of(&month), &|id| record(&month, id))
+            let (_scratch, month) = month(world, last, &own, dats, captures)?;
+            let files = Dats::scan(dats)?;
+            let capture = |id: &str| restores::capture_file(&captures?.join(id));
+            let hand = AtHand::new(&files, &capture);
+            let others = |file: &_, id| hand.read(file, id);
+            own.number(last, era_of(&month), &|id| record(&month, id), &others)
                 .map_err(|e| e.to_string())?;
         }
         _ => own.number_plain().map_err(|e| e.to_string())?,
     }
     let path = folder_of(world).join(LOCK);
     let new = count(&own.lock) - count(&before);
-    if new == 0 {
+    if new == 0 && looked_up == 0 {
         return Ok(format!("Every record has its id in {}.", path.display()));
     }
     own.lock
         .save(&DiskStore, &path)
         .map_err(|e| e.to_string())?;
     let ids = if new == 1 { "id" } else { "ids" };
-    Ok(format!("{new} new {ids} in {}.", path.display()))
+    let borrowed = match looked_up {
+        0 => String::new(),
+        1 => ", and the files of one borrowed thing".to_owned(),
+        n => format!(", and the files of {n} borrowed things"),
+    };
+    let mut said = format!("{new} new {ids}{borrowed} in {}.", path.display());
+    if let Some(last) = last.filter(|_| looked_up > 0) {
+        let without = without(world, &last, &own, dats, captures);
+        let lines = without.unwrap_or_else(|e| vec![format!("What these lack isn't known: {e}")]);
+        for line in lines {
+            said.push('\n');
+            said.push_str(&line);
+        }
+    }
+    Ok(said)
+}
+
+/// What the month of `layer` can't have of what the world borrows, for the person.
+fn without(
+    world: &Path,
+    layer: &str,
+    own: &Own,
+    dats: &[PathBuf],
+    captures: Option<&Path>,
+) -> Result<Vec<String>, String> {
+    let (_scratch, month) = month(world, layer, own, dats, captures)?;
+    let files = Dats::scan(dats)?;
+    let capture = |id: &str| restores::capture_file(&captures?.join(id));
+    let (_, without) = make(own, layer, &month, &AtHand::new(&files, &capture))?;
+    Ok(summary(&without))
 }
 
 /// The portal file of the month of `layer`, without what the world brings, and the folder it is
@@ -268,36 +318,11 @@ fn month(
     let mut f = empyrean_world_db::world::open_bare(world, layer)?;
     restore_portals(&mut f, own);
     let restores: Vec<_> = f.restores().into_iter().filter(|r| r.0 == layer).collect();
-    let base = restores
+    let (_, restore) = restores
         .first()
-        .and_then(|(_, r)| r.files.get("portal"))
-        .and_then(|p| dats.path("portal", p.base))
-        .ok_or_else(|| format!("{layer}: its portal file isn't among the data files given"))?;
+        .ok_or_else(|| format!("{layer}: its data files can't be built"))?;
     let scratch = Scratch::fresh();
-    let built = restores::build(
-        &restores,
-        &dereth_datfetch::Catalogue::built_in(),
-        Some(&dats),
-        Some(captures.unwrap_or(Path::new(""))),
-        &scratch.0,
-        &Own::default(),
-    );
-    let dir = match built.into_values().next() {
-        Some(Restored::Built { dir, .. }) => dir,
-        Some(Restored::NotChecked(why) | Restored::Wrong(why)) => {
-            return Err(format!("{layer}: {why}"))
-        }
-        None => return Err(format!("{layer}: its data files can't be built")),
-    };
-    let file = DatFile::open(base).map_err(|e| format!("{}: {e}", base.display()))?;
-    let over = OverlayDir::new(&dir)
-        .map_err(|e| e.to_string())?
-        .layer_over(ModernDat::Portal, &file, None)
-        .map_err(|e| e.to_string())?;
-    let file = match over {
-        Some(l) => file.layered(std::sync::Arc::new(l)),
-        None => file,
-    };
+    let file = restores::portal(layer, restore, &dats, captures, &scratch)?;
     Ok((scratch, file))
 }
 

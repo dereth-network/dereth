@@ -1097,6 +1097,7 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 }
 
+mod borrow;
 pub mod cutover;
 pub mod diff;
 pub mod digest;

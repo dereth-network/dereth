@@ -2,12 +2,15 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use dereth_artwork::borrow::{self, Found};
 use dereth_artwork::own::{Own, PackFiles, UpdateAt};
 use dereth_artwork::symbol::Kind;
+use dereth_pack::borrowed::Source;
+use dereth_primitives::asset::ContainerEra;
 use dereth_primitives::DataId;
-use lyceum_dats::{File, Whose};
+use lyceum_dats::{File, Places, State, Whose};
 
-use crate::toy::World;
+use crate::toy::{gray, World, GRAY};
 
 const PLAIN: &str = "[[surface]]\nname = \"plain\"\ntype = 1\ncolor = 0xFF804020\n";
 const PLAIN_AT: DataId = DataId(0x0800_22D3);
@@ -119,4 +122,145 @@ fn a_store_for_the_client_s_own_code_has_what_is_brought() {
     let month = months.own(2).unwrap().unwrap();
     let bytes = month.store().unwrap().read(PLAIN_AT).unwrap();
     assert_eq!(Some(bytes), month.read(File::Portal, PLAIN_AT));
+}
+
+const GRAY_AT: DataId = DataId(0x0400_3210);
+
+/// A world whose third month borrows the palette [`GRAY`], which is in the capture `from`.
+fn borrows(from: &str) -> Own {
+    let row = "[[borrowed]]\nname = \"gray\"\nfrom = \"elsewhere\"\nrecords = [0x04000010]\n";
+    let mut own = brings(row);
+    let open: Vec<_> = own.borrows("c").map(|(b, _)| b.item.clone()).collect();
+    let found = |id: DataId| {
+        let found = (id.raw() == GRAY).then(|| Found {
+            bytes: gray(),
+            era: ContainerEra::Classic,
+            source: Source::Capture(from.to_owned()),
+        });
+        Ok(found)
+    };
+    for b in &open {
+        let at = borrow::pin(b, &found).unwrap();
+        own.lock.borrow_from(&b.symbol, at);
+    }
+    own.lock.insert(Kind::Palette, "looks:gray", GRAY_AT.raw());
+    own
+}
+
+#[test]
+fn what_a_month_borrows_is_read_from_the_capture_it_is_in() {
+    let world = World::new("dats-borrowed");
+    let months = world.months(world.places());
+    months.want(&[1, 2]);
+    months.wait();
+    months.bring(borrows("portal-lent"));
+    let has = |at: usize| months.own(at).unwrap().unwrap().has(File::Portal, GRAY_AT);
+    assert_eq!((has(1), has(2)), (false, true));
+    assert_eq!(months.borrowed(2), None);
+    assert!(months.brought(2).unwrap().unwrap().wrong.is_empty());
+}
+
+#[test]
+fn what_is_tried_over_a_month_has_what_it_borrows_too() {
+    let world = World::new("dats-borrowed-tried");
+    let months = world.months(world.places());
+    months.want(&[2]);
+    months.wait();
+    let own = borrows("portal-lent");
+    let month = months.own(2).unwrap().unwrap();
+    assert!(!month.has(File::Portal, GRAY_AT));
+    let (tried, wrong) = month.bringing(&own, "c", &months.lender(&own, "c"));
+    assert!(wrong.is_empty(), "{wrong:?}");
+    assert!(tried.has(File::Portal, GRAY_AT));
+}
+
+#[test]
+fn a_capture_that_is_only_borrowed_from_is_got_when_it_is_asked_for() {
+    let world = World::new("dats-borrowed-got");
+    let months = world.months(world.places());
+    months.want(&[1, 2]);
+    months.wait();
+    drop(months);
+    // The months are kept, and the captures are gone.
+    world.lose_captures();
+    let host = world.host();
+    let months = world.months(Places {
+        captures: Vec::new(),
+        net: Some(Arc::clone(&host) as _),
+        ..world.places()
+    });
+    months.bring(borrows("portal-lent"));
+    let bytes = world.packed("portal-lent");
+    assert_eq!(months.state(2), State::Own, "its own files are here");
+    assert_eq!(months.borrowed(2), Some(State::Needs { bytes }));
+    assert_eq!(months.borrowed(1), None, "it borrows nothing yet");
+    let brought = months.brought(2).unwrap().unwrap();
+    assert!(brought.is_empty());
+    assert!(
+        brought.wrong[0].to_string().contains("portal-lent"),
+        "{}",
+        brought.wrong[0]
+    );
+    let made = months.made();
+    assert_eq!(host.asked(), 0, "nobody asked for it");
+
+    months.get(2);
+    months.wait();
+    assert_eq!(months.borrowed(2), None);
+    assert_ne!(months.made(), made, "who shows the month looks again");
+    let month = months.own(2).unwrap().unwrap();
+    let read = month.read(File::Portal, GRAY_AT).unwrap();
+    assert_eq!(read[8..], gray()[8..]);
+    drop((month, months));
+    // It is there for the next start.
+    let again = world.months(Places {
+        captures: Vec::new(),
+        ..world.places()
+    });
+    again.bring(borrows("portal-lent"));
+    assert_eq!(again.borrowed(2), None);
+}
+
+#[test]
+fn a_capture_that_was_read_for_a_month_is_borrowed_from_in_the_store() {
+    let world = World::new("dats-borrowed-kept");
+    let host = world.host();
+    let months = world.months(Places {
+        captures: Vec::new(),
+        net: Some(Arc::clone(&host) as _),
+        ..world.places()
+    });
+    months.get(2);
+    months.wait();
+    let asked = host.asked();
+    months.bring(borrows("portal-new"));
+    assert_eq!(months.borrowed(2), None);
+    assert!(months.own(2).unwrap().unwrap().has(File::Portal, GRAY_AT));
+    assert_eq!(host.asked(), asked, "it isn't got again");
+}
+
+#[test]
+fn what_is_borrowed_after_a_month_was_got_waits_until_a_person_asks_for_it() {
+    let world = World::new("dats-borrowed-later");
+    let host = world.host();
+    let months = world.months(Places {
+        captures: Vec::new(),
+        net: Some(Arc::clone(&host) as _),
+        ..world.places()
+    });
+    months.get(2);
+    months.wait();
+    assert_eq!(months.state(2), State::Own);
+    let asked = host.asked();
+    months.bring(borrows("portal-lent"));
+    let bytes = world.packed("portal-lent");
+    assert_eq!(months.borrowed(2), Some(State::Needs { bytes }));
+    // Something else is asked for, and only that is got.
+    months.want(&[0, 1, 2]);
+    months.wait();
+    assert_eq!(months.borrowed(2), Some(State::Needs { bytes }));
+    assert_eq!(host.asked(), asked);
+    months.get(2);
+    months.wait();
+    assert_eq!(months.borrowed(2), None);
 }

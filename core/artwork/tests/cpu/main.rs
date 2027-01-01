@@ -2,6 +2,7 @@
 //! Packs held in memory over a month's files made up by the test: which months have a record, what
 //! stands in place of what, the ids new ones get and keep, and what is refused.
 
+mod borrowed;
 mod dyes;
 mod worn;
 
@@ -9,6 +10,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use dereth_artwork::borrow::nowhere;
 use dereth_artwork::make::Made;
 use dereth_artwork::own::{number, Own, PackFiles, UpdateAt, WorldLock};
 use dereth_artwork::symbol::Kind;
@@ -83,12 +85,13 @@ fn world() -> Own {
 }
 
 fn numbered(mut own: Own) -> Own {
-    own.number("july", EraId::Infiltration, &below).unwrap();
+    own.number("july", EraId::Infiltration, &below, &nowhere)
+        .unwrap();
     own
 }
 
 fn made(own: &Own, update: &str) -> Result<BTreeMap<u32, Made>, Error> {
-    let all = own.make(update, EraId::Infiltration, &below)?;
+    let all = own.make(update, EraId::Infiltration, &below, &nowhere)?;
     Ok(all.into_iter().map(|m| (m.id.raw(), m)).collect())
 }
 
@@ -164,7 +167,9 @@ fn a_row_that_names_a_record_the_month_lacks_is_refused_with_its_id() {
     ] {
         let mut own = world();
         own.put("june", "looks", pack(row, &[])).unwrap();
-        let why = why(own.number("june", EraId::Infiltration, &below).unwrap_err());
+        let why = why(own
+            .number("june", EraId::Infiltration, &below, &nowhere)
+            .unwrap_err());
         assert!(why.contains("000812 is not in"), "{row}{why}");
         assert!(why.contains("looks.toml"), "{why}");
     }
@@ -322,7 +327,7 @@ fn a_row_nothing_can_be_made_of_leaves_the_others_and_is_said_once() {
     let mut own = world();
     own.put("june", "looks", pack(&rows, &[])).unwrap();
     own.number_plain().unwrap();
-    let (all, wrong) = own.what_makes("july", EraId::Infiltration, &below);
+    let (all, wrong, _) = own.what_makes("july", EraId::Infiltration, &below, &nowhere);
     let azure = own.lock.get(Kind::Palette, "looks:azure").unwrap();
     assert_eq!(all.iter().map(|m| m.id.raw()).collect::<Vec<_>>(), [azure]);
     let mut said: Vec<String> = wrong.iter().map(why).collect();

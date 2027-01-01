@@ -9,7 +9,7 @@ use dereth_primitives::DataId;
 use dereth_restore::recipe::{build, Recipe};
 use lyceum_dats::{File, Month, Places, State, Whose};
 
-use crate::toy::{all, Records, World, IMAGE, INFO, LAND, LAYERS, LAYOUT, OWN_PICTURE, ROOM};
+use crate::toy::{all, Records, World, GRAY, IMAGE, INFO, LAND, LAYERS, LAYOUT, OWN_PICTURE, ROOM};
 
 /// The month at `at` as the recipe's own builder makes it: an overlay over the pair, and nothing
 /// for a file the recipe doesn't name.
@@ -194,11 +194,11 @@ fn it_is_known_what_each_month_changed_once_it_and_the_one_before_are_here() {
     let first = index.month(0).unwrap();
     assert_eq!(ids(&first.of(File::Portal).new), [0x0100_0001, 0x0100_0002]);
     let second = index.month(1).unwrap();
-    assert_eq!(ids(&second.of(File::Portal).new), [0x0100_0009]);
+    assert_eq!(ids(&second.of(File::Portal).new), [0x0100_0009, GRAY]);
     assert!(second.of(File::Cell).new.is_empty());
     assert_eq!(ids(&second.of(File::Cell).changed), [ROOM + 1, LAND]);
     let fourth = index.month(3).unwrap();
-    assert_eq!(ids(&fourth.of(File::Portal).gone), [0x0100_0009]);
+    assert_eq!(ids(&fourth.of(File::Portal).gone), [0x0100_0009, GRAY]);
     // Where the layout changes, only landblocks can be told to have changed.
     let fifth = index.month(4).unwrap();
     assert!(fifth.anew && !fourth.anew);

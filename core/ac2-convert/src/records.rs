@@ -29,6 +29,10 @@ const KINDS: [u32; 11] = [
     0x01, 0x02, 0x03, 0x05, 0x06, 0x08, 0x0D, 0x11, 0x12, 0x32, 0x33,
 ];
 
+/// Those of them that a prop takes the land's next id for, and none of its own band: the emitters
+/// and the script of what it plays.
+const LANDS: [u32; 2] = [0x32, 0x33];
+
 impl Default for Ids {
     fn default() -> Self {
         Self {
@@ -42,13 +46,14 @@ impl Default for Ids {
 
 impl Ids {
     /// Ids for the props in a land's rooms: each kind the bands number, from its props band
-    /// ([`dereth_dat::bands::props`]). A prop's record of another kind (the emitters and script
-    /// of what it plays) takes the land's next ([`Ids::borrowing`]).
+    /// ([`dereth_dat::bands::props`]). A prop's record of another kind, and its emitters and
+    /// script, take the land's next ([`Ids::borrowing`]).
     #[must_use]
     pub fn props() -> Self {
         Self {
             next: KINDS
                 .iter()
+                .filter(|k| !LANDS.contains(k))
                 .filter_map(|&k| Some((k, dereth_dat::bands::props(k)?)))
                 .collect(),
         }

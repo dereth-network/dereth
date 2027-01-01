@@ -762,6 +762,52 @@ fn an_items_text_is_read_by_its_kinds_pattern_into_its_one_form() {
     assert_eq!(item_in_form(encounter, "encounter A9A0 2"), None);
 }
 
+#[test]
+fn a_lockfile_says_where_borrowed_things_are_only_in_a_game_that_borrows() {
+    /// [`Toy`] with worlds that borrow.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    struct Borrowing;
+    impl Dialect for Borrowing {
+        const GAME: &'static str = Toy::GAME;
+        const PRODUCT: &'static str = Toy::PRODUCT;
+        const BUILD_COMMAND: &'static str = Toy::BUILD_COMMAND;
+        const ITEM_FORMS: &'static str = Toy::ITEM_FORMS;
+        const BORROWS: bool = true;
+        type Kind = ToyKind;
+        type Era = ToyEra;
+        fn era(name: Option<&str>) -> Result<ToyEra, String> {
+            Toy::era(name)
+        }
+        fn item(kind: &str, args: &[&str]) -> Option<String> {
+            Toy::item(kind, args)
+        }
+    }
+    let path = Path::new("world.lock");
+    let sum = "ab".repeat(32);
+    let records: Vec<String> = (1..=9).map(|n| format!("0x0100000{n}")).collect();
+    let text = format!(
+        "[borrowed.\"looks:coat\"]\nfrom = \"june\"\nnamed = [0x01000001]\n\
+         commands = \"early\"\neffects = \"late\"\n\n\
+         [[borrowed.\"looks:coat\".file]]\ncapture = \"a\"\nsha256 = \"{sum}\"\nrecords = [{}]\n\n\
+         [[borrowed.\"looks:coat\".file]]\nset = \"b\"\nsha256 = \"{sum}\"\nrecords = [0x02000001]\n",
+        records.join(", ")
+    );
+    let lock = Lock::<Borrowing>::parse(path, &text).unwrap();
+    let coat = lock.borrowed("looks:coat").unwrap();
+    assert_eq!(coat.records().count(), 10);
+    let words = (coat.commands.as_deref(), coat.effects.as_deref());
+    assert_eq!(words, (Some("early"), Some("late")));
+    assert!(!lock.is_empty());
+    assert_eq!(Lock::parse(path, &lock.render()).unwrap(), lock);
+
+    let twice = text.replace("0x02000001", "0x01000001");
+    let e = Lock::<Borrowing>::parse(path, &twice)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("is read from two files"), "{e}");
+    assert!(Lock::<Toy>::parse(path, &text).is_err());
+}
+
 /// A world may be a stranger's, and is told on any system what would lead out on one.
 #[test]
 fn a_path_that_leads_out_of_its_folder_is_told_from_its_text() {

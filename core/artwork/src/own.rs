@@ -11,7 +11,8 @@
 //! `<folder>/<update>/<pack>/records/*.toml` and `art/`, with the whole `world.lock` in the folder.
 //!
 //! An id is taken from the band of a world's own records, never from the months' files, so it is no
-//! id of any month of the game. The one of a detail record follows from its model's: files from
+//! id of any month of the game. What a world borrows from another month ([`crate::borrow`]) has such
+//! ids too, and the lockfile says which files it is read from. The one of a detail record follows from its model's: files from
 //! before Throne of Destiny reach it so, and one rule for every month keeps two from meeting.
 
 use std::borrow::Cow;
@@ -23,6 +24,7 @@ use std::sync::Arc;
 
 use dereth_dat::ContainerEra;
 use dereth_gltf::Resources;
+use dereth_pack::borrowed::Borrowed;
 use dereth_pack::error::{Error, Loc};
 use dereth_pack::lineage::Lineage;
 use dereth_pack::provenance::Rows;
@@ -33,6 +35,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use toml::Spanned;
 
+use crate::borrow::{self, Borrow, LeftOut, Others};
 use crate::dyes::Dyes;
 use crate::make::{self, Made, Over};
 use crate::records::{self, Located, NewRecord, RecordRef, Target};
@@ -51,6 +54,7 @@ impl Dialect for Months {
     const BUILD_COMMAND: &'static str = "Lyceum or empyrean-import world number";
     const ITEM_FORMS: &'static str = "record <id>";
     const NAMES_LINEAGE: bool = true;
+    const BORROWS: bool = true;
     type Kind = Kind;
     type Era = EraId;
 
@@ -206,7 +210,7 @@ impl PackFiles {
                 was.map_or_else(|| Part::read(self, name, path, text).map(Arc::new), Ok)
             });
             match part {
-                Ok(part) if part.records.is_empty() => {}
+                Ok(part) if part.records.is_empty() && part.borrows.is_empty() => {}
                 Ok(part) => out.push(part),
                 Err(e) => wrong.push(e),
             }
@@ -251,6 +255,8 @@ struct File {
     palette_set: Vec<Spanned<records::PaletteSetRow>>,
     #[serde(default)]
     clothing: Vec<Spanned<records::ClothingRow>>,
+    #[serde(default)]
+    borrowed: Vec<Spanned<borrow::BorrowedRow>>,
     #[serde(default, rename = "ac2-kit")]
     ac2_kit: Vec<Spanned<IgnoredAny>>,
     #[serde(default)]
@@ -300,7 +306,23 @@ impl File {
     }
 
     fn is_empty(&self) -> bool {
-        self.rows().is_empty()
+        self.rows().is_empty() && self.borrowed.is_empty()
+    }
+
+    /// What its rows borrow, for the pack `pack`; `path` and `text` are its own.
+    fn borrows(
+        &self,
+        pack: &str,
+        (path, text): (&Path, &str),
+        rows: &mut Rows,
+    ) -> Result<Vec<Located<Borrow>>, Error> {
+        let all = self.borrowed.iter().map(|row| {
+            let at = Loc::at(path, text, row.span().start);
+            rows.note(&at, row.get_ref().prov.as_ref());
+            let item = row.get_ref().read(&at, pack)?;
+            Ok(Located { at, item })
+        });
+        all.collect()
     }
 }
 
@@ -320,6 +342,7 @@ struct Part {
     /// The files they were read from: itself, and the scenes it names.
     from: BTreeSet<String>,
     records: Vec<Located<NewRecord>>,
+    borrows: Vec<Located<Borrow>>,
 }
 
 /// A pack's files, and which of them were read.
@@ -347,18 +370,16 @@ impl Part {
             files,
             read: RefCell::new(within(&files.dir, &path).into_iter().collect()),
         };
-        let mut rows = records::read(
-            &file.rows(),
-            name,
-            (&files.dir, &noted),
-            (&path, text),
-            &mut Rows::default(),
-        )?;
+        let notes = &mut Rows::default();
+        let (folder, its) = ((&*files.dir, &noted as &dyn Resources), (&*path, text));
+        let mut rows = records::read(&file.rows(), name, folder, its, notes)?;
+        let borrows = file.borrows(name, its, notes)?;
         rows.sort_by_key(|(start, _)| *start);
         Ok(Self {
             file: path,
             from: noted.read.into_inner(),
             records: rows.into_iter().map(|(_, r)| r).collect(),
+            borrows,
         })
     }
 }
@@ -366,6 +387,10 @@ impl Part {
 impl Pack {
     fn records(&self) -> impl Iterator<Item = &Located<NewRecord>> {
         self.parts.iter().flat_map(|p| &p.records)
+    }
+
+    fn borrows(&self) -> impl Iterator<Item = &Located<Borrow>> {
+        self.parts.iter().flat_map(|p| &p.borrows)
     }
 
     /// What it has of the file `path`, when the pack `now` has the same in all it was read from.
@@ -384,6 +409,12 @@ struct Update {
 }
 
 impl Update {
+    /// What its packs borrow, but for the rows `left_out`.
+    fn borrows<'a>(&'a self, left_out: &'a [Loc]) -> impl Iterator<Item = &'a Located<Borrow>> {
+        let all = self.packs.iter().flat_map(|p| p.borrows());
+        all.filter(|b| !left_out.contains(&b.at))
+    }
+
     /// The new records of its packs, with where each is described; `defined` are those of the
     /// updates before.
     ///
@@ -396,6 +427,16 @@ impl Update {
     ) -> Result<BTreeMap<(Kind, String), Loc>, Error> {
         let mut new = BTreeMap::new();
         let mut replaced: BTreeMap<u32, &Loc> = BTreeMap::new();
+        for b in self.borrows(left_out) {
+            for (kind, sym) in b.item.names() {
+                let key = (kind, sym.to_owned());
+                let was = defined.get(&key).cloned();
+                if let Some(first) = was.or_else(|| new.insert(key, b.at.clone())) {
+                    let why = format!("{kind} {sym} is made at {first} already");
+                    return Err(Error::source(&b.at, why));
+                }
+            }
+        }
         let rows = self.packs.iter().flat_map(|p| p.records());
         for r in rows.filter(|r| !left_out.contains(&r.at)) {
             let twice = |what: String, first: &Loc| {
@@ -453,6 +494,27 @@ impl Resources for Several<'_> {
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
         self.of(path)?.canonicalize(path)
     }
+}
+
+/// Where the lockfile says `b` is.
+///
+/// # Errors
+/// That it says nothing of it, or where something the row said before is.
+fn pinned<'a>(lock: &'a WorldLock, b: &Located<Borrow>) -> Result<&'a Borrowed, Error> {
+    let at = lock.borrowed(&b.item.symbol);
+    at.filter(|p| b.item.is_at(p)).ok_or_else(|| {
+        let why = format!("{LOCK} doesn't say yet which files {} is in", b.item.symbol);
+        Error::source(&b.at, why)
+    })
+}
+
+/// Something a world borrows, and what of it the month can't have.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Without {
+    /// Its row.
+    pub at: Loc,
+    pub symbol: String,
+    pub left_out: LeftOut,
 }
 
 /// The ids of new records.
@@ -674,8 +736,32 @@ impl Own {
                     out.entry(id).or_insert(at);
                 }
             }
+            for (kind, sym) in self.borrowed_symbols(u) {
+                if let Some(id) = self.lock.get(kind, &sym) {
+                    out.entry(id).or_insert(at);
+                }
+            }
         }
         out
+    }
+
+    /// The symbols of what the update `u` borrows, as far as the lockfile says where that is.
+    fn borrowed_symbols(&self, u: &Update) -> BTreeSet<(Kind, String)> {
+        let at = |b: &Located<Borrow>| {
+            Some(borrow::symbols(&b.item.symbol, pinned(&self.lock, b).ok()?))
+        };
+        u.borrows(&[]).filter_map(at).flatten().collect()
+    }
+
+    /// What the updates up to `update` borrow, with its row, and where the lockfile says it is:
+    /// nothing where it doesn't say, or the row has changed since. What has nothing is to be looked
+    /// up ([`borrow::pin`]) and put in [`Self::lock`] before anything is numbered or made.
+    pub fn borrows(
+        &self,
+        update: &str,
+    ) -> impl Iterator<Item = (&Located<Borrow>, Option<&Borrowed>)> + '_ {
+        let all = self.through(update).iter().flat_map(|u| u.borrows(&[]));
+        all.map(|b| (b, pinned(&self.lock, b).ok()))
     }
 
     /// The updates it was read for, in order, those that bring nothing too.
@@ -705,7 +791,8 @@ impl Own {
     pub fn check(&self, update: &str) -> Result<(), Error> {
         let mut defined = BTreeMap::new();
         for u in self.through(update) {
-            let new = u.defines(&defined, &[])?;
+            let mut new = u.defines(&defined, &[])?;
+            new.extend(carried(u, &self.lock, &[])?);
             Ids::Given(&self.lock).see(&new)?;
             defined.extend(new);
         }
@@ -747,25 +834,36 @@ impl Own {
     }
 
     /// The records of the month of `update`, over the month's files: `below` is a record of those,
-    /// in the layout of `era`. A later update's stands in place of an earlier one's.
+    /// in the layout of `era`, and `others` one of another month's, for what the world borrows. A
+    /// later update's stands in place of an earlier one's.
     ///
     /// # Errors
     /// A new record without an id, a row that names a record neither the files nor an update has, a
     /// picture that can't be read, two packs of one update that make the same record, and a record
     /// the era's files can't hold.
-    pub fn make(&self, update: &str, era: EraId, below: Below<'_>) -> Result<Vec<Made>, Error> {
-        self.build(update, era, below, &mut Ids::Given(&self.lock), &[])
+    pub fn make(
+        &self,
+        update: &str,
+        era: EraId,
+        below: Below<'_>,
+        others: Others<'_>,
+    ) -> Result<Vec<Made>, Error> {
+        let from = (era, below, others);
+        let (made, _) = self.build(update, from, &mut Ids::Given(&self.lock), &[])?;
+        Ok(made)
     }
 
-    /// [`Self::make`] as far as it goes, which is none of it with very many that are wrong: a row nothing can be made of is left out and said, with
-    /// those that name what it makes left out too.
+    /// [`Self::make`] as far as it goes, which is none of it with very many that are wrong: a row
+    /// nothing can be made of is left out and said, with those that name what it makes left out
+    /// too. The last is what the month can't have of what the world borrows.
     #[must_use]
     pub fn what_makes(
         &self,
         update: &str,
         era: EraId,
         below: Below<'_>,
-    ) -> (Vec<Made>, Vec<Error>) {
+        others: Others<'_>,
+    ) -> (Vec<Made>, Vec<Error>, Vec<Without>) {
         let rows = || {
             let updates = self.through(update).iter();
             updates.flat_map(|u| &u.packs).flat_map(|p| p.records())
@@ -773,10 +871,19 @@ impl Own {
         let (mut left_out, mut wrong): (Vec<Loc>, Vec<Error>) = (Vec::new(), Vec::new());
         loop {
             let ids = &mut Ids::Given(&self.lock);
-            let e = match self.build(update, era, below, ids, &left_out) {
-                Ok(made) => return (made, wrong),
+            let e = match self.build(update, (era, below, others), ids, &left_out) {
+                Ok((made, without)) => return (made, wrong, without),
                 Err(e) => e,
             };
+            let borrows = || self.through(update).iter().flat_map(|u| u.borrows(&[]));
+            if let Error::Source { at, .. } = &e {
+                let more = left_out.len() < MOST_LEFT_OUT && !left_out.contains(at);
+                if more && borrows().any(|b| b.at == *at) {
+                    left_out.push(at.clone());
+                    wrong.push(e);
+                    continue;
+                }
+            }
             let its: Vec<_> = match &e {
                 Error::Source { at, .. } if !left_out.contains(at) => {
                     rows().filter(|r| r.at == *at).collect()
@@ -785,10 +892,18 @@ impl Own {
             };
             let Some(first) = its.first().filter(|_| left_out.len() < MOST_LEFT_OUT) else {
                 wrong.push(e);
-                return (Vec::new(), wrong);
+                return (Vec::new(), wrong, Vec::new());
             };
             // What names a record that was left out isn't wrong itself.
             let gone = |kind: Kind, named: &RecordRef| {
+                let borrowed = borrows().filter(|b| left_out.contains(&b.at));
+                let mut borrowed = borrowed.flat_map(|b| b.item.names());
+                if borrowed.any(|(k, sym)| match named {
+                    RecordRef::Symbol(named) => k == kind && sym == named,
+                    RecordRef::Id(id) => k == kind && self.lock.get(k, sym) == Some(id.raw()),
+                }) {
+                    return true;
+                }
                 let mut out = rows().filter(|r| left_out.contains(&r.at) && r.item.kind() == kind);
                 out.any(|r| match (r.item.target(), named) {
                     (Target::New(sym), RecordRef::Symbol(named)) => sym == named,
@@ -816,9 +931,16 @@ impl Own {
     ///
     /// # Errors
     /// As [`Self::make`], and a band that is full.
-    pub fn number(&mut self, update: &str, era: EraId, below: Below<'_>) -> Result<(), Error> {
+    pub fn number(
+        &mut self,
+        update: &str,
+        era: EraId,
+        below: Below<'_>,
+        others: Others<'_>,
+    ) -> Result<(), Error> {
         let mut lock = self.lock.clone();
-        self.build(update, era, below, &mut Ids::Numbering(&mut lock), &[])?;
+        let ids = &mut Ids::Numbering(&mut lock);
+        self.build(update, (era, below, others), ids, &[])?;
         self.lock = lock;
         Ok(())
     }
@@ -834,31 +956,40 @@ impl Own {
         })
     }
 
-    /// [`Self::number`] for a world that [`Self::needs_files`] doesn't hold for.
+    /// [`Self::number`] for a world that [`Self::needs_files`] doesn't hold for. What is borrowed
+    /// and wasn't looked up yet gets no ids: [`Self::check`] says so.
     ///
     /// # Errors
     /// A band that is full.
     pub fn number_plain(&mut self) -> Result<(), Error> {
+        let mut all = BTreeSet::new();
+        for u in &self.updates {
+            all.extend(self.borrowed_symbols(u));
+        }
         let rows = self.updates.iter().flat_map(|u| &u.packs);
         let new = rows.flat_map(|p| p.parts.iter().flat_map(|part| symbols(&part.records)));
-        number(&mut self.lock, new)
+        let all = all.iter().map(|(kind, sym)| (*kind, sym.as_str()));
+        number(&mut self.lock, new.chain(all))
     }
 
     fn build(
         &self,
         update: &str,
-        era: EraId,
-        below: Below<'_>,
+        from: (EraId, Below<'_>, Others<'_>),
         ids: &mut Ids<'_>,
         left_out: &[Loc],
-    ) -> Result<Vec<Made>, Error> {
+    ) -> Result<(Vec<Made>, Vec<Without>), Error> {
+        let mut without = Vec::new();
         let mut done: BTreeMap<u32, Made> = BTreeMap::new();
         let mut defined: BTreeMap<(Kind, String), Loc> = BTreeMap::new();
+        let (era, below, _) = from;
         let mut dyes = Dyes::default();
         for u in self.through(update) {
-            let new = u.defines(&defined, left_out)?;
+            let mut new = u.defines(&defined, left_out)?;
+            new.extend(carried(u, ids.lock(), left_out)?);
             ids.see(&new)?;
             defined.extend(new);
+            without.extend(borrow_for((u, left_out), from, ids.lock(), &mut done)?);
             let ids = (&mut *ids, &mut dyes);
             self.build_update((u, left_out), era, below, ids, &mut defined, &mut done)?;
         }
@@ -876,7 +1007,7 @@ impl Own {
             },
         )?;
         done.extend(colored.into_iter().map(|m| (m.id.raw(), m)));
-        Ok(done.into_values().collect())
+        Ok((done.into_values().collect(), without))
     }
 
     /// The records of the update `u`, but for the rows `left_out`, over those `done` before, added to
@@ -948,6 +1079,50 @@ impl Own {
         }
         Ok(())
     }
+}
+
+/// The symbols of all that may be brought with what the update `u` borrows, each with its row.
+fn carried(
+    u: &Update,
+    lock: &WorldLock,
+    left_out: &[Loc],
+) -> Result<BTreeMap<(Kind, String), Loc>, Error> {
+    let mut out = BTreeMap::new();
+    for b in u.borrows(left_out) {
+        let all = borrow::symbols(&b.item.symbol, pinned(lock, b)?);
+        out.extend(all.into_iter().map(|sym| (sym, b.at.clone())));
+    }
+    Ok(out)
+}
+
+/// The records the update `u` borrows, but for the rows `left_out`, added to those `done` before;
+/// what the month can't have of them is said.
+fn borrow_for(
+    (u, left_out): (&Update, &[Loc]),
+    (era, below, others): (EraId, Below<'_>, Others<'_>),
+    lock: &WorldLock,
+    done: &mut BTreeMap<u32, Made>,
+) -> Result<Vec<Without>, Error> {
+    let mut without = Vec::new();
+    for b in u.borrows(left_out) {
+        let (made, left) = {
+            let record = |id: DataId| over(done, below, id).map(|(bytes, _)| bytes);
+            let to = borrow::Target {
+                era,
+                below: &record,
+            };
+            let id = |kind: Kind, sym: &str| lock.get(kind, sym);
+            borrow::make(&b.item.symbol, pinned(lock, b)?, to, others, &id)
+                .map_err(|why| Error::source(&b.at, why))?
+        };
+        done.extend(made.into_iter().map(|m| (m.id.raw(), m)));
+        without.extend(left.into_iter().map(|left_out| Without {
+            at: b.at.clone(),
+            symbol: b.item.symbol.clone(),
+            left_out,
+        }));
+    }
+    Ok(without)
 }
 
 /// The record `id`, `done` already or of the month's files.

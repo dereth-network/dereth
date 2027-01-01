@@ -23,7 +23,7 @@ use lyceum_widgets::Image;
 
 use self::pane::Pane;
 use self::rows::Rows;
-use crate::files::{lack, Act, Files, Said};
+use crate::files::{here, lack, Act, Files, Here, Said};
 use crate::job::{Jobs, Slot};
 use crate::panel::Now;
 use crate::thing::Thing;
@@ -128,7 +128,7 @@ pub(crate) struct Shapes {
     frame: u64,
     /// The month whose files were asked for.
     works: Option<usize>,
-    given: Slot<(usize, u64), Result<Arc<Given>, String>>,
+    given: Slot<(Here, u64), Result<Arc<Given>, String>>,
     read: u32,
     asked: Option<Of>,
     shape: Slot<Of, Arc<Shape>>,
@@ -229,7 +229,7 @@ impl Shapes {
         let behind = files.there().is_none_or(|months| {
             let at = self.works.unwrap_or(0);
             let own = lack(&months, at, "").is_none();
-            let key = (at, files.laid());
+            let key = (here(&months, at), files.laid());
             own && !self.given.has(&key) && !self.given.is_broken(&key)
         });
         let shape = |of: &Of| !self.shape.has(of) && !self.shape.is_broken(of);
@@ -286,12 +286,12 @@ impl Shapes {
         if let Some(said) = lack(&months, now.at, month) {
             return Err(said);
         }
-        let key = (now.at, now.files.lay(now));
+        let key = (here(&months, now.at), now.files.lay(now));
         if self.given.is_broken(&key) {
             return Err(couldnt(month, "it doesn't open"));
         }
         // Until what was changed is laid over the files they are shown as they were.
-        let same = self.given.key().is_some_and(|k| k.0 == now.at);
+        let same = self.given.key().is_some_and(|k| k.0 .0 == now.at);
         match self.given.get().filter(|_| same) {
             Some(Ok(given)) => Ok(Some(Arc::clone(given))),
             Some(Err(why)) => Err(couldnt(month, why)),
@@ -308,8 +308,9 @@ impl Shapes {
             return;
         }
         let (months, n) = (Arc::clone(months), self.read + 1);
+        let key = (here(&months, at), laid);
         let dresser = Arc::clone(&self.dresser);
-        let new = self.given.want(jobs, &(at, laid), move || {
+        let new = self.given.want(jobs, &key, move || {
             let month = months.own(at)?.ok_or("they are gone")?;
             let wardrobe = Wardrobe::new(Arc::new(month.store()?), dresser);
             Ok(Arc::new(Given { n, wardrobe }))

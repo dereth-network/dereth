@@ -10,7 +10,7 @@ use lyceum_stage::{Changed as Others, Files, Stage};
 
 use super::changed::Changed;
 use crate::draw;
-use crate::files::{both_here, both_of, here, lack, with_last, Here, Of, Said};
+use crate::files::{both_here, both_of, here, lack, lack_borrowed, with_last, Here, Of, Said};
 use crate::job::Slot;
 use crate::panel::Now;
 
@@ -193,7 +193,7 @@ impl Ground {
             return only(format!("Terrain as of {}", now.month(self.at)));
         }
         let of = match &given.files {
-            Ok((_, Whose::Own)) => return None,
+            Ok((_, Whose::Own)) => return lack_borrowed(&months, now.at, now.month(now.at)),
             Ok((_, Whose::Month(at))) => format!("Showing the terrain of {}", now.month(*at)),
             Ok((_, Whose::Pair(ContainerEra::Classic))) => {
                 "Showing the last terrain before Throne of Destiny".to_owned()

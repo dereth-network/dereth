@@ -229,6 +229,7 @@ fn month(id: &str, title: &str, date: &str) -> Month {
         state: "draft",
         pair: None,
         captures: Vec::new(),
+        sets: Vec::new(),
         recipe: None,
         images: Vec::new(),
         pins: Vec::new(),
@@ -1905,6 +1906,124 @@ fn a_release_that_would_lose_what_the_world_brings_is_refused() {
         "{said}"
     );
     assert!(!out.exists());
+}
+
+/// A palette that only the month before the first one has, borrowed from it.
+const LENT: &str = "[[borrowed]]\nname = \"gray\"\nfrom = \"base\"\nrecords = [0x04000010]\n";
+
+/// Puts that month's capture on this computer: where it is, and the palette.
+fn lends(f: &Fixture) -> (PathBuf, Vec<u8>) {
+    const GRAY: u32 = 0x0400_0010;
+    let gray: Vec<u8> = [GRAY, 2, 0xFF80_8080, 0xFF40_4040]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    let lender = f.dir.0.join("captures/portal-1999-10-09");
+    let records = [(SETUP, b"plain".to_vec()), (GRAY, gray.clone())];
+    dat_of(&lender, "portal.dat", PORTAL_DATFILE, 3, &records);
+    (lender, gray)
+}
+
+#[test]
+fn what_a_world_borrows_is_looked_up_once_and_read_from_those_files_after() {
+    let f = Fixture::new("own-borrows");
+    let (lender, gray) = lends(&f);
+    f.brings(None, LENT, "");
+    let said = f.host(FIRST).unwrap_err();
+    assert!(said.contains("world.lock doesn't say"), "{said}");
+
+    let number = |with_files: bool| {
+        let text = |p: &Path| p.to_str().unwrap().to_owned();
+        let mut args = vec!["--world".to_owned(), text(&f.options.world)];
+        if with_files {
+            args.extend(["--dats".to_owned(), text(&f.places.dats[0])]);
+            args.extend(["--captures".to_owned(), text(&f.places.captures[0])]);
+        }
+        let done = crate::world::own::run_number(&args);
+        done.map(|_| fs::read_to_string(f.dir.0.join("world/world.lock")).unwrap())
+    };
+    let said = number(false).unwrap_err();
+    assert!(said.contains("--captures"), "{said}");
+    let lock = number(true).unwrap();
+    assert!(lock.contains("[borrowed.\"fixes:gray\"]"), "{lock}");
+    assert!(lock.contains("capture = \"portal-1999-10-09\""), "{lock}");
+    // It is looked up once: numbering again needs no files.
+    assert_eq!(number(false).unwrap(), lock);
+
+    f.host(FIRST).unwrap();
+    let id = lock.split("\"fixes:gray\" = 0x").nth(1).unwrap();
+    let id = u32::from_str_radix(&id[..8], 16).unwrap();
+    let (sent, _) = f.sent(id).expect("the palette it borrows");
+    assert_eq!(sent[4..], gray[4..]);
+
+    // The month has no capture of its own by that name: it is needed for this alone.
+    f.played("");
+    fs::remove_dir_all(&lender).unwrap();
+    let said = f.host(FIRST).unwrap_err();
+    assert!(
+        said.contains("portal-1999-10-09 is not on this computer"),
+        "{said}"
+    );
+}
+
+#[test]
+fn what_is_borrowed_and_not_saved_yet_is_hosted_from_the_lockfile_beside_it() {
+    let mut f = Fixture::new("own-borrows-unsaved");
+    let (lender, gray) = lends(&f);
+    // The lockfile it has once it is numbered.
+    f.brings(None, LENT, "");
+    let text = |p: &Path| p.to_str().unwrap().to_owned();
+    let args = [
+        "--world".to_owned(),
+        text(&f.options.world),
+        "--dats".to_owned(),
+        text(&f.places.dats[0]),
+        "--captures".to_owned(),
+        text(&f.places.captures[0]),
+    ];
+    crate::world::own::run_number(&args).unwrap();
+    let saved = f.dir.0.join("world/world.lock");
+    let lock = fs::read_to_string(&saved).unwrap();
+    // The saved world knows nothing of it.
+    f.brings(None, "", "");
+    let unsaved = f.dir.0.join("unsaved");
+    f.brings(Some(&unsaved), LENT, &lock);
+    f.options.artwork = Some(unsaved.clone());
+    f.host(FIRST).unwrap();
+    let id = lock.split("\"fixes:gray\" = 0x").nth(1).unwrap();
+    let id = u32::from_str_radix(&id[..8], 16).unwrap();
+    let (sent, _) = f.sent(id).expect("the palette it borrows");
+    assert_eq!(sent[4..], gray[4..]);
+    assert!(fs::read(&saved).unwrap().is_empty());
+
+    // One that nobody looked up is refused, and so is one whose files are gone.
+    f.brings(Some(&unsaved), LENT, "");
+    let said = f.host(FIRST).unwrap_err();
+    assert!(said.contains("world.lock doesn't say"), "{said}");
+    f.brings(Some(&unsaved), LENT, &lock);
+    fs::remove_dir_all(&lender).unwrap();
+    f.played("");
+    let said = f.host(FIRST).unwrap_err();
+    assert!(said.contains("portal-1999-10-09"), "{said}");
+}
+
+#[test]
+fn a_month_that_isn_t_there_is_no_place_to_borrow_from() {
+    let f = Fixture::new("own-borrows-nowhere");
+    let row = "[[borrowed]]\nname = \"gray\"\nfrom = \"2010-06-shifting-gears\"\nrecords = [0x04000010]\n";
+    f.brings(None, row, "");
+    let text = |p: &Path| p.to_str().unwrap().to_owned();
+    let args = [
+        "--world".to_owned(),
+        text(&f.options.world),
+        "--dats".to_owned(),
+        text(&f.places.dats[0]),
+    ];
+    let said = crate::world::own::run_number(&args).unwrap_err();
+    assert!(
+        said.contains("looks.toml:1") && said.contains("no month 2010-06-shifting-gears"),
+        "{said}"
+    );
 }
 
 /// A picture of one white pixel.

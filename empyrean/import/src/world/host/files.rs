@@ -179,6 +179,8 @@ pub(super) struct Needs {
     pub(super) pair: Need<SetSource>,
     /// The folder of the land of its world's own, for a month on one.
     pub(super) land: Option<PathBuf>,
+    /// The whole sets of data files that hold what the world borrows, by their ids.
+    pub(super) sets: BTreeMap<String, Need<SetSource>>,
     pub(super) captures: BTreeMap<String, Need<CaptureSource>>,
     /// Each image file, by its SHA-256, or its address.
     pub(super) images: BTreeMap<String, Need<String>>,
@@ -193,6 +195,8 @@ pub(super) struct Files {
     pub(super) pair: PathBuf,
     /// The folder of the land of its world's own, for a month on one.
     pub(super) land: Option<PathBuf>,
+    /// The portal files of the whole sets that hold what the world borrows.
+    pub(super) sets: Vec<PathBuf>,
     /// Each capture's file, by its id, and each image's, by its SHA-256.
     pub(super) captures: BTreeMap<String, PathBuf>,
 }
@@ -242,6 +246,22 @@ pub(super) fn look(month: &Month, places: &Places, catalogue: &Catalogue) -> Res
         }
         here
     });
+    let mut sets = BTreeMap::new();
+    for id in &month.sets {
+        // The pair the month is built over is had already.
+        let had = |p: &Pair| month.pair.is_some_and(|own| p.serves(own));
+        let pair = catalogue.set(id).and_then(pair_of);
+        let pair = pair.filter(|p| !had(p));
+        let Some(pair) = pair else { continue };
+        let what = "holds something its world borrows";
+        match pair_at((&month.id, what), pair, places, catalogue) {
+            Ok(need) => drop(sets.insert(id.clone(), need)),
+            Err((why, bytes)) => {
+                missing.push(why);
+                offered.extend(bytes);
+            }
+        }
+    }
     let mut captures = BTreeMap::new();
     let folders = places.captures();
     for id in &month.captures {
@@ -292,6 +312,7 @@ pub(super) fn look(month: &Month, places: &Places, catalogue: &Catalogue) -> Res
         Ok(pair) if missing.is_empty() => Ok(Needs {
             pair,
             land,
+            sets,
             captures,
             images,
             dumps,
@@ -334,31 +355,36 @@ fn pair(
     catalogue: &Catalogue,
 ) -> Result<Need<SetSource>, (String, Option<u64>)> {
     let pair = month.pair.ok_or_else(|| (unsaid(month), None))?;
-    let what = format!(
-        "the data files {} is built over ({})",
-        month.id,
-        numbers(pair)
-    );
+    pair_at((&month.id, "is built over"), pair, places, catalogue)
+}
+
+/// The data files `pair`, which the month `of` needs because it `does` something with them, here or
+/// where to get them.
+///
+/// # Errors
+/// Why they can't be had, and the bytes to download when nobody allowed that.
+fn pair_at(
+    (of, does): (&str, &str),
+    pair: Pair,
+    places: &Places,
+    catalogue: &Catalogue,
+) -> Result<Need<SetSource>, (String, Option<u64>)> {
     if let Some(dir) = places.pair(pair) {
         return Ok(Need::Here(dir));
     }
-    let offered = catalogue
-        .sets
-        .iter()
-        .find(|s| pair_of(s).is_some_and(|p| p.serves(pair)));
-    match offered {
+    let asked = numbers(pair);
+    let mut sets = catalogue.sets.iter();
+    match sets.find(|s| pair_of(s).is_some_and(|p| p.serves(pair))) {
         None => Err((
             format!(
-                "The archive's list doesn't offer {what}. Name the folder holding them with --dats."
+                "The archive's list doesn't offer the data files {of} {does} ({asked}). Name the folder holding them with --dats."
             ),
             None,
         )),
         Some(s) if places.offline => Err((
             format!(
-                "The {} data files ({}), which {} is built over, are not on this computer. Name the folder holding them with --dats, or leave out --offline to download them ({}).",
+                "The {} data files ({asked}), which {of} {does}, are not on this computer. Name the folder holding them with --dats, or leave out --offline to download them ({}).",
                 s.label,
-                numbers(pair),
-                month.id,
                 size(s.download_bytes())
             ),
             Some(s.download_bytes()),
@@ -396,25 +422,40 @@ impl Needs {
             };
             fetch::fetch_telling(&options, &mut |done, total| told.at(done, total))?;
         }
-        let pair = match self.pair {
-            Need::Here(dir) => dir,
-            Need::Get(source) => {
-                let place = Place::in_library(&places.fetched, &source.id);
-                let fetch = Fetch::new(source.clone(), &place.kept(&source.archive_names()));
-                let check = |dir: &Path| match month.pair {
-                    Some(p) if pair_files(dir, p).is_some() => Ok(()),
-                    _ => Err("the files are not the ones listed".to_owned()),
-                };
-                println!(
-                    "Downloading the {} data files ({}) ...",
-                    source.label,
-                    size(source.download_bytes())
-                );
-                let what = format!("the {} data files", source.label);
-                run(&what, steps, &place, fetch, net, &check)?;
-                place.set
-            }
+        let set = |need: Need<SetSource>, is: Option<Pair>| {
+            let source = match need {
+                Need::Here(dir) => return Ok::<_, String>(dir),
+                Need::Get(source) => source,
+            };
+            let place = Place::in_library(&places.fetched, &source.id);
+            let fetch = Fetch::new(source.clone(), &place.kept(&source.archive_names()));
+            let check = |dir: &Path| match is {
+                Some(p) if pair_files(dir, p).is_some() => Ok(()),
+                _ => Err("the files are not the ones listed".to_owned()),
+            };
+            println!(
+                "Downloading the {} data files ({}) ...",
+                source.label,
+                size(source.download_bytes())
+            );
+            let what = format!("the {} data files", source.label);
+            run(&what, steps, &place, fetch, net, &check)?;
+            Ok(place.set)
         };
+        let pair = set(self.pair, month.pair)?;
+        let catalogue = Catalogue::built_in();
+        let mut sets = Vec::new();
+        for (id, need) in self.sets {
+            let is = match &need {
+                Need::Here(_) => catalogue.set(&id).and_then(pair_of),
+                Need::Get(source) => pair_of(source),
+            };
+            let dir = set(need, is)?;
+            let [portal, _] = is
+                .and_then(|p| pair_files(&dir, p))
+                .ok_or_else(|| format!("{}: the {id} data files are gone", dir.display()))?;
+            sets.push(portal);
+        }
         let mut captures = BTreeMap::new();
         for (id, need) in self.captures {
             let file = match need {
@@ -451,6 +492,7 @@ impl Needs {
         Ok(Files {
             pair,
             land: self.land,
+            sets,
             captures,
         })
     }

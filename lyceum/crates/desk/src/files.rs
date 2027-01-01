@@ -312,12 +312,12 @@ impl Missing {
     }
 }
 
-/// A month, and how many others were made on this computer when it hadn't its own files yet: with
-/// one more, the nearest may be nearer.
+/// A month, and how many others were made on this computer when it hadn't its own files yet, or
+/// not those of a month it borrows from: with one more, the nearest may be nearer.
 pub(crate) type Here = (usize, Option<usize>);
 
 pub(crate) fn here(months: &Months, at: usize) -> Here {
-    let own = months.state(at) == State::Own;
+    let own = months.state(at) == State::Own && months.borrowed(at).is_none();
     (at, (!own).then(|| months.made()))
 }
 
@@ -401,6 +401,32 @@ pub(crate) fn lack(months: &Months, at: usize, month: &str) -> Option<Said> {
             (format!("this world's own land can't be read: {why}"), None)
         }
         State::Never(why) => (format!("{month}'s DAT files can't be built: {why}"), None),
+    };
+    Some(Said { words, act })
+}
+
+/// That files which the looks that the month at `at` borrows are in aren't here, and what can be
+/// done about it; nothing when they all are.
+pub(crate) fn lack_borrowed(months: &Months, at: usize, month: &str) -> Option<Said> {
+    let (words, act) = match months.borrowed(at)? {
+        State::Needs { bytes } => (
+            format!("What {month} borrows needs a {} download", size(bytes)),
+            months.can_get().then_some(Act::Get),
+        ),
+        State::Getting { done, of } => (
+            format!(
+                "Downloading what {month} borrows: {} of {}",
+                size(done),
+                size(of)
+            ),
+            Some(Act::Stop),
+        ),
+        State::Failed(why) => (
+            format!("Couldn't get what {month} borrows: {why}"),
+            Some(Act::Again),
+        ),
+        State::Never(why) => (format!("What {month} borrows is missing: {why}"), None),
+        _ => return None,
     };
     Some(Said { words, act })
 }
