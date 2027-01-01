@@ -36,6 +36,7 @@ use lyceum_foundry::dresser::{Answer, Missing, Question, Reply};
 use lyceum_foundry::edit::Weenie;
 use lyceum_foundry::looks::plain;
 use lyceum_foundry::symbol::Kind;
+use lyceum_looks::artist::{drag, ABOVE};
 pub use lyceum_looks::drawer::framing;
 use lyceum_looks::dress::look_key;
 /// What the preview draws: a setup dressed in a description, at a size.
@@ -56,9 +57,8 @@ const MOTION_TABLE: u32 = 2;
 /// The preview's side in the editor's head, in points.
 pub const SIDE: f32 = 120.0;
 
-/// How fast it turns by itself, in degrees a second, and how far a drag of one point turns it.
+/// How fast it turns by itself, in degrees a second.
 const TURN_RATE: f32 = 30.0;
-const DRAG_TURN: f32 = 0.8;
 
 /// How much nearer one notch of the wheel brings it, and how near and how far it goes.
 const ZOOM_STEP: f32 = 1.15;
@@ -125,8 +125,10 @@ pub struct Preview {
     built: Option<(Drawn, u64, Vec3, f32)>,
     /// A look whose object would not build, not tried again until the look changes.
     failed: Option<(Drawn, u64)>,
-    /// Its turn in degrees, whether it turns by itself, and how much nearer than framed it is.
+    /// Its turn and the pitch it is seen with, in degrees, whether it turns by itself, and how much
+    /// nearer than framed it is.
     pub heading: f32,
+    pub pitch: f32,
     pub turning: bool,
     pub zoom: f32,
     /// Where it was drawn last.
@@ -148,6 +150,7 @@ impl Default for Preview {
             built: None,
             failed: None,
             heading: 0.0,
+            pitch: ABOVE,
             turning: true,
             zoom: 1.0,
             rect: None,
@@ -187,11 +190,12 @@ impl Preview {
             });
         }
         if r.dragged() {
-            self.heading = (self.heading + r.drag_delta().x * DRAG_TURN).rem_euclid(360.0);
+            (self.heading, self.pitch) = drag((self.heading, self.pitch), r.drag_delta().into());
             self.turning = false;
         }
         if r.double_clicked() {
             self.zoom = 1.0;
+            self.pitch = ABOVE;
             self.turning = true;
         }
         if r.hovered() {
@@ -577,7 +581,7 @@ impl EditorApp {
         if a.turning {
             a.heading = (a.heading + TURN_RATE * dt).rem_euclid(360.0);
         }
-        let (heading, zoom) = (a.heading, a.zoom);
+        let (heading, pitch, zoom) = (a.heading, a.pitch, a.zoom);
         let generation = self.core.store_generation();
         let assets = Arc::clone(&self.core.anim_assets);
         let store = Arc::clone(&self.core.store);
@@ -654,7 +658,8 @@ impl EditorApp {
             }
             a.stands = space.object(0).and_then(|o| Stands::of(&o.body));
             space.set_heading(0, heading);
-            space.mode.view_frame = crate::thumbs::camera(center, reach, crate::thumbs::FOV, zoom);
+            space.mode.view_frame =
+                crate::thumbs::camera(center, reach, crate::thumbs::FOV, zoom, pitch);
         }
         if let Err(e) = r.preview_use_time(id, f64::from(dt)) {
             tracing::warn!("the weenie's preview: {e}");

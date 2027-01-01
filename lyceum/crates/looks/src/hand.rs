@@ -99,7 +99,7 @@ impl Hand {
             if since > 0.0 && !is_new {
                 drawer.go_on(since.min(LONGEST))?;
             }
-            picture = drawer.view(view.nearer, view.size)?;
+            picture = drawer.view(view.pitch, view.nearer, view.size)?;
         }
         self.clock = Some(view.clock);
         let now = drawer.stands_as().filter(|_| stands);

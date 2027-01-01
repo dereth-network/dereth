@@ -10,7 +10,7 @@ use egui::{
 };
 use lyceum_annals::Val;
 use lyceum_foundry::dresser::Missing;
-use lyceum_looks::artist::{Seen, View, FRONT, GROUND};
+use lyceum_looks::artist::{drag, Seen, View, ABOVE, FRONT, GROUND};
 use lyceum_looks::{Ask, Body, MotionCommand, Stands};
 use lyceum_widgets::theme::{self, Look, PAD};
 
@@ -24,9 +24,7 @@ use crate::thing::{value, Thing};
 /// How high the picture is, and how much of a low form it takes at most.
 const HIGH: f32 = 220.0;
 const PART: f32 = 0.4;
-/// How far a body turns, in degrees, for each point the pointer is drawn; and how much nearer it
-/// comes for each point the wheel is.
-const TURN: f32 = 0.8;
+/// How much nearer a body comes for each point the wheel is.
 const NEARER: f32 = 0.003;
 /// How near it comes, and how far away it goes.
 const NEAR: f32 = 4.0;
@@ -50,6 +48,7 @@ pub(super) struct Pane {
     about: Option<u64>,
     hidden: bool,
     heading: f32,
+    pitch: f32,
     nearer: f32,
     moves: Moves,
     /// The time of day where it stands, and that of the window when it was last looked at moving.
@@ -72,6 +71,7 @@ impl Default for Pane {
             about: None,
             hidden: false,
             heading: FRONT,
+            pitch: ABOVE,
             nearer: 1.0,
             moves: Moves::No,
             clock: 0.0,
@@ -179,7 +179,7 @@ impl Pane {
             WidgetInfo::labeled(WidgetType::Image, true, format!("Picture of {title}"))
         });
         if r.dragged_by(PointerButton::Primary) {
-            self.heading = (self.heading + r.drag_delta().x * TURN).rem_euclid(360.0);
+            (self.heading, self.pitch) = drag((self.heading, self.pitch), r.drag_delta().into());
         }
         if r.contains_pointer() {
             let wheel = ui
@@ -188,7 +188,7 @@ impl Pane {
             self.nearer = (self.nearer * (1.0 + wheel * NEARER)).clamp(FAR, NEAR);
         }
         if r.double_clicked() {
-            (self.heading, self.nearer) = (FRONT, 1.0);
+            (self.heading, self.pitch, self.nearer) = (FRONT, ABOVE, 1.0);
         }
         let time = ui.input(|i| i.time);
         match self.moves {
@@ -205,6 +205,7 @@ impl Pane {
         self.view = body.map(|body| View {
             body: body.clone(),
             heading: self.heading,
+            pitch: self.pitch,
             nearer: self.nearer,
             size: [points(rect.width()), points(rect.height())],
             clock: self.clock,

@@ -27,6 +27,24 @@ const TRIES: u32 = 3;
 /// picture is.
 pub const FRONT: f32 = 200.0;
 
+/// The pitch it is seen with, in degrees: from a little above. And the steepest it can be seen with,
+/// from above or below.
+pub const ABOVE: f32 = -24.0;
+pub const STEEP: f32 = 89.0;
+
+/// How far a body turns, in degrees, for each point the pointer is drawn.
+const TURN: f32 = 0.8;
+
+/// The heading and the pitch of a body that was seen with these, once the pointer was drawn `across`
+/// and `down`: what is near goes where the pointer does.
+#[must_use]
+pub fn drag((heading, pitch): (f32, f32), [across, down]: [f32; 2]) -> (f32, f32) {
+    (
+        (heading - across * TURN).rem_euclid(360.0),
+        (pitch - down * TURN).clamp(-STEEP, STEEP),
+    )
+}
+
 /// The color of a picture where nothing is, `[r, g, b]`: a gray that dark armor stands out from.
 pub const GROUND: [u8; 3] = [62, 67, 75];
 
@@ -37,8 +55,10 @@ pub type Files = (u32, Arc<RetailDatStore>);
 #[derive(Clone, Debug, PartialEq)]
 pub struct View {
     pub body: Body,
-    /// How far it is turned, in degrees, and how many times nearer it is than all of it is framed.
+    /// How far it is turned, in degrees; the pitch it is seen with, from above when that is less than
+    /// nothing; and how many times nearer it is than all of it is framed.
     pub heading: f32,
+    pub pitch: f32,
     pub nearer: f32,
     /// How wide and high the picture is, in pixels.
     pub size: [u32; 2],
@@ -408,6 +428,7 @@ mod tests {
         View {
             body,
             heading: 0.0,
+            pitch: ABOVE,
             nearer: 1.0,
             size: [8, 8],
             clock: 0.0,

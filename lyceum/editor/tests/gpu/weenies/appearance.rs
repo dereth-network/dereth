@@ -844,7 +844,7 @@ fn a_known_weenies_preview_is_the_clients_drawing_of_what_the_retail_server_sent
     space.set_heading(i, 0.0);
     space.use_time(0.0);
     space.mode.view_frame =
-        lyceum_editor::thumbs::camera(center, reach, lyceum_editor::thumbs::FOV, 1.0);
+        lyceum_editor::thumbs::camera(center, reach, lyceum_editor::thumbs::FOV, 1.0, -24.0);
     gpu.begin_frame().unwrap();
     space
         .draw(

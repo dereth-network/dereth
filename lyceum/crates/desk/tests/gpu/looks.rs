@@ -276,8 +276,8 @@ fn the_flames_go_with_the_candles_as_they_are_turned() {
     let first = flame(&w);
     assert!(first > 10, "{first}");
     let at = place(&w, "Candles").center();
-    // Until the other end is in front.
-    w.drag(at, at + vec2(110.0, 0.0));
+    // The near end goes where the pointer does.
+    w.drag(at, at - vec2(110.0, 0.0));
     rest(&mut w);
     let turned = flame(&w);
     assert!(turned < -10, "{turned}");
@@ -335,6 +335,7 @@ fn a_creature_that_stops_stands_as_at_first_however_long_ago_it_was_last_drawn()
                 motions: Some(DataId(0x0900_0008)),
             },
             heading: 180.0,
+            pitch: -24.0,
             nearer: 1.0,
             size: [160, 160],
             clock,

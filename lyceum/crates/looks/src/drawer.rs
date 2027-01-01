@@ -19,12 +19,12 @@ use dereth_render::device::{Backend, DeviceConfig, Gpu};
 use dereth_scene::preview::PreviewSpace;
 use dereth_world_data::anim_assets::DatAnimAssets;
 
+use crate::artist::ABOVE;
 use crate::dress::Body;
 use crate::motions::{Ask, Stands};
 
-/// The camera's heading (degrees, clockwise from north) and pitch.
+/// The camera's yaw (degrees, counter-clockwise from north).
 const YAW: f32 = 35.0;
-const PITCH: f32 = -24.0;
 
 /// The pictures' field of view, in radians, and their light: its strength and its direction.
 pub const FOV: f32 = 0.6;
@@ -209,7 +209,7 @@ impl Drawer {
         .max(0.1)
             * 0.5;
         let fov = self.pictures.mode.fov_radians;
-        self.pictures.mode.view_frame = camera(center, radius, fov, 1.0);
+        self.pictures.mode.view_frame = camera(center, radius, fov, 1.0, ABOVE);
         let picture = shot(&mut self.gpu, &self.pictures, [side, side])?;
         self.drawn += 1;
         if self.drawn.is_multiple_of(MANY) {
@@ -311,12 +311,17 @@ impl Drawer {
         self.assets.motion_table(id).map(MotionTable::new)
     }
 
-    /// The body as it is seen, `nearer` times nearer than all of it is framed, `size` pixels wide
-    /// and high; `None` while nothing stands there.
+    /// The body as it is seen with the camera's pitch `pitch` (degrees), `nearer` times nearer than
+    /// all of it is framed, `size` pixels wide and high; `None` while nothing stands there.
     ///
     /// # Errors
     /// The device's own.
-    pub fn view(&mut self, nearer: f32, size: [u32; 2]) -> Result<Option<TextureData>, String> {
+    pub fn view(
+        &mut self,
+        pitch: f32,
+        nearer: f32,
+        size: [u32; 2],
+    ) -> Result<Option<TextureData>, String> {
         let Some((_, center, reach)) = &self.stands else {
             return Ok(None);
         };
@@ -325,7 +330,7 @@ impl Drawer {
         #[allow(clippy::cast_precision_loss)] // a picture's sides
         let narrow = (h as f32 / w as f32).max(1.0);
         self.stage.use_time(0.0);
-        self.stage.mode.view_frame = camera(*center, *reach * narrow, FOV, nearer);
+        self.stage.mode.view_frame = camera(*center, *reach * narrow, FOV, nearer, pitch);
         shot(&mut self.gpu, &self.stage, [w, h]).map(Some)
     }
 }
@@ -371,16 +376,22 @@ fn shot(gpu: &mut Gpu, space: &PreviewSpace, size: [u32; 2]) -> Result<TextureDa
     Ok(halve(&image.bgra, image.width, [width, height]))
 }
 
-/// The camera a picture is seen from: from the south-west and a little above, looking at
-/// `center`, far enough that a ball of `radius` about it fills a field of view `fov` high, and
-/// then `nearer` times nearer.
+/// The camera a picture is seen from: from the south-east, looking at `center` with the pitch
+/// `pitch` (degrees; from above when it is less than nothing), far enough that a ball of `radius`
+/// about it fills a field of view `fov` high, and then `nearer` times nearer.
 #[must_use]
-pub fn camera(center: Vec3, radius: f32, fov: f32, nearer: f32) -> dereth_primitives::Frame {
+pub fn camera(
+    center: Vec3,
+    radius: f32,
+    fov: f32,
+    nearer: f32,
+    pitch: f32,
+) -> dereth_primitives::Frame {
     let distance = radius / dereth_primitives::num::math::sinf(fov * 0.5) * 1.05 / nearer.max(0.01);
     let look = dereth_client_runtime::camera::FreeCamera::new(
         Vec3::ZERO,
         YAW.to_radians(),
-        PITCH.to_radians(),
+        pitch.to_radians(),
     );
     let f = look.forward();
     let eye = Vec3::new(
@@ -388,7 +399,7 @@ pub fn camera(center: Vec3, radius: f32, fov: f32, nearer: f32) -> dereth_primit
         center.y - f.y * distance,
         center.z - f.z * distance,
     );
-    dereth_client_runtime::camera::FreeCamera::new(eye, YAW.to_radians(), PITCH.to_radians())
+    dereth_client_runtime::camera::FreeCamera::new(eye, YAW.to_radians(), pitch.to_radians())
         .frame()
 }
 
@@ -440,7 +451,44 @@ fn halve(bgra: &[u8], across: u32, [w, h]: [u32; 2]) -> TextureData {
 #[cfg(test)]
 mod tests {
     //! Behaviour: none (tooling: how pictures of models are made smaller)
+    use dereth_primitives::frame::globaltolocal;
+    use dereth_primitives::num::math::sin_cosf;
+
     use super::*;
+    use crate::artist::{drag, FRONT, STEEP};
+
+    /// Where the camera of a body at `heading` and `pitch` has a point that is `near` to it when the
+    /// body is as it stands at first: to the right, and up.
+    fn seen(near: Vec3, (heading, pitch): (f32, f32)) -> [f32; 2] {
+        let (sin, cos) = sin_cosf((heading - FRONT).to_radians());
+        let there = Vec3::new(
+            near.x * cos + near.y * sin,
+            near.y * cos - near.x * sin,
+            near.z,
+        );
+        let at = globaltolocal(&camera(Vec3::ZERO, 1.0, FOV, 1.0, pitch), there);
+        [at.x, at.z]
+    }
+
+    #[test]
+    fn what_is_near_goes_where_the_pointer_is_drawn() {
+        let first = (FRONT, ABOVE);
+        let (sin, cos) = sin_cosf(YAW.to_radians());
+        // The camera is south-east of it, its yaw being counter-clockwise.
+        let near = Vec3::new(sin, -cos, 0.0);
+        assert!(seen(near, first)[0].abs() < 0.001);
+        let by = |delta| {
+            let (was, now) = (seen(near, first), seen(near, drag(first, delta)));
+            [now[0] - was[0], now[1] - was[1]]
+        };
+        // The pointer's way down is down.
+        assert!(by([10.0, 0.0])[0] > 0.1 && by([-10.0, 0.0])[0] < -0.1);
+        assert!(by([0.0, 10.0])[1] < -0.1 && by([0.0, -10.0])[1] > 0.1);
+        // It goes around as often as one likes, and never over.
+        assert_eq!(drag(first, [0.0, 1000.0]), (FRONT, -STEEP));
+        assert_eq!(drag(first, [0.0, -1000.0]), (FRONT, STEEP));
+        assert!((0.0..360.0).contains(&drag(first, [1000.0, 0.0]).0));
+    }
 
     #[test]
     fn a_picture_is_the_corner_it_was_drawn_in_at_half_its_size() {
