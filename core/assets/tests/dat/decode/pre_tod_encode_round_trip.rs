@@ -127,8 +127,7 @@ fn an_animation_or_a_motion_table_of_either_set_is_the_same_record_in_the_other(
 fn no_animation_names_a_sound_whose_number_moved() {
     let (earlier, later) = (EffectNumbering::EARLIER, EffectNumbering::LATER);
     let moved = |n: u32| earlier.sound_in_files(n) != later.sound_in_files(n);
-    let first = (0..0x100).find(|n| moved(*n)).unwrap();
-    let lowest = earlier.sound_in_files(first);
+    let lowest = (0..0x100).find(|n| moved(*n)).unwrap();
     for (s, named) in [
         (store(), 1_722),
         (dereth_dat::testing::open_store_or_fail(), 3_228),

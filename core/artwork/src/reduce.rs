@@ -236,15 +236,18 @@ pub(crate) fn place(width: usize, pixels: &[Option<Rgb>], colors: &[Rgb]) -> Vec
     })
 }
 
-/// For each of `values` (from 0 to 1) of a picture `width` wide, which of `shades` even steps it
-/// is; `None` as in [`place`].
-#[allow(clippy::cast_precision_loss)]
-pub(crate) fn steps(width: usize, values: &[Option<f32>], shades: usize) -> Vec<usize> {
-    let top = shades.saturating_sub(1) as f32;
+/// For each of `values` (from 0 to 1) of a picture `width` wide, which of `shades` it is: those of
+/// the even steps from 0 to `last` that there are, in order. `None` as in [`place`].
+pub(crate) fn steps(width: usize, values: &[Option<f32>], last: u16, shades: &[u16]) -> Vec<usize> {
+    let at: Vec<f32> = shades.iter().map(|s| f32::from(*s)).collect();
+    let [darkest, lightest] = [at.first(), at.last()].map(|s| s.copied().unwrap_or(0.0));
     spread(width, values, [0.0], |v, owed| {
-        let want = (v * top + owed[0]).clamp(0.0, top);
-        let k = want.round();
-        (usize::try_from(to_i32(k)).unwrap_or(0), [want - k])
+        let want = (v * f32::from(last) + owed[0]).clamp(darkest, lightest);
+        let above = at.partition_point(|s| *s <= want);
+        let below = above.saturating_sub(1);
+        let nearer = at.get(above).is_some_and(|s| s - want <= want - at[below]);
+        let k = if nearer { above } else { below };
+        (k, [want - at.get(k).copied().unwrap_or(want)])
     })
 }
 
@@ -333,8 +336,8 @@ mod tests {
         assert!(nearest.fold(f32::MAX, f32::min) < 16.0, "{few:?}");
     }
 
-    /// A slow gradient over a few shades: every stretch of it averages to its own color, so no
-    /// shade shows as a band.
+    /// A slow gradient over a few shades, all there are or every other eight of them: every stretch
+    /// of it averages to its own color, so no shade shows as a band.
     #[test]
     #[allow(clippy::cast_precision_loss)]
     fn a_gradient_in_few_shades_has_no_bands() {
@@ -342,16 +345,19 @@ mod tests {
         let values: Vec<Option<f32>> = (0..width * height)
             .map(|i| Some(0.3 + 0.2 * (i % width) as f32 / width as f32))
             .collect();
-        let taken = steps(width, &values, 24);
-        for from in (0..width - 16).step_by(16) {
-            let block = (0..height).flat_map(|y| (from..from + 16).map(move |x| y * width + x));
-            let (mut is, mut was) = (0.0, 0.0);
-            for i in block {
-                is += taken[i] as f32 / 23.0;
-                was += values[i].unwrap();
+        let some: Vec<u16> = (0..64).filter(|s| s / 8 % 2 == 1).collect();
+        for (last, shades) in [(23, (0..24).collect()), (63, some)] {
+            let taken = steps(width, &values, last, &shades);
+            for from in (0..width - 16).step_by(16) {
+                let block = (0..height).flat_map(|y| (from..from + 16).map(move |x| y * width + x));
+                let (mut is, mut was) = (0.0, 0.0);
+                for i in block {
+                    is += f32::from(shades[taken[i]]) / f32::from(last);
+                    was += values[i].unwrap();
+                }
+                let n = (16 * height) as f32;
+                assert!((is - was).abs() / n < 0.01, "at {from}: {is} for {was}");
             }
-            let n = (16 * height) as f32;
-            assert!((is - was).abs() / n < 0.01, "at {from}: {is} for {was}");
         }
     }
 

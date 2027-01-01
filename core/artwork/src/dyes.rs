@@ -12,7 +12,9 @@
 //! character's palette has other colors in those places, so every scheme of a table that wears the
 //! picture brings its own colors too: those of the places its own models show ([`Areas`]), in
 //! stretches the armor of those parts of a body is drawn in. So the pieces of a suit can share one
-//! picture, and one of them leaves the colors of what is worn beside it alone.
+//! picture, and one of them leaves the colors of what is worn beside it alone. Boots' and gloves'
+//! dyes take all of the stretch their armor has. Those go without some of its shades ([`Ramp`]), so
+//! that no piece changes the colors of a shirt; only in the older files they can't.
 //!
 //! The pack never says which stretch that is. [`Dyes::finish`] follows the tables to the pictures
 //! they put on, and takes the stretch their schemes swap. Where pieces whose tables swap different
@@ -30,8 +32,8 @@ use dereth_assets::motion::{
     ClothingTable, ObjectEffect, PaletteEffect, PaletteRange, PaletteTemplate,
 };
 use dereth_assets::{
-    AssetError, Decode, GfxObj, GfxObjDegradeInfo, Palette, PaletteSet, RenderSurface, Surface,
-    SurfaceTexture,
+    AssetError, Decode, GfxObj, GfxObjDegradeInfo, Palette, PaletteSet, RenderSurface, Setup,
+    Surface, SurfaceTexture,
 };
 use dereth_dat::ContainerEra;
 use dereth_pack::error::{Error, Loc};
@@ -43,6 +45,7 @@ use crate::era::files_of;
 use crate::make::{read_picture, Made, Over, Resources, NEW_RECORD_VERSION};
 use crate::model_import::Record;
 use crate::pictures::{self, Rgba};
+use crate::ramp::Ramp;
 use crate::records::{Located, NewRecord, RecordRef, Target};
 use crate::reduce::{self, Rgb};
 use crate::symbol::Kind;
@@ -60,10 +63,23 @@ const SKIN: usize = 40;
 /// The blocks shirts, trousers and robes are drawn in, whatever parts they cover.
 const CLOTH: (usize, usize) = (40, 72);
 
+/// Those blocks in the order a picture that has to take some takes them: those the files' own shirts
+/// show the least of come first. In the older files the first five are in no pixel of the plain
+/// shirts, and the next three in one of thirty. The blocks of trousers come last there.
+const CLOTH_OLDER: [usize; CLOTH.1 - CLOTH.0] = [
+    63, 53, 47, 49, 43, 58, 61, 40, 62, 55, 41, 51, 42, 46, 59, 60, 52, 44, 45, 48, 50, 54, 57, 56,
+    71, 64, 70, 69, 65, 68, 67, 66,
+];
+const CLOTH_LATER: [usize; CLOTH.1 - CLOTH.0] = [
+    57, 71, 40, 41, 59, 63, 55, 56, 58, 60, 64, 61, 70, 43, 42, 54, 69, 53, 52, 62, 51, 50, 68, 65,
+    44, 67, 49, 48, 46, 45, 47, 66,
+];
+
 /// The blocks the armor of each limb of a body is drawn in, by the limb's parts. Armor that keeps
 /// to its own limbs' leaves the colors of what is worn with it alone.
 const ARMOR: [(&[u32], (usize, usize)); 8] = [
-    (&[0], (72, 96)),
+    // The four after the belly's are a shirt's.
+    (&[0], (72, 92)),
     (&[11, 14], (96, 116)),
     (&[10, 13], (116, 136)),
     (&[1, 2, 5, 6], (136, 160)),
@@ -86,9 +102,12 @@ const UNWORN: (usize, usize) = (40, 64);
 /// close to it, or all there are.
 const ROOM: [usize; 4] = [64, 128, 256, 512];
 
-/// This many entries of armor are enough for a place: it takes none that other clothing is drawn
-/// in. The older files' armor of a hand or a foot has fewer.
+/// The own colors of a place are sure of half the entries the armor of its smallest limb is drawn in,
+/// but of no more than the first of these and no fewer than the second. A dye that leaves them less
+/// goes without some of its own, and only what it can't spare is taken from what other clothing is
+/// drawn in.
 const ENOUGH: usize = 48;
+const FEW: usize = 4;
 
 /// Two pieces may share one in this many of the pixels they show where their models meet, whatever
 /// their dyes: those take the first one's.
@@ -587,6 +606,42 @@ struct Shown {
     on: Option<(Rc<Mesh>, usize)>,
 }
 
+/// What the same limbs show of some pictures in its own colors.
+#[derive(Clone)]
+struct Place {
+    /// The limbs: a set of them, or several that share their colors.
+    shown: Vec<BTreeSet<usize>>,
+    /// All of those.
+    limbs: BTreeSet<usize>,
+    /// How many colors it has, as far as that matters.
+    colors: usize,
+}
+
+impl Place {
+    /// Let the two of `places` that several limbs show and that have the fewest colors share
+    /// theirs. Every piece brings the colors of all that it shows, so what is shared is the same in
+    /// each. Whether there were two.
+    fn share(places: &mut Vec<Self>) -> bool {
+        let mut of: Vec<usize> = (0..places.len())
+            .filter(|n| places[*n].limbs.len() > 1)
+            .collect();
+        of.sort_by_key(|n| (places[*n].colors, *n));
+        let [a, b, ..] = of[..] else { return false };
+        let less = places.remove(a.max(b));
+        let more = &mut places[a.min(b)];
+        more.shown.extend(less.shown);
+        more.limbs.extend(less.limbs);
+        more.colors = (more.colors + less.colors).min(ENOUGH);
+        places.sort_by_key(Self::order);
+        true
+    }
+
+    /// What one limb shows comes first, and what nobody does last.
+    fn order(&self) -> (bool, usize) {
+        (self.limbs.is_empty(), self.limbs.len())
+    }
+}
+
 /// The stretches of the palette some pictures are dyed in, none in another.
 struct Plan {
     /// Each with the tables whose dyes color it, by their place among those that wear the pictures.
@@ -826,7 +881,20 @@ impl<'a> Packs<'a> {
             object_id: DataId(0),
             texture_effects: Vec::new(),
         };
+        // An item on the ground is a model of one part, which is the belly's only by its number: what
+        // it shows belongs to the limb the same mesh is worn on.
+        let lies = |setup: DataId| match self.setups.get(&setup.raw()) {
+            Some(parts) => parts.len() == 1,
+            None => (self.file::<Setup>(setup.raw())).is_some_and(|s| s.parts.len() == 1),
+        };
+        let mut worn_on: BTreeMap<u32, usize> = BTreeMap::new();
         for (setup, effects) in &out.table.clothing_bases {
+            for e in effects.iter().filter(|_| !lies(*setup)) {
+                worn_on.entry(e.object_id.raw()).or_insert(limb(e.part_num));
+            }
+        }
+        for (setup, effects) in &out.table.clothing_bases {
+            let lies = lies(*setup);
             // What a pack's own model already wears, where the table leaves it.
             let own = self.setups.get(&setup.raw()).into_iter().flatten();
             let own = (0..).zip(own).filter(|(part, _)| {
@@ -836,7 +904,8 @@ impl<'a> Packs<'a> {
             let worn = (effects.iter().map(|e| (e.part_num, e.object_id.raw(), e)))
                 .chain(own.map(|(part, mesh)| (part, *mesh, &bare)));
             for (part, mesh, effect) in worn {
-                let limb = limb(part);
+                let its = worn_on.get(&mesh).or(worn_on.values().next());
+                let limb = its.filter(|_| lies).map_or_else(|| limb(part), |l| *l);
                 out.limbs.insert(limb);
                 out.alone &= self.meshes.contains_key(&mesh);
                 let laid = |t: u32| {
@@ -936,7 +1005,8 @@ impl<'a> Packs<'a> {
 
     /// The stretch of `common` a picture is dyed in: the longest that goes from dark to light
     /// without starting over. The files' larger pieces have several of those side by side, one for
-    /// each of their colors.
+    /// each of their colors. Of those, one that keeps its color in most schemes isn't a dye's: armor
+    /// of the lower arms has purple beside each color it is found in.
     fn longest(&self, common: &Blocks, tables: &[&Table<'_>]) -> Option<(usize, usize)> {
         let mut starts = [(0usize, 0usize); BLOCKS];
         for s in tables
@@ -962,23 +1032,29 @@ impl<'a> Packs<'a> {
                 }
             }
         }
-        let mut best: Option<(usize, usize)> = None;
-        let mut take = |s: (usize, usize)| {
-            if best.is_none_or(|b| s.1 - s.0 > b.1 - b.0) {
-                best = Some(s);
-            }
-        };
+        let mut runs: Vec<(usize, usize)> = Vec::new();
         for (mut from, to) in stretches(common) {
             let within = from + 1..to;
             for (k, (read, over)) in starts.iter().enumerate() {
                 if within.contains(&k) && over * 2 > *read {
-                    take((from, k));
+                    runs.push((from, k));
                     from = k;
                 }
             }
-            take((from, to));
+            runs.push((from, to));
         }
-        best
+        let colors = |(from, _): (usize, usize)| {
+            let schemes = tables
+                .iter()
+                .flat_map(|t| t.table.palette_templates.values());
+            let effects = schemes.flat_map(|s| &s.subpalette_effects);
+            let of = effects.filter(|e| covered(&e.ranges)[from]);
+            of.map(|e| e.palette_set).collect::<BTreeSet<_>>().len()
+        };
+        let most = runs.iter().map(|r| colors(*r)).max()?;
+        runs.retain(|r| colors(*r) * 2 > most);
+        // The first of the longest.
+        runs.into_iter().rev().max_by_key(|(from, to)| to - from)
     }
 
     /// Where the pictures `group`, which `tables` wear, are dyed: each place in a stretch of the
@@ -1003,19 +1079,21 @@ impl<'a> Packs<'a> {
                 of: group.iter().map(|id| vec![0; pixels(id)]).collect(),
             })
         };
-        let areas: Vec<Areas> = (group.iter())
+        let mut areas: Vec<Areas> = (group.iter())
             .map(|id| Self::areas(*id, &self.pixels[id].picture, tables, |table, _| table))
             .collect();
-        // How much of what is dyed the tables show, together and each.
-        let mut shown: BTreeMap<&BTreeSet<usize>, usize> = BTreeMap::new();
+        // How much of what is dyed the tables show, together and each. What nobody shows doesn't
+        // count: beside a trim that all the pieces of a suit show, it would be all of theirs.
+        let mut shown: BTreeMap<BTreeSet<usize>, usize> = BTreeMap::new();
         let mut each = vec![0; tables.len()];
         for (id, areas) in group.iter().zip(&areas) {
             let dyed = &self.pixels[id].dyed;
             for (by, n) in areas.count(|i| dyed[i].is_some()) {
-                *shown.entry(by).or_default() += n;
+                *shown.entry(by.clone()).or_default() += n;
                 by.iter().for_each(|t| each[*t] += n);
             }
         }
+        areas.iter_mut().for_each(Areas::fill);
         let seam = |by: &BTreeSet<usize>, n: usize| {
             by.len() > 1 && by.iter().all(|t| n * SEAM <= each[*t])
         };
@@ -1024,7 +1102,7 @@ impl<'a> Packs<'a> {
         // and that it swaps too, or what is left.
         let mut places: Vec<(Blocks, &BTreeSet<usize>)> = (shown.iter())
             .filter(|(by, n)| !by.is_empty() && !seam(by, **n))
-            .map(|(by, _)| (common(by.iter().map(|t| tables[*t])), *by))
+            .map(|(by, _)| (common(by.iter().map(|t| tables[*t])), by))
             .collect();
         places.sort_by_key(|(swaps, by)| (size(swaps), *by));
         let mut stretches: Vec<((usize, usize), BTreeSet<usize>)> = Vec::new();
@@ -1149,65 +1227,101 @@ impl<'a> Packs<'a> {
         }
     }
 
-    /// The blocks no picture's own colors may take: those in `dyed`, and what the schemes of a
+    /// The blocks no picture's own colors may take whatever its dyes are: those the schemes of a
     /// table that wears more than the packs' models swap.
-    fn taken(dyed: &Blocks, tables: &[&Table<'_>]) -> Blocks {
-        let mut taken = *dyed;
+    fn swapped_whole(tables: &[&Table<'_>]) -> Blocks {
+        let mut out = [false; BLOCKS];
         for t in tables.iter().filter(|t| !t.alone) {
             for s in t.table.palette_templates.values() {
                 let s = swapped(s);
                 for k in 0..BLOCKS {
-                    taken[k] |= s[k];
+                    out[k] |= s[k];
                 }
             }
         }
-        taken
+        out
     }
 
-    /// The blocks the armor of all of `limbs` is drawn in that aren't `taken`.
-    fn armor(taken: &Blocks, limbs: &BTreeSet<usize>) -> Vec<usize> {
-        let all = limbs.iter().filter_map(|l| ARMOR.get(*l));
-        let all: Vec<Blocks> = all.map(|(_, of)| blocks(*of)).collect();
-        let every = |k: &usize| all.len() == limbs.len() && all.iter().all(|a| a[*k]);
-        let free = (CLOTH.1..BLOCKS).filter(|k| !taken[*k]);
-        free.filter(every).collect()
+    /// The blocks the own colors of what `limbs` show can have without changing the colors of other
+    /// armor: those the armor of these limbs is drawn in, of the limbs that each of the `tables`
+    /// with any of them covers. All armor's for what nothing is known to show.
+    fn armor(limbs: &BTreeSet<usize>, tables: &[&Table<'_>]) -> Vec<usize> {
+        if limbs.is_empty() {
+            return (CLOTH.1..BLOCKS).collect();
+        }
+        let covers = |l: &&usize| {
+            let mut with = tables.iter().filter(|t| !t.limbs.is_disjoint(limbs));
+            with.all(|t| t.limbs.contains(l))
+        };
+        let of = limbs.iter().filter(covers).filter_map(|l| ARMOR.get(*l));
+        of.flat_map(|(_, (from, to))| *from..*to).collect()
     }
 
-    /// The blocks the own colors of what `next` show may take, the best first: its armor's, where
-    /// that is enough. Else cloth's too, which are shared out with what `later` show, those with the
-    /// least first; then what is left of the armor of any of its limbs, or, without any, of all.
-    fn room(
+    /// How many blocks the `colors` own colors of what `limbs` show are sure of.
+    fn wants(&self, limbs: &BTreeSet<usize>, colors: usize) -> usize {
+        let of = limbs.iter().filter_map(|l| ARMOR.get(*l));
+        let armor = of.map(|(_, (from, to))| to - from).min();
+        let armor = self.colors(armor.unwrap_or(CLOTH.1 - CLOTH.0));
+        let sure = (armor / 2).clamp(FEW, ENOUGH);
+        sure.min(colors).div_ceil(self.colors(1))
+    }
+
+    /// The blocks for the own colors of each of `places`. Its armor's first, for which the dyes `ramps` go without some of theirs; then
+    /// cloth's; then those of the armor of any of its limbs, or of all.
+    fn rooms(
         &self,
-        taken: &Blocks,
-        next: &BTreeSet<usize>,
-        later: &[BTreeSet<usize>],
-    ) -> Vec<usize> {
-        let enough = |blocks: &usize| self.colors(*blocks) >= ENOUGH;
-        let mut out = Self::armor(taken, next);
-        if enough(&out.len()) {
-            return out;
-        }
-        let cloth: Vec<usize> = (CLOTH.0..CLOTH.1).filter(|k| !taken[*k]).collect();
-        let later = later.iter().map(|l| Self::armor(taken, l).len());
-        let mut has: Vec<usize> = std::iter::once(out.len())
-            .chain(later.filter(|n| !enough(n)))
-            .collect();
-        let own = out.len();
-        for _ in &cloth {
-            if let Some(least) = has.iter_mut().min() {
-                *least += 1;
+        ramps: &mut [Ramp],
+        places: &[Place],
+        tables: &[&Table<'_>],
+    ) -> Vec<Vec<usize>> {
+        let cloth = match self.over.era.container_era() {
+            ContainerEra::Classic => CLOTH_OLDER,
+            ContainerEra::Modern => CLOTH_LATER,
+        };
+        let dyed = |ramps: &[Ramp], k: usize| ramps.iter().any(|r| r.blocks().any(|b| b == k));
+        let mut taken = Self::swapped_whole(tables);
+        let mut out = Vec::new();
+        for Place { limbs, colors, .. } in places {
+            let wants = self.wants(limbs, *colors);
+            let mut armor = Self::armor(limbs, tables);
+            armor.retain(|k| !taken[*k]);
+            let mut own: Vec<usize>;
+            loop {
+                let free = armor.iter().filter(|k| !dyed(ramps, **k));
+                own = free.take(wants).copied().collect();
+                if own.len() == wants {
+                    break;
+                }
+                // The block that is missed the least, of whichever dye.
+                let blocks = (0..ramps.len()).flat_map(|n| armor.iter().map(move |k| (n, *k)));
+                let can = blocks.filter_map(|(n, k)| Some((n, k, ramps[n].without(k)?)));
+                let Some((n, k, _)) = can.min_by(|a, b| a.2.total_cmp(&b.2)) else {
+                    break;
+                };
+                ramps[n].leave(k);
             }
+            let more = |own: &mut Vec<usize>, of: &mut dyn Iterator<Item = usize>| {
+                let free = of.filter(|k| !taken[*k] && !own.contains(k) && !dyed(ramps, *k));
+                let free: Vec<usize> = free.take(wants - own.len()).collect();
+                own.extend(free);
+            };
+            more(&mut own, &mut cloth.into_iter());
+            let any = limbs.iter().filter_map(|l| ARMOR.get(*l));
+            more(&mut own, &mut any.flat_map(|(_, (from, to))| *from..*to));
+            if own.is_empty() {
+                more(&mut own, &mut (CLOTH.1..BLOCKS));
+            }
+            own.iter().for_each(|k| taken[*k] = true);
+            out.push(own);
         }
-        out.extend(cloth.into_iter().take(has[0] - own));
-        for l in next {
-            for k in Self::armor(taken, &BTreeSet::from([*l])) {
-                if !out.contains(&k) {
-                    out.push(k);
+        // What is left of the armor is for those that have more colors yet.
+        for (place, own) in places.iter().zip(&mut out) {
+            for k in Self::armor(&place.limbs, tables) {
+                if !taken[k] && !dyed(ramps, k) {
+                    taken[k] = true;
+                    own.push(k);
                 }
             }
-        }
-        if out.is_empty() {
-            out.extend((CLOTH.0..BLOCKS).filter(|k| !taken[*k]));
         }
         out
     }
@@ -1230,7 +1344,30 @@ impl<'a> Packs<'a> {
                 }
             }
         }
-        out.fill();
+        out
+    }
+
+    /// The places of the pictures `sources` with own colors, each with the limbs that show it.
+    fn places(sources: &[(u32, &Row<'_>, &Pixels, Areas)]) -> Vec<Place> {
+        let mut colors: BTreeMap<&BTreeSet<usize>, BTreeSet<Rgb>> = BTreeMap::new();
+        for (_, _, p, a) in sources {
+            for (i, c) in p.rest.iter().enumerate() {
+                if let Some(c) = c {
+                    let of = colors.entry(a.at(i)).or_default();
+                    if of.len() < ENOUGH {
+                        of.insert(*c);
+                    }
+                }
+            }
+        }
+        let each = colors.into_iter();
+        let each = each.map(|(limbs, of)| Place {
+            shown: vec![limbs.clone()],
+            limbs: limbs.clone(),
+            colors: of.len(),
+        });
+        let mut out: Vec<Place> = each.collect();
+        out.sort_by_key(Place::order);
         out
     }
 
@@ -1242,16 +1379,12 @@ impl<'a> Packs<'a> {
         plan: &Plan,
         out: &mut Colored,
     ) -> Result<(), Error> {
-        let dyed = |of: &dyn Fn(&BTreeSet<usize>) -> bool| {
-            let its = plan.stretches.iter().filter(|(_, tables)| of(tables));
-            let its: Vec<(usize, usize)> = its.map(|(s, _)| *s).collect();
-            std::array::from_fn(|k| its.iter().any(|(from, to)| (*from..*to).contains(&k)))
-        };
         let mut sources = Vec::new();
         for id in group {
             let row = &self.pictures[id];
             let pixels = &self.pixels[id];
-            let areas = Self::areas(*id, &pixels.picture, tables, |_, limb| limb);
+            let mut areas = Self::areas(*id, &pixels.picture, tables, |_, limb| limb);
+            areas.fill();
             sources.push((*id, row, pixels, areas));
         }
         // The dyed area's shades.
@@ -1260,29 +1393,47 @@ impl<'a> Packs<'a> {
                 .iter()
                 .flat_map(|(_, _, p, _)| p.dyed.iter().flatten()),
         );
+        let lights: Vec<Vec<Option<f32>>> = (sources.iter())
+            .map(|(_, _, p, _)| {
+                let each = p.dyed.iter();
+                each.map(|c| c.map(|c| shade.of(reduce::light(c))))
+                    .collect()
+            })
+            .collect();
+        let each = plan.stretches.iter();
+        let mut ramps: Vec<Ramp> = each.map(|(s, _)| Ramp::new(*s, self.colors(1))).collect();
+        for (light, n) in lights.iter().flatten().zip(plan.of.iter().flatten()) {
+            if let Some(light) = light {
+                ramps[*n].colors(*light);
+            }
+        }
         // The rest's own colors: each place's in the stretches of the limbs that show it, those one
         // limb shows first.
         let mut palette = vec![[0, 0, 0]; self.colors(BLOCKS)];
-        let mut taken = Self::taken(&dyed(&|_| true), tables);
-        let mut rooms: Vec<(BTreeSet<usize>, Blocks)> = Vec::new();
         let mut own: Vec<Vec<usize>> = (sources.iter())
             .map(|(_, _, p, _)| vec![0; p.rest.len()])
             .collect();
-        let sets: BTreeSet<_> = (sources.iter()).flat_map(|(_, _, _, a)| a.sets()).collect();
-        let mut sets: Vec<BTreeSet<usize>> = sets.into_iter().cloned().collect();
-        sets.sort_by_key(BTreeSet::len);
-        for (n, limbs) in sets.iter().enumerate() {
+        let mut places = Self::places(&sources);
+        let (ramps, own_rooms) = loop {
+            let mut left = ramps.clone();
+            let rooms = self.rooms(&mut left, &places, tables);
+            // A suit whose pieces share much has more places than the palette has room for.
+            let short =
+                |(p, room): (&Place, &Vec<usize>)| room.len() < self.wants(&p.limbs, p.colors);
+            if !places.iter().zip(&rooms).any(short) || !Place::share(&mut places) {
+                break (left, rooms);
+            }
+        };
+        let mut rooms: Vec<(BTreeSet<usize>, Blocks)> = Vec::new();
+        for (Place { shown, limbs, .. }, mut room) in places.into_iter().zip(own_rooms) {
             let of: Vec<Vec<Option<Rgb>>> = (sources.iter())
                 .map(|(_, _, p, a)| {
                     let each = p.rest.iter().enumerate();
-                    each.map(|(i, c)| c.filter(|_| a.at(i) == limbs)).collect()
+                    each.map(|(i, c)| c.filter(|_| shown.contains(a.at(i))))
+                        .collect()
                 })
                 .collect();
             let rest: Vec<Rgb> = of.iter().flatten().flatten().copied().collect();
-            if rest.is_empty() {
-                continue;
-            }
-            let mut room = self.room(&taken, limbs, &sets[n + 1..]);
             if room.is_empty() {
                 let row = &sources[0].1;
                 let why = format!(
@@ -1317,9 +1468,8 @@ impl<'a> Packs<'a> {
             let mut blocks = [false; BLOCKS];
             for k in room {
                 blocks[k] = true;
-                taken[k] = true;
             }
-            rooms.push((limbs.clone(), blocks));
+            rooms.push((limbs, blocks));
         }
         let mut painted = Vec::new();
         for ((id, row, a, _), own) in sources.iter().zip(own) {
@@ -1328,27 +1478,26 @@ impl<'a> Packs<'a> {
             let entries: Vec<usize> = own.map(|(e, c)| c.map_or(0, |_| e)).collect();
             painted.push((*id, *row, a.picture.clone(), entries));
         }
-        for (n, ((from, to), _)) in plan.stretches.iter().enumerate() {
-            let mut sums = vec![([0.0f64; 3], 0.0f64); self.colors(to - from)];
-            let pictures = sources.iter().zip(&plan.of).zip(&mut painted);
-            for (((_, _, a, _), of), (_, _, _, entries)) in pictures {
-                let its = a.dyed.iter().zip(of).map(|(c, of)| c.filter(|_| *of == n));
-                let its: Vec<Option<Rgb>> = its.collect();
-                let values: Vec<Option<f32>> = (its.iter())
-                    .map(|c| c.map(|c| shade.of(reduce::light(c))))
-                    .collect();
-                let steps = reduce::steps(a.picture.width as usize, &values, sums.len());
-                for ((e, step), c) in entries.iter_mut().zip(steps).zip(&its) {
-                    if let Some(c) = c {
+        for (n, ramp) in ramps.iter().enumerate() {
+            let shades = ramp.shades();
+            let mut sums = vec![([0.0f64; 3], 0.0f64); shades.len()];
+            let pictures = (sources.iter().zip(&lights)).zip(plan.of.iter().zip(&mut painted));
+            for (((_, _, a, _), lights), (of, (_, _, _, entries))) in pictures {
+                let its = lights.iter().zip(of);
+                let its: Vec<Option<f32>> = its.map(|(l, of)| l.filter(|_| *of == n)).collect();
+                let steps = reduce::steps(a.picture.width as usize, &its, ramp.last(), &shades);
+                let each = entries.iter_mut().zip(steps).zip(a.dyed.iter().zip(&its));
+                for ((e, step), (c, its)) in each {
+                    if let (Some(c), Some(_)) = (c, its) {
                         let (sum, n) = &mut sums[step];
                         *sum = [0, 1, 2].map(|k| sum[k] + f64::from(c[k]));
                         *n += 1.0;
-                        *e = self.colors(*from) + step;
+                        *e = ramp.first() + usize::from(shades[step]);
                     }
                 }
             }
-            for (at, c) in (self.colors(*from)..).zip(between(&sums)) {
-                palette[at] = c;
+            for (shade, c) in shades.iter().zip(between(&sums)) {
+                palette[ramp.first() + usize::from(*shade)] = c;
             }
         }
         let palette: Vec<u32> = (palette.iter())
@@ -1380,8 +1529,13 @@ impl<'a> Packs<'a> {
                         room[k] |= of[k];
                     }
                 }
+                let its = plan.stretches.iter().zip(&ramps);
+                let its = its.filter(|((_, tables), _)| tables.contains(&n));
+                let mut dyed = [false; BLOCKS];
+                its.flat_map(|(_, r)| r.blocks())
+                    .for_each(|k| dyed[k] = true);
                 let wears = Wears {
-                    dyed: dyed(&|its| its.contains(&n)),
+                    dyed,
                     room,
                     set,
                     alone: t.alone,

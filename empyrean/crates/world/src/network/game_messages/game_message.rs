@@ -266,7 +266,7 @@ fn effect_in_world_files(files: EffectNumbering, msg: &mut GameMessage) -> bool 
     const NUMBER: std::ops::Range<usize> = 8..12;
     let in_files: fn(EffectNumbering, u32) -> Option<u32> = match msg.opcode {
         GameMessageOpcode::PlayEffect => EffectNumbering::script_in_files,
-        GameMessageOpcode::Sound => |files, n| Some(files.sound_in_files(n)),
+        GameMessageOpcode::Sound => EffectNumbering::sound_in_files,
         _ => return true,
     };
     let Some(number) = msg

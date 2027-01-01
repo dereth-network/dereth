@@ -40,6 +40,14 @@ const SHORT: u32 = 0x1000_0024;
 const UPPER: u32 = 0x1000_0025;
 /// One whose dyes color most of what those of [`BOOTS`] do, and a little before it.
 const EARLY: u32 = 0x1000_0026;
+/// One whose dyes color what those of [`BOOTS`] do, and make entries 320 to 511 blue each time.
+const BESIDE: u32 = 0x1000_002B;
+/// Ones whose dyes color what the files' own gloves, girths and bracers have for it.
+const GLOVES: u32 = 0x1000_0027;
+const GIRTH: u32 = 0x1000_0028;
+const BRACERS: u32 = 0x1000_0029;
+/// The plain shirt of the files: its cloth is where [`DYES`] are, and its trim at 736.
+const SHIRT: u32 = 0x1000_002A;
 /// A mesh drawn with the characters' palette, and one that isn't.
 const MESH: u32 = 0x0100_0020;
 const PLAIN: u32 = 0x0100_0021;
@@ -47,7 +55,14 @@ const PALETTED: u32 = 0x0500_0020;
 
 /// How far entry `i` is from dark to light in the stretch of dyes it is in, 0 to 255.
 fn ramp(i: u32) -> u32 {
-    let stretches = [(320, 512), (576, 616), (616, 680), (1280, 1344)];
+    let stretches = [
+        (320, 512),
+        (576, 616),
+        (616, 680),
+        (768, 864),
+        (1280, 1344),
+        (1344, 1392),
+    ];
     let at = stretches.iter().find(|(a, b)| (*a..*b).contains(&i));
     at.map_or(0, |(a, b)| (i - a) * 255 / (b - a))
 }
@@ -101,9 +116,26 @@ fn records(era: EraId) -> Vec<(u32, Vec<u8>)> {
         };
         (id, set.encode())
     };
+    let mut beside = table(BESIDE, &[(4, RED, (1280, 64)), (9, BLUE, (1280, 64))]);
+    for s in beside.palette_templates.values_mut() {
+        s.subpalette_effects.push(PaletteEffect {
+            ranges: vec![PaletteRange {
+                offset: 320,
+                length: 192,
+            }],
+            palette_set: DataId(BLUE & 0xFFFF | 0x0F00_0000),
+        });
+    }
     let table = |id: u32, schemes: &[(u32, u32, (u32, u32))]| {
         (id, table(id, schemes).encode_for(era).unwrap())
     };
+    let mut shirt = self::table(SHIRT, &[(4, RED, (320, 192)), (9, BLUE, (320, 192))]);
+    for s in shirt.palette_templates.values_mut() {
+        s.subpalette_effects[0].ranges.push(PaletteRange {
+            offset: 736,
+            length: 32,
+        });
+    }
     vec![
         palette(BODY, &|i| i / 8 * 0x01_01_01),
         palette(RED, &|i| ramp(i) << 16),
@@ -117,6 +149,11 @@ fn records(era: EraId) -> Vec<(u32, Vec<u8>)> {
         table(SHORT, &[(4, RED, (576, 40)), (9, BLUE, (576, 40))]),
         table(UPPER, &[(4, RED, (640, 40)), (9, BLUE, (640, 40))]),
         table(EARLY, &[(4, RED, (1272, 56)), (9, BLUE, (1272, 56))]),
+        (BESIDE, beside.encode_for(era).unwrap()),
+        table(GLOVES, &[(4, RED, (1344, 48)), (9, BLUE, (1344, 48))]),
+        table(GIRTH, &[(4, RED, (576, 64)), (9, BLUE, (576, 64))]),
+        table(BRACERS, &[(4, RED, (768, 96)), (9, BLUE, (768, 96))]),
+        (SHIRT, shirt.encode_for(era).unwrap()),
     ]
 }
 
@@ -579,6 +616,8 @@ fn a_piece_is_dyed_in_its_own_table_s_longest_stretch_that_is_free() {
             _ => older(&tag),
         };
         pictures(&f);
+        // All of it is dyed, so the dyes need leave nothing for other colors.
+        art(&f, "dye.png", (4, 2), &[[255; 3]; 8]);
         two_parts(&f);
         let lock = build(&f, &chest_and_foot(chest, foot)).unwrap();
         let b = Built {
@@ -686,6 +725,120 @@ fn the_entries_left_for_own_colors_are_shared_out_among_the_pieces() {
     }
 }
 
+/// A picture of cloth from dark to light, left, beside far more colors than any piece has room for.
+fn colorful(f: &Fixture) {
+    let pixel = |i: u32| -> [u8; 3] {
+        let (x, y) = (i % 64, i / 64);
+        let of = |v: u32| u8::try_from(v).unwrap();
+        if x < 32 {
+            return [of(2 * y), of(2 * y), of(4 * y)];
+        }
+        [of(200 - 3 * y), of(4 * (x - 32)), of(i * 7 % 256)]
+    };
+    let all: Vec<[u8; 3]> = (0..64 * 64).map(pixel).collect();
+    art(f, "cloth.png", (64, 64), &all);
+    let dyed = |i: u32| if i % 64 < 32 { [255; 3] } else { [0; 3] };
+    let dye: Vec<[u8; 3]> = (0..64 * 64).map(dyed).collect();
+    art(f, "dye.png", (64, 64), &dye);
+    model(f, &json!([laid()]));
+}
+
+/// A piece with the dyes of `like` that puts the model on each of `parts`.
+fn piece_on(name: &str, like: u32, parts: &[u32]) -> String {
+    let part = |p: &u32| format!("{{ part = {p}, model = \"suit-part-0-lod-0\" }}");
+    let parts: Vec<String> = parts.iter().map(part).collect();
+    format!(
+        "\n[[clothing]]\nname = \"{name}\"\ndyes_like = {like:#x}\n\n[[clothing.body]]\n\
+         setup = 0x02000001\nparts = [{}]\n",
+        parts.join(", ")
+    )
+}
+
+/// The blocks of eight entries that the schemes of `t` swap.
+fn swapped(t: &ClothingTable) -> BTreeSet<u32> {
+    let schemes = t.palette_templates.values();
+    let effects = schemes.flat_map(|s| &s.subpalette_effects);
+    let ranges = effects.flat_map(|e| &e.ranges);
+    let blocks = ranges.flat_map(|r| r.offset / 8..(r.offset + r.length) / 8);
+    blocks.collect()
+}
+
+/// The dyes of boots and gloves color all that their armor is drawn in. They go without some of it
+/// for the other colors of a picture, and what the shirt under them is drawn in stays as it is.
+#[test]
+fn dyed_armor_changes_no_color_of_the_shirt_worn_with_it() {
+    for (name, like, parts) in [
+        ("boots", BOOTS, &[3][..]),
+        ("gloves", GLOVES, &[12]),
+        ("girth", GIRTH, &[0]),
+        ("bracers", BRACERS, &[11]),
+        // A place that both parts of one piece show.
+        ("waders", BOOTS, &[3, 1]),
+    ] {
+        let f = fixture(&format!("dyes-shirt-{name}"));
+        colorful(&f);
+        let lock = build(&f, &(MODEL.to_owned() + &piece_on(name, like, parts))).unwrap();
+        let b = Built {
+            f: &f,
+            lock: &lock,
+            era: EraId::Eor,
+        };
+        let shirt: ClothingTable = b.read(DataId(SHIRT));
+        let (shirt, its) = (swapped(&shirt), swapped(&b.table(name)));
+        assert!(its.is_disjoint(&shirt), "{name}: {its:?}");
+        let trousers = BTreeSet::from_iter(64..72);
+        assert!(its.is_disjoint(&trousers), "{name}: {its:?}");
+
+        // The cloth still goes evenly from dark to light in the dye, a few rows at a time.
+        let worn = b.drawn("suit-material-0", &b.worn(name, 4));
+        let rows = |from: usize| (from..from + 8).flat_map(|y| (0..32).map(move |x| y * 64 + x));
+        let red = |from| rows(from).map(|i| u32::from(worn[i][0])).sum::<u32>() / 256;
+        let reds: Vec<u32> = (8..56).step_by(8).map(red).collect();
+        for w in reds.windows(3) {
+            let (a, b) = (w[1].abs_diff(w[0]), w[2].abs_diff(w[1]));
+            assert!(
+                w[0] < w[1] && w[1] < w[2] && a.abs_diff(b) < 12,
+                "{name}: {reds:?}"
+            );
+        }
+        assert!(reds[5] > 3 * reds[0], "{name}: {reds:?}");
+        // And a piece has enough other colors.
+        let (entries, _) = b.picture("suit-material-0");
+        let own = entries.iter().enumerate().filter(|(i, _)| i % 64 >= 32);
+        let own: BTreeSet<&usize> = own.map(|(_, e)| e).collect();
+        assert!(own.len() >= 24, "{name}: {}", own.len());
+    }
+}
+
+/// A block of the older files' palette is one color, and a foot's dye needs its armor's eight.
+#[test]
+fn in_the_older_files_only_boots_and_gloves_take_colors_of_a_shirt_and_few() {
+    for (name, like, parts, most) in [
+        ("boots", BOOTS, &[3][..], 4),
+        ("gloves", GLOVES, &[12], 4),
+        ("girth", GIRTH, &[0], 0),
+        ("bracers", BRACERS, &[11], 0),
+    ] {
+        let f = older(&format!("dyes-older-shirt-{name}"));
+        colorful(&f);
+        let lock = build(&f, &(MODEL.to_owned() + &piece_on(name, like, parts))).unwrap();
+        let b = Built {
+            f: &f,
+            lock: &lock,
+            era: EraId::Infiltration,
+        };
+        let its = swapped(&b.table(name));
+        let cloth: Vec<&u32> = its.iter().filter(|k| (40..72).contains(*k)).collect();
+        assert_eq!(cloth.len(), most, "{name}: {cloth:?}");
+        // The plain shirts there show none of these, and trousers are drawn from 64 on.
+        let spare = [43, 47, 49, 53, 63];
+        assert!(
+            cloth.iter().all(|k| spare.contains(*k)),
+            "{name}: {cloth:?}"
+        );
+    }
+}
+
 /// Models meet at their edges, and a sliver of one shows a pixel that is the other's.
 #[test]
 fn a_pixel_two_pieces_share_where_they_meet_is_dyed_as_the_first_one_s() {
@@ -714,6 +867,44 @@ fn a_pixel_two_pieces_share_where_they_meet_is_dyed_as_the_first_one_s() {
     assert!((1280..1344).contains(&entries[15 * 16]));
 }
 
+/// The pieces of a suit often show one trim, which keeps its own colors. What lies beside it and
+/// nobody shows is dyed in the picture too, and is no piece's.
+#[test]
+fn pieces_that_share_an_undyed_trim_are_dyed_apart() {
+    let f = fixture("dyes-trim");
+    let trim = 7 * 16..9 * 16;
+    let all: Vec<[u8; 3]> = (0..=255).map(|i| [20 + i / 16 * 10, 20, 40]).collect();
+    art(&f, "cloth.png", (16, 16), &all);
+    let dye: Vec<[u8; 3]> = (0..256)
+        .map(|i| if trim.contains(&i) { [0; 3] } else { [255; 3] })
+        .collect();
+    art(&f, "dye.png", (16, 16), &dye);
+    two_parts(&f);
+    // Each part: a triangle of its own at one end of the picture, and one over the trim.
+    let over = [[0.0f32, 7.0], [16.0, 7.0], [0.0, 9.0]];
+    let own = [
+        [[0.0, 0.0], [16.0, 0.0], [0.0, 6.0]],
+        [[0.0, 16.0], [16.0, 16.0], [0.0, 10.0]],
+    ];
+    let places = own.iter().flat_map(|own| own.iter().chain(&over));
+    let places: Vec<u8> = (places.flatten())
+        .flat_map(|v| (v / 16.0).to_le_bytes())
+        .collect();
+    let parts = f.path().join("sample/art/parts.bin");
+    let mut bytes = std::fs::read(&parts).unwrap();
+    bytes[72..].copy_from_slice(&places);
+    std::fs::write(&parts, bytes).unwrap();
+    let lock = build(&f, &chest_and_foot(DYES, BOOTS)).unwrap();
+    let b = Built {
+        f: &f,
+        lock: &lock,
+        era: EraId::Eor,
+    };
+    let (entries, _) = b.picture("suit-material-0");
+    assert!((320..512).contains(&entries[16 + 1]));
+    assert!((1280..1344).contains(&entries[14 * 16 + 1]));
+}
+
 /// The files' larger pieces keep several colors side by side, each from dark to light.
 #[test]
 fn a_picture_is_dyed_in_one_run_from_dark_to_light() {
@@ -729,6 +920,150 @@ fn a_picture_is_dyed_in_one_run_from_dark_to_light() {
     b.takes_its_dyes("suit-material-0", "girth");
     let (entries, _) = b.picture("suit-material-0");
     assert!(DYED.iter().all(|i| (616..680).contains(&entries[*i])));
+}
+
+/// The files' armor of the lower arms has purple beside each color it is found in, and more of it.
+#[test]
+fn a_picture_is_dyed_where_the_color_schemes_differ() {
+    let f = fixture("dyes-beside");
+    dressed(&f);
+    let rows = MODEL.to_owned() + &piece("arms", "dyes_like = 0x1000002B");
+    let lock = build(&f, &rows).unwrap();
+    let b = Built {
+        f: &f,
+        lock: &lock,
+        era: EraId::Eor,
+    };
+    let (entries, _) = b.picture("suit-material-0");
+    assert!(DYED.iter().all(|i| (1280..1344).contains(&entries[*i])));
+}
+
+/// An item lies on the ground as a model of one part, whatever part of a body it is worn on.
+#[test]
+fn how_a_piece_lies_on_the_ground_changes_nothing_about_its_colors() {
+    let worn = MODEL.to_owned() + &piece("chest", "dyes_like = 0x10000024");
+    let lies = "\n[[clothing.body]]\nsetup = \"suit\"\n\
+                parts = [{ part = 0, model = \"suit-part-0-lod-0\" }]\n";
+    let each = [("dyes-worn", worn.clone()), ("dyes-lies", worn + lies)];
+    let [worn, lies] = each.map(|(tag, rows)| {
+        let f = fixture(tag);
+        dressed(&f);
+        let lock = build(&f, &rows).unwrap();
+        let b = Built {
+            f: &f,
+            lock: &lock,
+            era: EraId::Eor,
+        };
+        b.takes_its_dyes("suit-material-0", "chest");
+        b.picture("suit-material-0").0
+    });
+    assert_eq!(worn, lies);
+}
+
+/// A suit of eight pieces that each show some trim with one or two of the others: `cells` of a
+/// picture of 16 by 16 cells, for each of the parts of a body in `SUIT`.
+const SUIT: [u32; 8] = [0, 1, 3, 9, 10, 11, 12, 16];
+fn suit(f: &Fixture, cells: &[Vec<u32>]) {
+    let corners = [[0u32, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]];
+    let (mut bytes, mut views, mut accessors) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut meshes, mut nodes) = (Vec::new(), Vec::new());
+    for (n, cells) in cells.iter().enumerate() {
+        let all = || {
+            cells
+                .iter()
+                .flat_map(|c| corners.map(|[x, y]| (c % 16 + x, c / 16 + y)))
+        };
+        #[allow(clippy::cast_precision_loss)]
+        let places = all().flat_map(|(x, y)| [x as f32, y as f32, 0.0]);
+        #[allow(clippy::cast_precision_loss)]
+        let uvs = all().flat_map(|(x, y)| [x as f32 / 16.0, y as f32 / 16.0]);
+        let (places, uvs): (Vec<f32>, Vec<f32>) = (places.collect(), uvs.collect());
+        for (of, kind) in [(places, "VEC3"), (uvs, "VEC2")] {
+            let count = cells.len() * 6;
+            let mut accessor = json!({"bufferView":views.len(),"componentType":5126,
+                                      "count":count,"type":kind});
+            if kind == "VEC3" {
+                accessor["min"] = json!([0, 0, 0]);
+                accessor["max"] = json!([16, 16, 0]);
+            }
+            accessors.push(accessor);
+            let of: Vec<u8> = of.into_iter().flat_map(f32::to_le_bytes).collect();
+            views.push(json!({"buffer":0,"byteOffset":bytes.len(),"byteLength":of.len()}));
+            bytes.extend(of);
+        }
+        meshes.push(json!({"primitives":[{"material":0,
+            "attributes":{"POSITION":2 * n,"TEXCOORD_0":2 * n + 1}}]}));
+        nodes.push(json!({"name":format!("piece-{n}"),"mesh":n}));
+    }
+    std::fs::write(f.path().join("sample/art/parts.bin"), &bytes).unwrap();
+    let doc = json!({
+        "asset":{"version":"2.0"}, "scene":0,
+        "scenes":[{"nodes":(0..cells.len()).collect::<Vec<_>>()}],
+        "nodes":nodes, "meshes":meshes, "accessors":accessors, "bufferViews":views,
+        "buffers":[{"uri":"parts.bin","byteLength":bytes.len()}],
+        "images":[{"uri":"cloth.png"}], "textures":[{"source":0}], "materials":[laid()]
+    });
+    f.write("sample/art/suit.gltf", &doc.to_string());
+}
+
+/// There are more places that several pieces show than the palette has room for. Those share their
+/// colors, and what each piece shows is the same whichever others are worn with it.
+#[test]
+fn a_suit_that_shares_many_trims_has_its_colors_whatever_is_worn_with_it() {
+    // First a cell of cloth for each piece, then one for each two and each three of them.
+    let mut cells: Vec<Vec<u32>> = (0..8).map(|n| vec![n]).collect();
+    let mut next = 8;
+    for of in 0..256u32 {
+        if (2..4).contains(&of.count_ones()) {
+            let its = (cells.iter_mut().enumerate()).filter(|(n, _)| of & 1 << n != 0);
+            its.for_each(|(_, c)| c.push(next));
+            next += 1;
+        }
+    }
+    let f = fixture("dyes-suit");
+    let side = 16 * 8;
+    let cell = |i: u32| i / side / 8 * 16 + i % side / 8;
+    let of = |v: u32| u8::try_from(v).unwrap();
+    let pixel = |i: u32| {
+        if cell(i) < 8 {
+            return [of(20 + i / side * 20), 20, 40];
+        }
+        // Gold of many kinds.
+        let light = of(60 + i % side % 8 * 12 + i / side % 8 * 12);
+        [light, light / 4 * 3, of(cell(i) / 4)]
+    };
+    let all: Vec<[u8; 3]> = (0..side * side).map(pixel).collect();
+    std::fs::create_dir_all(f.path().join("sample/art")).unwrap();
+    art(&f, "cloth.png", (side, side), &all);
+    let dye = |i: u32| if cell(i) < 8 { [255; 3] } else { [0; 3] };
+    let dye: Vec<[u8; 3]> = (0..side * side).map(dye).collect();
+    art(&f, "dye.png", (side, side), &dye);
+    suit(&f, &cells);
+    let pieces = SUIT.iter().enumerate().map(|(n, part)| {
+        piece_on(&format!("piece-{n}"), DYES, &[*part])
+            .replace("suit-part-0", &format!("suit-part-{n}"))
+    });
+    let rows = MODEL.to_owned() + &pieces.collect::<String>();
+    let lock = build(&f, &rows).unwrap();
+    let b = Built {
+        f: &f,
+        lock: &lock,
+        era: EraId::Eor,
+    };
+    let names: Vec<String> = (0..8).map(|n| format!("piece-{n}")).collect();
+    let whole: Vec<(&str, u32)> = names.iter().map(|n| (n.as_str(), 0)).collect();
+    let whole = b.drawn("suit-material-0", &b.outfit(&whole));
+    for (name, cells) in names.iter().zip(&cells) {
+        let alone = b.drawn("suit-material-0", &b.worn(name, 0));
+        for (i, (alone, whole)) in alone.iter().zip(&whole).enumerate() {
+            let here = cell(u32::try_from(i).unwrap());
+            if cells.contains(&here) {
+                assert_eq!(alone, whole, "{name} at {i}");
+                let off = (0..3).map(|k| alone[k].abs_diff(all[i][k])).max();
+                assert!(here < 8 || off < Some(40), "{name} at {i}: {off:?}");
+            }
+        }
+    }
 }
 
 /// The older files' palettes have an eighth of the colors, and their textures hold the pixels.

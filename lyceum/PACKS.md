@@ -87,7 +87,7 @@ like = 0x10000001            # it starts as a copy of this one; without it, as n
 [[clothing.scheme]]          # a color scheme, by the number a weenie's PaletteTemplate names
 scheme = 93
 # like = 4                   # starts as another scheme of the table
-# icon = 0x06000133          # the item's icon in this scheme
+# icon = "azure-mail-icon"   # the item's icon in this scheme: a render-surface of yours, or an id
 # remove = true
 colors = [{ set = "azure", ranges = [[0, 2048]] }]
 
@@ -145,22 +145,32 @@ Without one, or with 0, the piece has its own colors.
   the game's smoothing hides the cut.
 - **Other colors:** each part of the body keeps its own, chosen to fit what its model shows of the
   picture: up to 48 for the hands, 64 for the feet, 512 for the chest and 128 to 192 for the rest,
-  less what a dye of its own takes. Parts that show the same place in a picture share its colors.
+  less what a dye of its own takes. Hands with a dye of their own keep 24, feet 32 and the other
+  parts at least 48. Parts that show the same place in a picture share its colors.
 - **See-through pixels:** less than half solid is cut out on a surface of type 4. A model's picture
   has none.
 - **Models:** a model with a dye picture uses one material.
 - **Which table:** pieces that take one table's dyes are all in the dye of the one put on last. To dye
   the pieces of a suit apart, give each the dyes of a table for its own part of the body. These have
   the colors of 0x100002C3 in 84 to 93: 0x10000055 for the chest, 0x10000043 the belly, 0x1000004F
-  the upper arms, 0x1000000C the lower arms, 0x10000057 the legs, 0x1000001F the feet, 0x10000008 the
+  the upper arms, 0x1000000F the lower arms, 0x10000057 the legs, 0x1000001F the feet, 0x10000008 the
   hands and 0x1000000A the head. In the files from July 2005 on, 0x100007B9 dyes the upper legs apart
   from the lower.
 - **One picture for a suit** does for pieces dyed apart too, as long as each shows its own places in
   it. Pieces that show the same place take their dyes from one table, or are refused with what each
   table colors.
+  A trim that keeps its own colors can be anywhere on all of them. A piece that shows the trims of
+  others brings more colors, though, and those can change armor of another kind worn beside it. So
+  it is better to give each piece its own places in the picture, trims too.
 - **An item on the ground** needs PaletteBase (data id 6) 0x0400007E and a PaletteTemplate.
+- **An item's icon** follows its color only when the table also has a `[[clothing.body]]` for the
+  weenie's own Setup (data id 1), which is how it lies on the ground. Name one part there, part 0,
+  with the model it is worn as: `setup = 0x020000D2` for a breastplate, 0x020000DA a helm, 0x020000D7
+  a girth, 0x020000D1 sleeves and legs, 0x020000D8 gloves and 0x020000DE boots.
 - **The files from before July 2005** have an eighth of the shades and colors: 6 to 24 shades
-  where the later files have 48 to 192, and about 10 to 60 other colors for each part of the body.
+  where the later files have 24 to 192, and about 10 to 60 other colors for each part of the body.
+  Boots and gloves with dyes of their own have four other colors each, and those are colors of a
+  shirt: specks of a shirt worn with them can change color. The plain shirts show next to none.
 
 ### New models
 

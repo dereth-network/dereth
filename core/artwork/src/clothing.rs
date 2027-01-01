@@ -128,7 +128,8 @@ pub struct Scheme {
     /// The scheme of the same table it starts as, in place of its own.
     pub like: Option<u32>,
     pub remove: bool,
-    pub icon: Option<DataId>,
+    /// What an item in these colors has as its icon; id 0 is none of its own.
+    pub icon: Option<RecordRef>,
     /// The palettes it colors with and which entries each gives, all of them; none when the row
     /// leaves them.
     pub colors: Option<Vec<Colors>>,
@@ -225,7 +226,7 @@ struct SchemeRow {
     like: Option<u32>,
     #[serde(default)]
     remove: bool,
-    icon: Option<i64>,
+    icon: Option<toml::Value>,
     colors: Option<Vec<ColorsRow>>,
 }
 
@@ -444,16 +445,15 @@ impl SchemeRow {
                 })
                 .collect::<Result<Vec<_>, Error>>()
         });
-        let icon = match self.icon.map(u32::try_from) {
-            None => None,
-            Some(Ok(n)) if n == 0 || n >> 24 == 0x06 => Some(DataId(n)),
-            Some(_) => return Err(Error::source(at, "an icon is a picture, 0x06xxxxxx")),
-        };
+        let icon = self.icon.as_ref().map(|v| match v {
+            toml::Value::Integer(0) => Ok(RecordRef::Id(DataId(0))),
+            v => named(at, pack, v, Kind::RenderSurface),
+        });
         Ok(Scheme {
             scheme: self.scheme,
             like: self.like,
             remove: self.remove,
-            icon,
+            icon: icon.transpose()?,
             colors: colors.transpose()?,
         })
     }
@@ -692,11 +692,11 @@ impl NewClothing {
                     },
                 },
             };
-            if let Some(icon) = s.icon {
-                if icon.raw() != 0 && (from.record)(icon).is_none() {
-                    return Err(from.no(icon));
-                }
-                scheme.icon = icon;
+            if let Some(icon) = &s.icon {
+                scheme.icon = match icon {
+                    RecordRef::Id(none @ DataId(0)) => *none,
+                    icon => from.id(Kind::RenderSurface, icon)?,
+                };
             }
             if let Some(colors) = &s.colors {
                 scheme.subpalette_effects = colors

@@ -23,6 +23,7 @@ pub mod make;
 pub mod model_import;
 pub mod own;
 pub mod pictures;
+mod ramp;
 pub mod records;
 mod reduce;
 pub mod symbol;

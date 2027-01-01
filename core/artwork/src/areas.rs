@@ -55,12 +55,6 @@ impl Areas {
         self.sets.iter().zip(out).filter(|(_, n)| *n > 0)
     }
 
-    /// Every set of pieces that shows some pixel.
-    pub(crate) fn sets(&self) -> BTreeSet<&BTreeSet<usize>> {
-        let used: BTreeSet<usize> = self.of.iter().copied().collect();
-        used.into_iter().map(|s| &self.sets[s]).collect()
-    }
-
     fn mark(&mut self, piece: usize, i: usize) {
         let was = self.of[i];
         let sets = &mut self.sets;

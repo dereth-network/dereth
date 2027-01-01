@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use dereth_assets::motion::{
     ClothingTable, ObjectEffect, PaletteEffect, PaletteRange, PaletteTemplate, TextureEffect,
 };
-use dereth_assets::{Decode, Palette, PaletteSet};
+use dereth_assets::{Decode, Palette, PaletteSet, RenderSurface};
 use dereth_dat::ModernDat;
 use dereth_primitives::DataId;
 use lyceum_foundry::clothing::recolored;
@@ -215,6 +215,28 @@ fn a_tables_parts_and_schemes_are_changed_one_by_one() {
 }
 
 #[test]
+fn a_color_scheme_has_a_picture_of_the_packs_own_as_its_icon() {
+    let f = fixture("clothing-icon");
+    let world = f.world();
+    let art = f.path().join("sample/art");
+    std::fs::create_dir_all(&art).unwrap();
+    std::fs::write(art.join("mail.png"), common::png(1, 1, &[9, 8, 7, 255])).unwrap();
+    let rows = "[[render-surface]]\nname = \"mail-icon\"\npicture = \"art/mail.png\"\n\n\
+                [[clothing]]\nname = \"mail\"\nlike = 0x10000010\n\n\
+                [[clothing.scheme]]\nscheme = 4\nicon = \"mail-icon\"\n\n\
+                [[clothing.scheme]]\nscheme = 9\nicon = 0\n";
+    f.write("sample/records/clothes.toml", rows);
+    compile::build(&world, &f.dats(), None, false).unwrap();
+    let mail: ClothingTable = read(&f, TABLE + 1);
+    let icon = mail.palette_templates[&4].icon;
+    let bytes = common::read_through(&f.dats(), &f.out(), ModernDat::Portal, icon.raw()).unwrap();
+    let picture = RenderSurface::decode_payload(icon, &bytes).unwrap();
+    assert_eq!((picture.width, picture.height), (1, 1));
+    assert_eq!(bytes[picture.data_offset..][..4], [7, 8, 9, 255]);
+    assert_eq!(mail.palette_templates[&9].icon, DataId(0));
+}
+
+#[test]
 fn clothing_can_be_made_of_nothing_and_one_body_like_another() {
     let f = fixture("clothing-nothing");
     let rows = "[[clothing]]\nname = \"hat\"\n\n\
@@ -286,6 +308,14 @@ fn what_cannot_be_is_refused_where_it_is_written() {
         (
             format!("{scheme}5\ncolors = [{{ set = 0x0F000010, ranges = [[2040, 16]] }}]\n"),
             "up to 2048",
+        ),
+        (
+            format!("{scheme}5\nicon = 0x06000099\n"),
+            "0x06000099 is not in the files",
+        ),
+        (
+            format!("{scheme}5\nicon = 0x05000010\n"),
+            "is not a render-surface",
         ),
         (
             format!("{scheme}5\ncolors = [{{ set = 0x0F000099 }}]\n"),
