@@ -134,7 +134,10 @@ fn a_set_is_downloaded_unpacked_checked_and_its_folder_left_whole() {
     let files = read_set(SetKind::Classic, &place.set);
     assert_eq!(datset::pair_of(&files), Some(datset::ClassicPair::Of1999));
     assert!(
-        std::fs::read_dir(&place.archives).unwrap().next().is_none(),
+        std::fs::read_dir(&place.archives)
+            .unwrap()
+            .flatten()
+            .all(|e| e.file_name().to_string_lossy().starts_with('.')),
         "the archive goes once it is unpacked"
     );
     assert!(seen.lock().unwrap().contains(&Stage::Downloading));

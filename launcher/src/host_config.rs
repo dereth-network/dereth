@@ -574,6 +574,16 @@ pub fn holds_pair(dats: &Path, portal: u32, cell: u32) -> bool {
         .any(|[p, c]| is(p, portal) && is(c, cell))
 }
 
+/// Write `text` as the configuration `path`: what was there stays until all of it is on the disk.
+///
+/// # Errors
+/// A file that can't be written.
+pub fn write(path: &Path, text: &str) -> Result<(), String> {
+    use dereth_pack::store::{failed, DiskStore, SourceStore as _};
+    let written = DiskStore.write(path, text.as_bytes());
+    written.map_err(|e| failed(path, &e))
+}
+
 /// The configuration `text` of a world with data files of its own, sending them to every Dereth
 /// player who joins.
 ///

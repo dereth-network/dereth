@@ -14,6 +14,7 @@ use crate::host_runtime::{self, Definition, Status};
 use dereth_launch::world::Game;
 use serde::Serialize;
 use std::collections::BTreeMap;
+use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::{Arc, Mutex};
@@ -22,7 +23,8 @@ use tauri_plugin_dialog::DialogExt;
 
 pub struct Store {
     root: PathBuf,
-    busy: BTreeMap<String, String>,
+    /// What each world is busy with, and the lock that keeps other launchers from it ([`hold`]).
+    busy: BTreeMap<String, (String, Option<File>)>,
     children: Vec<(String, Child)>,
     messages: BTreeMap<String, String>,
     closing: bool,
@@ -125,6 +127,9 @@ pub fn new(root: PathBuf) -> Shared {
     let hosts = root.join("hosts");
     for said in move_yalain_worlds(&hosts, &root_of(&hosts, Game::Auberean)) {
         eprintln!("dereth-launcher: {said}");
+    }
+    for game in [Game::Dereth, Game::Auberean] {
+        sweep_unmade(&root_of(&hosts, game));
     }
     Arc::new(Mutex::new(Store {
         root: hosts,
@@ -339,7 +344,7 @@ pub fn views(shared: &Shared) -> Vec<View> {
         let register_link = (definition.game == Game::Auberean)
             .then(|| crate::host_yalain::register_link(&settings));
         views.push(View {
-            busy: store.busy.get(&definition.id).cloned(),
+            busy: store.busy.get(&definition.id).map(|b| b.0.clone()),
             making: store
                 .making
                 .as_ref()
@@ -529,9 +534,12 @@ pub(crate) async fn create(
     let dir = root.join(&id);
     std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
     std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
+    let held = hold(&dir)?;
     let cleanup_dir = dir.clone();
     let create_id = id.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
+        // Until it is finished, another launcher takes it for one that was left.
+        let _held = held;
         // A server keeps its own copy of the server it runs, in one folder its updates change in
         // place; this checkout's build is run where it is, so each start runs the newest build.
         let program = if server.checkout {
@@ -584,6 +592,82 @@ pub(crate) async fn create(
     }
     Ok(id)
 }
+/// The lock in a world's folder that a launcher holds while it changes the world.
+const BUSY: &str = "busy.lock";
+
+/// What is said of a world that another launcher holds.
+const ELSEWHERE: &str = "Another launcher is busy with this world. Try again when it is done.";
+
+/// Holds the world in `dir` for this launcher until what it gives is dropped.
+///
+/// # Errors
+/// Another launcher holds it.
+fn hold(dir: &Path) -> Result<File, String> {
+    let path = dir.join(BUSY);
+    let mut options = File::options();
+    let options = options.create(true).truncate(false).write(true);
+    let file = options
+        .open(&path)
+        .map_err(|e| dereth_pack::store::failed(&path, &e))?;
+    match file.try_lock() {
+        Err(TryLockError::WouldBlock) => Err(ELSEWHERE.into()),
+        // A disk that has no locks is used all the same.
+        Ok(()) | Err(TryLockError::Error(_)) => Ok(file),
+    }
+}
+
+/// Whether another launcher holds the world in `dir`.
+fn busy_elsewhere(dir: &Path) -> bool {
+    let lock = File::options().write(true).open(dir.join(BUSY));
+    lock.is_ok_and(|f| matches!(f.try_lock(), Err(TryLockError::WouldBlock)))
+}
+
+/// Removes what launchers that were closed while they made a world left of it in `root`: a folder
+/// that says nothing of itself yet, which no launcher is making, with nothing in it but what one
+/// puts there first. One without the lock's file is left: a launcher from before there was one may
+/// be making it.
+fn sweep_unmade(root: &Path) {
+    let first = [
+        BUSY,
+        host_runtime::SERVER_DIR,
+        "manager",
+        "pending.toml",
+        "checked.toml",
+        "empyrean.toml",
+        crate::host_yalain::CONFIG,
+        crate::host_world::RECORD,
+        "world-release.tmp",
+        "host.tmp",
+    ];
+    for e in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        let (dir, name) = (e.path(), e.file_name());
+        let named = name.to_string_lossy().starts_with("host-");
+        if !named || dir.join("host.json").exists() || !dir.join(BUSY).exists() {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let is_ours = |e: std::fs::DirEntry| first.iter().any(|f| e.file_name() == *f);
+        if !entries.flatten().all(is_ours) {
+            continue;
+        }
+        let Ok(held) = hold(&dir) else { continue };
+        // It may have been finished just before it was held.
+        if dir.join("host.json").exists() {
+            continue;
+        }
+        // A file that is open can't go everywhere.
+        drop(held);
+        if std::fs::remove_dir_all(&dir).is_ok() {
+            eprintln!(
+                "dereth-launcher: removed {}, a world that was never finished",
+                dir.display()
+            );
+        }
+    }
+}
+
 fn begin(shared: &Shared, id: &str, message: &str) -> Result<PathBuf, String> {
     let mut store = lock(shared);
     let dir = host_dir(&store.root, id)?;
@@ -593,7 +677,8 @@ fn begin(shared: &Shared, id: &str, message: &str) -> Result<PathBuf, String> {
     if store.busy.contains_key(id) {
         return Err("This world is busy. Try again in a moment.".into());
     }
-    store.busy.insert(id.into(), message.into());
+    let held = hold(&dir)?;
+    store.busy.insert(id.into(), (message.into(), Some(held)));
     store.messages.remove(id);
     Ok(dir)
 }
@@ -1059,6 +1144,9 @@ pub fn start_host(
     if store.closing || store.busy.contains_key(&id) || host_runtime::active(&dir) {
         return Err("This world is busy or already running.".into());
     }
+    if busy_elsewhere(&dir) {
+        return Err(ELSEWHERE.into());
+    }
     let definition = host_runtime::read_definition(&dir)?;
     if !prepared(&dir, definition.game) {
         return Err("Get the world database first.".into());
@@ -1389,6 +1477,9 @@ pub async fn remove_host(shared: State<'_, Shared>, id: String) -> Result<(), St
         .ok_or_else(|| "Invalid worlds folder".to_owned())
         .and_then(|data| crate::host_publication::forget_host(&data, &id))
         .and_then(|()| {
+            // A file that is open can't go everywhere.
+            let held = lock(&shared).busy.get_mut(&id).and_then(|b| b.1.take());
+            drop(held);
             std::fs::remove_dir_all(&dir).map_err(|e| format!("Could not delete the world: {e}"))
         });
     let mut store = lock(&shared);
@@ -2075,6 +2166,59 @@ mod tests {
         assert_eq!(making(one), None);
         may_make_month(&shared).unwrap();
         begin_month(&shared, two).unwrap();
+    }
+
+    /// What one launcher is doing to a world keeps another from changing, starting or deleting it,
+    /// until it is done or that launcher is gone.
+    #[test]
+    fn a_world_another_launcher_is_busy_with_is_left_to_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let (one, two) = ("host-1", "host-2");
+        for id in [one, two] {
+            world_in(&temp.path().join("hosts").join(id), Game::Dereth);
+        }
+        let (first, second) = (new(temp.path().into()), new(temp.path().into()));
+        let (dir, _) = begin_month(&first, one).unwrap();
+        let why = begin(&second, one, "Checking the settings...").unwrap_err();
+        assert!(why.contains("Another launcher"), "{why}");
+        assert!(busy_elsewhere(&dir));
+        begin(&second, two, "Checking the settings...").unwrap();
+        finish(&first, one, Ok(()), "");
+        assert!(!busy_elsewhere(&dir));
+        begin(&second, one, "Checking the settings...").unwrap();
+        drop(second);
+        begin_month(&first, one).unwrap();
+    }
+
+    /// A launcher that was closed while it made a world left a folder nobody sees: it goes, and
+    /// one that another launcher is making, or that has anything of a person's in it, stays.
+    #[test]
+    fn a_world_that_was_never_finished_goes_when_the_launcher_starts() {
+        let temp = tempfile::tempdir().unwrap();
+        let hosts = temp.path().join("hosts");
+        world_in(&hosts.join("host-1"), Game::Dereth);
+        let half = |id: &str| {
+            let dir = hosts.join(id);
+            std::fs::create_dir_all(dir.join(host_runtime::SERVER_DIR)).unwrap();
+            std::fs::create_dir_all(dir.join("manager")).unwrap();
+            std::fs::write(dir.join("empyrean.toml"), "").unwrap();
+            drop(hold(&dir).unwrap());
+            dir
+        };
+        let (left, making, played) = (half("host-2"), half("host-3"), half("host-4"));
+        let earlier = half("host-5");
+        std::fs::remove_file(earlier.join(BUSY)).unwrap();
+        let named = half("mine");
+        std::fs::write(played.join("shard.db"), "the characters").unwrap();
+        let held = hold(&making).unwrap();
+        new(temp.path().into());
+        assert!(!left.exists());
+        for dir in [&making, &played, &earlier, &named, &hosts.join("host-1")] {
+            assert!(dir.is_dir(), "{}", dir.display());
+        }
+        drop(held);
+        new(temp.path().into());
+        assert!(!making.exists());
     }
 
     /// Get world database says when a world's own release came from a folder of releases in place

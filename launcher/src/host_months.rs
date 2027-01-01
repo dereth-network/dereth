@@ -1386,19 +1386,7 @@ pub fn host(dir: &Path, month: &str, by: &Means<'_>) -> Result<String, String> {
         option("--rows", rows.clone().into());
     }
     args.push("--progress".into());
-    let made = (by.import)(&args, &mut |line| {
-        if let Some(step) = Step::said(line) {
-            tell(step);
-        }
-    });
-    let _ = clear(&rows);
-    made?;
-    // The month's files are sent to every Dereth player: that is how they get them.
-    let text = std::fs::read_to_string(&config).map_err(|e| e.to_string())?;
-    let sent = host_config::with_files_sent(&text)?;
-    if sent != text {
-        std::fs::write(&config, sent).map_err(|e| format!("{}: {e}", config.display()))?;
-    }
+    // Asked for now: once the world is on the month nothing slow comes before its record says so.
     let served = Served::of(manifest, layer);
     let line = host_world::line_of(&layer.era).filter(|_| own.is_none());
     let notes = line.map_or_else(String::new, |line| {
@@ -1410,6 +1398,19 @@ pub fn host(dir: &Path, month: &str, by: &Means<'_>) -> Result<String, String> {
             &release.notes,
         )
     });
+    let made = (by.import)(&args, &mut |line| {
+        if let Some(step) = Step::said(line) {
+            tell(step);
+        }
+    });
+    let _ = clear(&rows);
+    made?;
+    // The month's files are sent to every Dereth player: that is how they get them.
+    let text = std::fs::read_to_string(&config).map_err(|e| e.to_string())?;
+    let sent = host_config::with_files_sent(&text)?;
+    if sent != text {
+        host_config::write(&config, &sent)?;
+    }
     host_world::on_month(dir, served, host_world::named(layer), notes)?;
     let mut name = Month::of(layer).name();
     if let Some(own) = &own {

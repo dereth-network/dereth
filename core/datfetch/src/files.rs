@@ -6,7 +6,7 @@
 //! is in and checked. The archives are kept in another until all are unpacked, so a download
 //! stopped part way goes on from where it stopped the next time.
 
-use std::fs::{File, OpenOptions};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -74,6 +74,26 @@ impl Place {
         Place {
             set: library.join(CAPTURES).join(id),
             archives: library.join(DOWNLOADS),
+        }
+    }
+
+    /// Has the place to this program alone until what it gives is dropped. The file it locks stays,
+    /// for one that is removed can be locked twice.
+    fn alone(&self) -> Result<File, String> {
+        let name = self.set.file_name().unwrap_or_default().to_string_lossy();
+        let path = self.archives.join(format!(".{name}.lock"));
+        let lock = std::fs::create_dir_all(&self.archives).and_then(|()| {
+            let mut options = OpenOptions::new();
+            options.create(true).truncate(false).write(true).open(&path)
+        });
+        let lock = lock.map_err(|e| io("write", &path, &e))?;
+        match lock.try_lock() {
+            Err(TryLockError::WouldBlock) => {
+                let why = "Another program is downloading these files. Try again when it is done.";
+                Err(why.to_owned())
+            }
+            // A disk that has no locks is used all the same.
+            Ok(()) | Err(TryLockError::Error(_)) => Ok(lock),
         }
     }
 
@@ -406,10 +426,15 @@ impl Mark {
 impl Run<'_> {
     /// Run `fetch` into the place, until it is done, fails or is stopped. When it isn't left
     /// whole, what this download put there is removed, and what one that was ended in the middle
-    /// did; so is the folder, unless somebody has anything else in it. Archives are kept.
+    /// did; so is the folder, unless somebody has anything else in it. Archives are kept. While
+    /// another program gets the same files into the place, this fails and touches nothing.
     #[must_use]
     pub fn get(&self, fetch: Fetch) -> End {
         let set = &self.place.set;
+        let _alone = match self.place.alone() {
+            Ok(lock) => lock,
+            Err(why) => return End::Failed(why),
+        };
         let mut mark = Mark::of(set);
         let end = self.steps(fetch, &mut mark);
         if !matches!(end, End::Done(_)) {

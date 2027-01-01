@@ -599,7 +599,9 @@ fn a_set_that_failed_at_a_later_archive_downloads_no_earlier_one_again() {
         );
     }
     assert!(!place.set.join(crate::INCOMPLETE).exists());
-    assert_eq!(std::fs::read_dir(&place.archives).unwrap().count(), 0);
+    let left = std::fs::read_dir(&place.archives).unwrap().flatten();
+    let left: Vec<_> = left.map(|e| e.file_name()).collect();
+    assert_eq!(left, [".test-set.lock"], "no archive");
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -705,6 +707,34 @@ fn a_folder_marked_without_a_list_keeps_what_is_in_it_and_its_mark() {
     assert_eq!(get(fetch(), &place, &net, &|_| Ok(())), End::Done(None));
     assert!(std::fs::read(place.set.join("c.dat")).unwrap() == fx.plain["c.dat"]);
     assert!(place.set.join("notes.txt").exists() && !marker.exists());
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// Two programs that get the same files don't write over each other: the second is told, and the
+/// first goes on.
+#[cfg(feature = "files")]
+#[test]
+fn files_another_program_is_getting_are_left_to_it() {
+    use crate::files::{End, Place};
+    let root = std::env::temp_dir().join(format!("datfetch-twice-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (fx, place) = (fixture(), Place::in_library(&root, "test-set"));
+    let net = Kept::new(fx.host.files);
+    let fetch = || Fetch::new(fx.set.clone(), &place.kept(&fx.set.archive_names()));
+    let second = std::sync::Mutex::new(None);
+    let first = get(fetch(), &place, &net, &|_| {
+        let end = get(fetch(), &place, &net, &|_| Err("not this one".to_owned()));
+        *second.lock().unwrap() = Some(end);
+        Ok(())
+    });
+    let second = second.into_inner().unwrap().unwrap();
+    assert!(
+        matches!(&second, End::Failed(why) if why.contains("Another program")),
+        "{second:?}"
+    );
+    assert_eq!(first, End::Done(None));
+    assert!(std::fs::read(place.set.join("a.dat")).unwrap() == fx.plain["a.dat"]);
+    assert_eq!(get(fetch(), &place, &net, &|_| Ok(())), End::Done(None));
     std::fs::remove_dir_all(&root).unwrap();
 }
 

@@ -1762,3 +1762,34 @@ fn the_months_to_begin_at_are_read_from_the_files() {
         ]
     );
 }
+
+/// Releases that aren't read any more once the import tool ran.
+struct Before<'a>(&'a Published, &'a RefCell<Vec<Vec<String>>>);
+
+impl Releases for Before<'_> {
+    fn release(&self, repository: &str, asked: Option<&str>) -> Result<String, String> {
+        assert!(self.1.borrow().is_empty(), "{asked:?} is asked for after");
+        self.0.release(repository, asked)
+    }
+    fn bytes(&self, url: &str, limit: u64) -> Result<Vec<u8>, String> {
+        self.0.bytes(url, limit)
+    }
+}
+
+/// Once its folder is on a month a world says so at once: nothing slow comes between, in which a
+/// launcher that is closed would leave it on one month and its record on another.
+#[test]
+fn a_month_that_was_made_is_recorded_before_anything_else_is_asked() {
+    let stage = Stage::new();
+    // The month's last change came with a release before the newest, whose notes are asked for.
+    let newest = stage.published.0.borrow().clone();
+    let mut newest: serde_json::Value = serde_json::from_str(&newest).unwrap();
+    newest["layers"][1]["version"] = "0.2.0".into();
+    *stage.published.0.borrow_mut() = newest.to_string();
+    let releases = Before(&stage.published, &stage.ran);
+    let made = stage.by(&releases, |by| host(&stage.dir(), JUNE, by));
+    made.unwrap();
+    let record = host_world::record(&stage.dir());
+    assert_eq!(record.month.as_deref(), Some(JUNE));
+    assert_eq!(record.notes, "- The changes of v0.2.0.");
+}

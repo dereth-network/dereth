@@ -41,7 +41,12 @@ fn nothing_is_got_until_a_person_asks_for_it() {
     let bytes = world.packed("portal-new") + world.packed("cell-some");
     assert_eq!(months.state(1), State::Needs { bytes });
     // What was got is read, and isn't kept beside what was read of it.
-    let left = |name: &str| std::fs::read_dir(world.at(name)).unwrap().count();
+    // The empty files that keep two programs from getting the same one stay.
+    let left = |name: &str| {
+        let all = std::fs::read_dir(world.at(name)).unwrap().flatten();
+        let locks = |e: &std::fs::DirEntry| e.path().extension().is_some_and(|x| x == "lock");
+        all.filter(|e| !locks(e)).count()
+    };
     assert_eq!((left("store/got"), left("store/downloads")), (0, 0));
 }
 

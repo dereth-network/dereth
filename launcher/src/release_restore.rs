@@ -88,11 +88,31 @@ fn base_file(sets: &[PathBuf], name: &str, iteration: u32) -> Option<(PathBuf, P
     None
 }
 
+/// Has the folder `dir` of a built restore to this launcher alone until what it gives is dropped, once
+/// no other builds it; the wait ends when `cancel` is set.
+fn alone(dir: &Path, cancel: &AtomicBool) -> Result<std::fs::File, String> {
+    let path = dir.with_extension("lock");
+    let failed = |e: std::io::Error| format!("{}: {e}", path.display());
+    if let Some(above) = path.parent() {
+        std::fs::create_dir_all(above).map_err(failed)?;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    let options = options.create(true).truncate(false).write(true);
+    let lock = options.open(&path).map_err(failed)?;
+    while let Err(std::fs::TryLockError::WouldBlock) = lock.try_lock() {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("stopped".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    Ok(lock)
+}
+
 /// [`build`] with the captures and pictures the recipe names got from the archive, each capture's
 /// download told to `report` by its id as it goes, until `cancel` is set.
 ///
 /// # Errors
-/// As [`build`]; and a download that is stopped.
+/// As [`build`]; and a download that is stopped. One that another launcher is building is waited for.
 pub fn get(
     library: &Path,
     sets: &[PathBuf],
@@ -100,6 +120,7 @@ pub fn get(
     cancel: &AtomicBool,
     report: &(dyn Fn(&str, Progress) + Sync),
 ) -> Result<Built, String> {
+    let _alone = alone(&folder(library, &restore.digest), cancel)?;
     let catalogue = Catalogue::built_in();
     let net = downloads::Https::new();
     let captures = library.join(dereth_datfetch::files::CAPTURES);
@@ -246,6 +267,22 @@ mod tests {
             dereth_dat::testing::classic_container(0x100, iteration, &records),
         )
         .unwrap();
+    }
+
+    /// A month another launcher is building is waited for, until the host stops that.
+    #[test]
+    fn a_month_another_launcher_builds_is_left_to_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let month = dir.path().join("restores/r1");
+        let go = AtomicBool::new(false);
+        let other = alone(&month, &go).unwrap();
+        let stopped = alone(&month, &AtomicBool::new(true));
+        assert_eq!(stopped.unwrap_err(), "stopped");
+        std::thread::scope(|s| {
+            let waits = s.spawn(|| alone(&month, &go).map(drop));
+            drop(other);
+            waits.join().unwrap().unwrap();
+        });
     }
 
     /// A month is built over the Library's set holding its base file, with its capture got once;

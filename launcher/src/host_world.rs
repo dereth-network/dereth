@@ -538,8 +538,7 @@ pub fn own_month(
     if let Some((served, files)) = served.zip(files) {
         let config = dir.join("empyrean.toml");
         let text = std::fs::read_to_string(&config).map_err(|e| e.to_string())?;
-        std::fs::write(&config, with_restore(&text, Some(files))?)
-            .map_err(|e| format!("{}: {e}", config.display()))?;
+        host_config::write(&config, &with_restore(&text, Some(files))?)?;
         served.restore = Some(files.digest.clone());
     }
     save(dir, &r)
@@ -1632,11 +1631,11 @@ pub fn apply_pending_with(dir: &Path, land: Option<&LandBuilder>) -> Result<(), 
             return Ok(None);
         };
         let config = dir.join("empyrean.toml");
-        if let Err(error) = std::fs::write(&config, next) {
+        if let Err(error) = host_config::write(&config, &next) {
             if !offer.land_only {
                 previous_pack_back(dir)?;
             }
-            return Err(format!("{}: {error}", config.display()));
+            return Err(error);
         }
         Ok(Some(before))
     })();
@@ -1731,9 +1730,7 @@ pub fn rollback(dir: &Path) -> Result<String, String> {
         Some(files) if hold_of(&text, dir).is_none() => Some(files.put_back(&text, dir)?),
         _ => None,
     };
-    let write = |text: &str| {
-        std::fs::write(&config, text).map_err(|e| format!("{}: {e}", config.display()))
-    };
+    let write = |text: &str| host_config::write(&config, text);
     if let Some(next) = &next {
         write(next)?;
     }
