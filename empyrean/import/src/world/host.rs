@@ -388,6 +388,7 @@ fn host(
         None => (made.month.join(super::stage::OVERLAY).is_dir())
             .then(|| format!("{MONTHS}/{}/{}", made.name, super::stage::OVERLAY)),
     };
+    let retail = overlay.is_some() && month.has_last_files(catalogue);
     let text = folder::configure(
         hosted.as_ref(),
         &Setting {
@@ -395,6 +396,7 @@ fn host(
             era: content.era,
             folder: &made.name,
             overlay: overlay.as_deref(),
+            retail,
             pair: &files.pair,
             name: o.name.as_deref(),
             listen: o.listen,
@@ -408,6 +410,7 @@ fn host(
         at: folder::address(network)?,
         era: content.era,
         own: has_own,
+        retail,
         features,
         modern: set_folder(places, catalogue, END_OF_RETAIL, pair, &files.pair),
         classic: if content.era.container_era() == ContainerEra::Classic {

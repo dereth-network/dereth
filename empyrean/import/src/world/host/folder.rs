@@ -351,6 +351,8 @@ pub(super) struct Setting<'a> {
     pub(super) folder: &'a str,
     /// The folder of its data files that lie over the base pair, when there are any.
     pub(super) overlay: Option<&'a str>,
+    /// Whether the retail client is sent those too, into its own files.
+    pub(super) retail: bool,
     /// The folder holding the base pair.
     pub(super) pair: &'a Path,
     /// The world's name, when the person gave one.
@@ -387,6 +389,10 @@ auth_db_path = "auth.db"
 [dat_overlay]
 # The month's: its own data files, over the base ones. Clients are sent them as they join.
 path = ""
+
+[ddd]
+# The month's: whether the retail client is sent them too, which it writes into its own files.
+enable_dat_patching = false
 
 [era]
 # The month's: the rules it is played by.
@@ -460,6 +466,10 @@ pub(super) fn configure(was: Option<&Hosted>, to: &Setting<'_>) -> Result<String
     set(&mut doc, &["server", "world_pack_path"], pack);
     let overlay = to.overlay.unwrap_or_default().to_owned();
     set(&mut doc, &["dat_overlay", "path"], value(overlay));
+    let patching = ["ddd", "enable_dat_patching"];
+    if to.retail || doc.get(patching[0]).is_some() {
+        set(&mut doc, &patching, value(to.retail));
+    }
     set(&mut doc, &["era", "profile"], value(to.era.name()));
     let text = doc.to_string();
     parse(&text)?;
@@ -518,6 +528,8 @@ pub(super) struct Joining {
     pub(super) classic: Option<PathBuf>,
     /// Whether the month has textures, models or looks of the world's own.
     pub(super) own: bool,
+    /// Whether the retail client is sent them too.
+    pub(super) retail: bool,
 }
 
 impl Joining {
@@ -588,12 +600,24 @@ pub(super) fn readme(out: &Path, month: &Month, pair: &Path, name: &str, join: &
         )
     };
     let switches = join.switches();
-    let own = if join.own {
+    let own = if join.retail {
+        format!(
+            "With the retail client:\n\
+             \n\
+             acclient.exe -rodat off -h {host} -p {port} -a <account> -v <password>\n\
+             \n\
+             The world has textures, models or looks of its own. The server sends them to every client as it\n\
+             joins. The retail client writes them into its own data files, so start it from a copy of its\n\
+             folder. The Dereth launcher makes that copy for you.\n\
+             \n"
+        )
+    } else if join.own {
         "The world has textures, models or looks of its own. The server sends them to the Dereth client as\n\
          you join. It sends none to the retail client, which can show things wrongly here.\n\
          \n"
+            .to_owned()
     } else {
-        ""
+        String::new()
     };
     format!(
         "{name}\n\

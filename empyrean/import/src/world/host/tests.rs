@@ -1757,6 +1757,46 @@ fn a_changed_record_alone_is_sent_to_a_player_who_was_here() {
     assert_eq!(f.sent(ICON).unwrap().0, b"winter");
 }
 
+/// The retail client has the last month's files: over those it is sent what a world brings, which it
+/// writes into its own.
+#[test]
+fn the_retail_client_is_sent_a_world_s_artwork_over_the_last_files_alone() {
+    let mut f = Fixture::new("own-retail");
+    let last = Catalogue::built_in();
+    let last = &last.set(END_OF_RETAIL).unwrap().iterations;
+    let (portal, cell) = (last.portal.unwrap(), last.cell.unwrap());
+    let patch = f.dir.0.join("world/patches").join(OTHER_PAIR);
+    let patch = patch.join("patch.toml");
+    let text = fs::read_to_string(&patch).unwrap();
+    let text = text
+        .replace(
+            "portal_iteration = 9",
+            &format!("portal_iteration = {portal}"),
+        )
+        .replace("cell_iteration = 8", &format!("cell_iteration = {cell}"));
+    fs::write(&patch, text).unwrap();
+    let pair = f.dir.0.join("dats/last");
+    let records = [(SETUP, b"plain".to_vec()), (ICON, b"plain".to_vec())];
+    dat_of(&pair, "portal.dat", PORTAL_DATFILE, portal, &records);
+    let records = [(ROOM, b"plain".to_vec())];
+    dat_of(&pair, "cell.dat", CELL_DATFILE, cell, &records);
+    let sent = |f: &Fixture| f.config().ddd.enable_dat_patching;
+    let readme = |f: &Fixture| fs::read_to_string(f.out(README)).unwrap();
+
+    f.host(OTHER_PAIR).unwrap();
+    assert!(!sent(&f), "that client has all of it");
+    f.brings(None, PLAIN_SURFACE, OWN_LOCK);
+    f.host(OTHER_PAIR).unwrap();
+    assert!(sent(&f));
+    let command = "acclient.exe -rodat off -h 127.0.0.1 -p ";
+    assert!(readme(&f).contains(command), "{}", readme(&f));
+
+    f.options.out = f.dir.0.join("hosted-first");
+    f.host(FIRST).unwrap();
+    assert!(!f.config().dat_overlay.path.is_empty() && !sent(&f));
+    assert!(!readme(&f).contains("acclient"), "{}", readme(&f));
+}
+
 #[test]
 fn artwork_that_is_not_saved_stands_in_place_of_the_pack_s_own() {
     let mut f = Fixture::new("own-unsaved");

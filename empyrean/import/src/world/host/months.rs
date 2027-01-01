@@ -150,6 +150,16 @@ fn month(l: &LayerDef, world: &toml::Table, pins: Vec<Pin>) -> Result<Month, Str
 }
 
 impl Month {
+    /// Whether the files it is played on are the last retail ones as they are, which the retail
+    /// client has: what its world adds to them is then all that client lacks.
+    pub(super) fn has_last_files(&self, catalogue: &Catalogue) -> bool {
+        let same =
+            |(mine, last): (Pair, Pair)| (mine.portal, mine.cell) == (last.portal, last.cell);
+        self.land.is_none()
+            && self.recipe.is_none()
+            && self.pair.zip(last_pair(catalogue)).is_some_and(same)
+    }
+
     /// The same month, needing the files of what the world borrows too.
     pub(super) fn borrowing(mut self, files: BTreeSet<Source>) -> Self {
         for file in files {
