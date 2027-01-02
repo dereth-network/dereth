@@ -971,7 +971,8 @@ empyrean-server --config my-server/empyrean.toml
 ```
 
 `--name`, `--listen <address>[:<port>]` and `--dats <folder>` set the world's name, where it listens
-and the data files' folder in place of what `Config.js` says. `--json` and `--progress` are for a
+and the data files' folder in place of what `Config.js` says. On another computer than ACE's, give
+`--dats`: the server doesn't start without the game's data files. `--json` and `--progress` are for a
 program that runs the command.
 
 Tell the players whose names changed. And leave ACE off: what is done there after the dumps doesn't

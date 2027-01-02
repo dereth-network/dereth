@@ -374,8 +374,33 @@ fn a_house_of_the_operators_without_a_boot_spot_is_warned_of() {
     add("world.sql", &format!("{published}{}", own.concat()));
     let (code, r, e) = ace.run(&["--check", "--config", "Config.js"]);
     assert_eq!(code, 0, "{e}");
-    let warned = r["warnings"].as_array().unwrap();
+    let warned: Vec<&str> = (r["warnings"].as_array().unwrap().iter())
+        .filter_map(Value::as_str)
+        .filter(|w| w.contains("boot spot"))
+        .collect();
     assert_eq!(warned.len(), 1, "{warned:?}");
-    let said = warned[0].as_str().unwrap();
+    let said = warned[0];
     assert!(said.contains("42.0N, 33.5E has no boot spot"), "{said}");
+}
+
+/// An operator who moves to another computer is told before the server fails to start.
+#[test]
+fn a_folder_without_the_games_files_is_warned_of() {
+    let ace = Ace::new("dats", &account(1, "a"), "");
+    let warned = |more: &[&str]| -> Vec<String> {
+        let (code, r, e) = ace.run(&[&["--check"], more].concat());
+        assert_eq!(code, 0, "{e}");
+        (r["warnings"].as_array().unwrap().iter())
+            .filter_map(Value::as_str)
+            .filter(|w| w.contains("--dats"))
+            .map(str::to_owned)
+            .collect()
+    };
+    assert!(warned(&[])[0].starts_with("Name the folder"));
+    let said = warned(&["--config", "Config.js"]);
+    let sought = ace.path("dats").display().to_string();
+    assert!(said[0].contains(&sought), "{said:?}");
+    std::fs::create_dir(ace.path("here")).unwrap();
+    ace.write("here/client_portal.dat", "");
+    assert!(warned(&["--config", "Config.js", "--dats", "here"]).is_empty());
 }

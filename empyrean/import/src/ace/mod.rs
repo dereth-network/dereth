@@ -35,6 +35,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use dereth_dat::locate::{holds_classic_dats, holds_modern_dats};
 use empyrean_common::master_configuration::MasterConfiguration;
 use empyrean_common::toml_config;
 use empyrean_content::import::players::moved::{Moved, RenamedCharacter, Setting};
@@ -179,6 +180,7 @@ fn move_server(o: &Options, steps: &Steps) -> Result<bool, String> {
                 .to_owned(),
         );
     }
+    report.warnings.extend(no_dats(o, ace.as_ref()));
     let text = report.text();
     if let Some(file) = &o.report {
         std::fs::write(file, &text).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -255,6 +257,22 @@ fn beside(out: &Path) -> Result<Scratch, String> {
         return Err(format!("{} is in the way", dir.display()));
     }
     Ok(Scratch(dir))
+}
+
+/// What to do about the game's data files when they aren't where the server will look for them.
+fn no_dats(o: &Options, ace: Option<&AceConfig>) -> Option<String> {
+    let there = |d: &Path| holds_modern_dats(d) || holds_classic_dats(d);
+    let said = ace.map(|a| Path::new(&a.settings.config.server.dat_files_directory));
+    let Some(dats) = o.dats.as_deref().or(said) else {
+        let what = "Name the folder of the game's data files with --dats: the server doesn't start without them";
+        return Some(what.to_owned());
+    };
+    (!there(dats)).then(|| {
+        format!(
+            "The game's data files aren't in {}. Name their folder with --dats: the server doesn't start without them",
+            dats.display()
+        )
+    })
 }
 
 /// The server's configuration: ACE's own where there is one.
