@@ -59,6 +59,23 @@ mod real {
         server_of(source, pack)
     }
 
+    /// A server over the Launch dats and the Launch world's content pack.
+    #[cfg(feature = "launch-content")]
+    fn launch_server() -> TestServer {
+        let path = std::env::var_os("EMPYREAN_TEST_LAUNCH_FIXTURE")
+            .expect("set EMPYREAN_TEST_LAUNCH_FIXTURE to the hash-pinned fixture manifest");
+        let text = std::fs::read(path).expect("the Launch fixture's manifest");
+        let manifest: serde_json::Value = serde_json::from_slice(&text).unwrap();
+        let at = |key: &str| std::path::PathBuf::from(manifest[key].as_str().expect(key));
+        let source = empyrean_dat::RealDats::open_era(
+            &at("dat_directory"),
+            dereth_primitives::ContainerEra::Classic,
+        )
+        .expect("the Launch dats");
+        let pack = PackContent::open(&at("world_pack")).expect("the Launch world's pack");
+        server_of(source, pack)
+    }
+
     fn server_of(source: empyrean_dat::RealDats, pack: PackContent) -> TestServer {
         let dats = empyrean_dat::DatManager::initialize(Arc::new(source)).expect("the dats");
         TestServer::with_setup(dats, |w| {
@@ -538,6 +555,46 @@ mod real {
             .filter(|i| i.slot & ARMOR_LOCATIONS != 0)
             .count();
         assert!(suit >= 3, "{made:?}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(feature = "launch-content")]
+    #[test]
+    fn at_launch_every_kind_of_player_wields_a_weapon_of_its_skill_from_the_worlds_own_loot() {
+        let mut ts = launch_server();
+        let dir = scratch("playtest-gear-launch");
+        assert!(
+            tier_for_level(&ts.world, 50) > 1,
+            "a level 50 hunts past the first tier"
+        );
+        for (n, (kind, shield)) in [
+            ("melee-heavy", true),
+            ("archer", false),
+            ("war-mage", false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for gear in [Gear::Level, Gear::Better] {
+                let o = order(kind, 50, gear);
+                let made = previewed(&mut ts, &o, &dir, u32::try_from(n).unwrap()).unwrap();
+                println!("{made:#?}");
+                apart(&made);
+                let slots = by_slot(&made);
+                assert!(slots.contains_key(&Slot::Weapon), "{kind}: {made:?}");
+                assert_eq!(
+                    slots.contains_key(&Slot::Shield),
+                    shield,
+                    "{kind}: {made:?}"
+                );
+                assert!(
+                    Slot::ARMOR.iter().any(|s| slots.contains_key(s)),
+                    "{kind}: {made:?}"
+                );
+                let jewels = Slot::JEWELRY.iter().filter(|s| slots.contains_key(s));
+                assert_eq!(jewels.count() > 0, gear == Gear::Better, "{kind}: {made:?}");
+            }
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

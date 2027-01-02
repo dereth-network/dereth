@@ -284,30 +284,42 @@ pub fn generate_kind(
             })
             .collect();
         let e = entries[rng::weighted(r, &weights)];
-        let Some(mut item) =
-            world_object_factory::create_new_world_object_by_wcid_in_world(w, e.wcid)
-        else {
-            continue;
-        };
-        let ty = ItemType(int(&item, PropertyInt::ItemType, 0) as u32);
-        if !matches!(
-            ty,
-            ItemType::MeleeWeapon
-                | ItemType::MissileWeapon
-                | ItemType::Caster
-                | ItemType::Armor
-                | ItemType::Clothing
-                | ItemType::Jewelry
-                | ItemType::Gem
-        ) {
-            log::error!("unsupported source loot item type for {}", e.wcid);
-            crate::managers::guid_manager::recycle_dynamic_guid(w, item.guid);
-            continue;
+        if let Some(item) = generate_entry(w, p, t, c, e, q, r) {
+            return Some(item);
         }
-        mutation::mutate(w, &mut item, p, t, c, e, q, r);
-        return Some(item);
     }
     None
+}
+
+/// The item entry `e` of category `c` names, mutated as a drop of tier `t`.
+#[allow(clippy::too_many_arguments)]
+pub fn generate_entry(
+    w: &mut World,
+    p: &SourceLootPolicy,
+    t: &Tier,
+    c: &Category,
+    e: &Entry,
+    q: f64,
+    r: &mut impl LootRng,
+) -> Option<WorldObject> {
+    let mut item = world_object_factory::create_new_world_object_by_wcid_in_world(w, e.wcid)?;
+    let ty = ItemType(int(&item, PropertyInt::ItemType, 0) as u32);
+    if !matches!(
+        ty,
+        ItemType::MeleeWeapon
+            | ItemType::MissileWeapon
+            | ItemType::Caster
+            | ItemType::Armor
+            | ItemType::Clothing
+            | ItemType::Jewelry
+            | ItemType::Gem
+    ) {
+        log::error!("unsupported source loot item type for {}", e.wcid);
+        crate::managers::guid_manager::recycle_dynamic_guid(w, item.guid);
+        return None;
+    }
+    mutation::mutate(w, &mut item, p, t, c, e, q, r);
+    Some(item)
 }
 pub(super) fn int(o: &WorldObject, p: PropertyInt, default: i32) -> i32 {
     o.get_property(p).unwrap_or(default)

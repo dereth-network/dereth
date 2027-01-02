@@ -406,6 +406,26 @@ pub fn launch_content(profile: Profile) -> Report {
     )
 }
 
+/// The gear of a playtest character of the Launch world (tier 1), drawn from the loot tables that
+/// world carries. NO-ORACLE without the fixture, as the play tests are.
+pub fn launch_gear(profile: Profile) -> Report {
+    launch_fixture_row(
+        "server real content: empyrean-command (Launch world)",
+        profile,
+        &[
+            "-p",
+            "empyrean-command",
+            "--features",
+            "launch-content",
+            "--test",
+            "all",
+            "commands::playtest_gear::real::at_launch_",
+            "--",
+            "--test-threads=1",
+        ],
+    )
+}
+
 /// The Launch world as rows (tier 1): the pack's rows, written and read back, rebuild it with
 /// every record the converter wrote. NO-ORACLE without the fixture, as the play tests are.
 pub fn launch_rows(profile: Profile) -> Report {

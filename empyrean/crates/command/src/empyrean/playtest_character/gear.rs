@@ -16,12 +16,16 @@
 //!   and adds jewelry, a trinket and, where the era's loot has them, a cloak;
 //! - **a slot filled with a chosen item** takes it as it is, and is refused when the item cannot
 //!   go there or the character cannot wear or wield it.
+//!
+//! A world of the first loot rules ([`LootRules::Ac1999`]) carries its loot tables itself, and
+//! ACE's roll nothing there: its weapons, armor, shields and jewelry are drawn from its own.
 
 use dereth_progression::gear::{self as rule, Requirement, Slot};
 use dereth_progression::order::{Gear, Order};
 use dereth_progression::{Build, Tables};
 use empyrean_common::era::{EraId, LootRules};
 use empyrean_common::random::with_seed;
+use empyrean_content::loot::SourceLootPolicy;
 use empyrean_content::models::world::TreasureDeath;
 use empyrean_entity::enums::{PropertyDataId, PropertyInt, PropertyString, WeenieType};
 use empyrean_entity::Biota;
@@ -33,10 +37,11 @@ use empyrean_world::factories::loot_generation_factory::tables_logic::wcids::{
     armor_wcids, weapon_wcids,
 };
 use empyrean_world::factories::world_object_factory::create_new_world_object_by_wcid_in_world;
+use empyrean_world::source_loot::{self, rng};
 use empyrean_world::world_objects::world_object::WorldObject;
 use empyrean_world::World;
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// The slots a suit covers: head, hands, feet, and the six armor slots of the body.
 pub const ARMOR_SLOTS: u32 = rule::ARMOR_LOCATIONS;
@@ -140,6 +145,12 @@ pub fn tier_for_level(w: &World, level: u32) -> u32 {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let medians = known.entry(w.era.id).or_insert_with(|| {
         let deaths = w.content.get_all_treasure_death();
+        let tier_of = |id: u32| {
+            if w.era.loot_rules == LootRules::Ac1999 {
+                return loot::death_loot_profile(w, id, None).map(|p| p.tier());
+            }
+            deaths.get(&id).map(|t| t.tier)
+        };
         let mut creatures = Vec::new();
         for weenie in w.content.get_all_weenies() {
             if weenie.r#type != WeenieType::Creature.0.cast_signed() {
@@ -158,10 +169,7 @@ pub fn tier_for_level(w: &World, level: u32) -> u32 {
                 .iter()
                 .filter(|d| d.r#type == PropertyDataId::DeathTreasureType.0)
             {
-                if let Some(tier) = deaths
-                    .get(&d.value)
-                    .and_then(|t| u32::try_from(t.tier).ok())
-                {
+                if let Some(tier) = tier_of(d.value).and_then(|t| u32::try_from(t).ok()) {
                     creatures.push((level, tier));
                 }
             }
@@ -198,11 +206,56 @@ fn locations_of(w: &World, wcid: WeenieClassName) -> u32 {
         .map_or(0, i32::cast_unsigned)
 }
 
+/// The skill class `wcid` is wielded with, as its weenie says.
+fn skill_of(w: &World, wcid: WeenieClassName) -> Option<u32> {
+    let weenie = w.content.get_cached_weenie(u32::try_from(wcid.0).ok()?)?;
+    u32::try_from(weenie.get_property(PropertyInt::WeaponSkill)?).ok()
+}
+
 /// Where `item` may be worn or wielded.
 #[must_use]
 pub fn valid_locations(item: &Biota) -> u32 {
     item.get_property(PropertyInt::ValidLocations)
         .map_or(0, i32::cast_unsigned)
+}
+
+/// The loot tables the world carries itself and the tier of theirs nearest `tier`, where it has
+/// the first loot rules.
+fn own_tables(w: &World, tier: u32) -> Option<(Arc<SourceLootPolicy>, u32)> {
+    if w.era.loot_rules != LootRules::Ac1999 {
+        return None;
+    }
+    let tables = w.content.get_source_loot_policy()?;
+    let highest = *tables.tiers.keys().next_back()?;
+    Some((tables, tier.clamp(1, highest)))
+}
+
+/// A drop of `tier` from the world's own tables of `kind` (of its category `only`, when one is
+/// named), of a class that `fits`.
+fn own_try(
+    w: &mut World,
+    kind: &str,
+    only: Option<&str>,
+    tier: u32,
+    fits: impl Fn(&World, WeenieClassName) -> bool,
+) -> Option<WorldObject> {
+    let (tables, tier) = own_tables(w, tier)?;
+    let fitting: Vec<_> = tables
+        .pools
+        .get(kind)?
+        .iter()
+        .filter(|c| only.is_none_or(|o| c.category == o))
+        .flat_map(|c| c.entries.iter().map(move |e| (c, e)))
+        .filter(|(c, e)| c.base_tier.max(e.base_tier) <= tier)
+        .filter(|(_, e)| fits(w, WeenieClassName(e.wcid.cast_signed())))
+        .collect();
+    if fitting.is_empty() {
+        return None;
+    }
+    let mut r = rng::ThreadRng;
+    let (category, entry) = fitting[rng::index(&mut r, fitting.len())];
+    let t = tables.tiers.get(&tier)?;
+    source_loot::generate_entry(w, &tables, t, category, entry, 0.0, &mut r)
 }
 
 /// What the loot values `item` at: how better gear tells the best of its rolls.
@@ -266,6 +319,21 @@ fn of_skill(item: &Biota, skill: u32) -> bool {
         == Some(skill)
 }
 
+/// A weapon for main skill `skill` from the world's own tables, a drop of `tier`.
+fn own_weapon(w: &mut World, skill: u32, tier: u32) -> Option<WorldObject> {
+    const BOW: u32 = 2;
+    const CROSSBOW: u32 = 3;
+    const THROWN: u32 = 12;
+    let kind = match skill {
+        31..=34 | 43 | 54 => "casters",
+        BOW | CROSSBOW | THROWN => "missile-weapons",
+        _ => "melee-weapons",
+    };
+    own_try(w, kind, None, tier, |w, wcid| {
+        kind == "casters" || skill_of(w, wcid) == Some(skill)
+    })
+}
+
 /// One weapon rolled at `tier` for main skill `skill`, kept when the character can wield it (and,
 /// for the off hand, when it is wielded in one hand).
 fn weapon_try(
@@ -277,6 +345,7 @@ fn weapon_try(
 ) -> Option<WorldObject> {
     let death = profile(tier);
     let item = match weapon_class(w, skill, &death) {
+        _ if w.era.loot_rules == LootRules::Ac1999 => own_weapon(w, skill, tier),
         Some(wcid) => {
             if one_hand && weapon_slot(locations_of(w, wcid)) != rule::ONE_HANDED {
                 return None;
@@ -325,12 +394,29 @@ pub fn weapon_slot(valid: u32) -> u32 {
     Slot::Weapon.location(valid).unwrap_or(valid)
 }
 
-/// The armor type a suit of `tier` is, chosen on the suit's own seed as the tier's armor type
-/// chances choose it; only a type whose pieces the loot tables list.
-fn suit_type(w: &World, tier: u32, seed: u64) -> Option<TreasureArmorType> {
+/// What a suit's pieces are all of: an armor type of the loot tables, or a category of armor of
+/// the world's own.
+#[derive(Debug)]
+enum Suit {
+    Type(TreasureArmorType),
+    Own(String),
+}
+
+/// What a suit of `tier` is, chosen on the suit's own seed: as the tier's armor type chances
+/// choose it, and only a type whose pieces the loot tables list; or any armor the world's own
+/// tables drop at the tier.
+fn suit_type(w: &World, tier: u32, seed: u64) -> Option<Suit> {
     use empyrean_tables::logic::era::infiltration;
     use empyrean_tables::tables::wcids::armor_wcids::STATIC_CTOR_BUILD_COMBINED_ARGS as TABLES;
     let death = profile(tier);
+    if let Some((own, tier)) = own_tables(w, tier) {
+        let all = own.pools.get("armor")?.iter();
+        let dropped: Vec<_> = all.filter(|c| c.base_tier <= tier).collect();
+        return (!dropped.is_empty()).then(|| {
+            let i = with_seed(seed, || rng::index(&mut rng::ThreadRng, dropped.len()));
+            Suit::Own(dropped[i].category.clone())
+        });
+    }
     let end_of_retail = w.era.loot_rules == LootRules::EndOfRetail;
     with_seed(seed, || {
         (0..40).find_map(|_| {
@@ -342,23 +428,36 @@ fn suit_type(w: &World, tier: u32, seed: u64) -> Option<TreasureArmorType> {
                 let kind = infiltration::roll_armor_type(death.tier);
                 infiltration::roll_armor(kind, death.unknown_chances)?.1
             };
-            TABLES.iter().any(|(_, k)| *k == kind).then_some(kind)
+            TABLES
+                .iter()
+                .any(|(_, k)| *k == kind)
+                .then_some(Suit::Type(kind))
         })
     })
 }
 
-/// A piece of armor type `kind` for `slot`, at `tier`: rolled from the type's pieces, kept when
-/// it covers the slot, nothing in `covered`, and the character can wear it.
+/// A piece of `suit` for `slot`, at `tier`: rolled from the suit's pieces, kept when it covers the
+/// slot, nothing in `covered`, and the character can wear it.
 fn piece_try(
     w: &mut World,
     who: &Wielder<'_>,
-    kind: TreasureArmorType,
+    suit: &Suit,
     slot: Slot,
     tier: u32,
     covered: u32,
 ) -> Option<WorldObject> {
     use empyrean_tables::tables::wcids::armor_wcids::STATIC_CTOR_BUILD_COMBINED_ARGS as TABLES;
-    let table = TABLES.iter().find(|(_, k)| *k == kind)?.0;
+    let kind = match suit {
+        Suit::Type(kind) => kind,
+        Suit::Own(category) => {
+            return own_try(w, "armor", Some(category), tier, |w, wcid| {
+                slot.location(locations_of(w, wcid))
+                    .is_some_and(|at| at & covered == 0)
+            })
+            .filter(|i| who.meets(&i.biota));
+        }
+    };
+    let table = TABLES.iter().find(|(_, k)| k == kind)?.0;
     let wcid = table.roll(0.0);
     let at = slot.location(locations_of(w, wcid))?;
     if at & covered != 0 {
@@ -371,6 +470,12 @@ fn piece_try(
 /// shield the character can carry.
 fn shield_try(w: &mut World, who: &Wielder<'_>, tier: u32) -> Option<WorldObject> {
     use empyrean_tables::logic::era::infiltration;
+    if w.era.loot_rules == LootRules::Ac1999 {
+        return own_try(w, "armor", None, tier, |w, wcid| {
+            Slot::Shield.location(locations_of(w, wcid)).is_some()
+        })
+        .filter(|i| who.meets(&i.biota));
+    }
     let death = profile(tier);
     let wcid = if w.era.loot_rules == LootRules::EndOfRetail {
         let mut kind = empyrean_tables::logic::tables::armor_type_chance::roll(death.tier);
@@ -386,6 +491,12 @@ fn shield_try(w: &mut World, who: &Wielder<'_>, tier: u32) -> Option<WorldObject
 /// A piece of jewelry, a trinket or a cloak for `slot`, a drop of `tier`, kept when it goes there
 /// and the character can wear it.
 fn jewel_try(w: &mut World, who: &Wielder<'_>, slot: Slot, tier: u32) -> Option<WorldObject> {
+    if w.era.loot_rules == LootRules::Ac1999 {
+        return own_try(w, "jewelry", None, tier, |w, wcid| {
+            slot.location(locations_of(w, wcid)).is_some()
+        })
+        .filter(|i| who.meets(&i.biota));
+    }
     let kind = if slot == Slot::Cloak {
         TreasureItemType::Cloak
     } else {
@@ -510,14 +621,14 @@ pub fn outfit(
     }
 
     // The suit: one armor type, each slot's piece on its own seed.
-    if let Some(kind) = suit_type(w, tier, rule::suit_seed(order.seed)) {
+    if let Some(suit) = suit_type(w, tier, rule::suit_seed(order.seed)) {
         for slot in Slot::ARMOR {
             if !free(covered, slot) {
                 continue;
             }
             let have = covered;
             if let Some(item) = roll(w, seed(slot), PIECE_TRIES, keep, |w| {
-                piece_try(w, who, kind, slot, tier, have)
+                piece_try(w, who, &suit, slot, tier, have)
             }) {
                 put(&mut worn, &mut covered, item, slot);
             }

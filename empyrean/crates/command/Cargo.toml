@@ -14,6 +14,8 @@ doctest = false
 # Tier switch only: selects the real-content test modules, which read the retail dats under
 # DERETH_TEST_DAT_DIR and fail when they are absent.
 real-content = ["empyrean-dat/real-content"]
+# The same tests in the operator's Launch world, named by EMPYREAN_TEST_LAUNCH_FIXTURE.
+launch-content = ["real-content"]
 
 [dependencies]
 empyrean-world.workspace = true
