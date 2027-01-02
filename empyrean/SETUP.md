@@ -1286,10 +1286,9 @@ Keep `.empyrean-update` with the runtime until its recovery data is no longer ne
 
 ## Launch profile
 
-`[era] profile = "launch"` plays the world as it was in November 1999. Its rules and content are
-still being checked against 1999, so the server logs a warning at start, and nothing certifies a
-Launch world as complete. Use a separate shard and a `world.pack` built for `launch`; the pack may
-hold incomplete content for testing.
+`[era] profile = "launch"` plays the world as it was in November 1999, as far as what was recorded of
+it tells; some of it is missing or inferred. Use a separate shard and a `world.pack` built for
+`launch`.
 
 **What it sets.** The three original heritages and the 35 original skills, a level cap of 126, and
 total and unassigned experience held to 4,294,967,295. Skill costs and the experience curves come

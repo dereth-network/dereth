@@ -183,9 +183,6 @@ pub fn main(options: &Options) -> ExitCode {
     };
     apply_log_level(&config.server.log_level);
     log_paths(&config, &paths);
-    if config.era.profile == empyrean_common::era::EraId::Launch {
-        log::warn!("A Launch world's rules and content are still being checked against 1999");
-    }
 
     // Not ACE (V451): `[federation]` is read before anything starts. A world told to join the
     // Dereth Network with a setting it cannot serve does not start, as for any other setting
