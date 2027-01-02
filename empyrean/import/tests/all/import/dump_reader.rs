@@ -9,7 +9,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use empyrean_content::import::patch::Source;
+use empyrean_content::import::patch::{InputKind, Source};
 use empyrean_content::import::{self, build_from, check, default_now, Allow, Imported};
 use empyrean_content::models::world::Event;
 use empyrean_content::pack::{Pack, TableId};
@@ -105,6 +105,57 @@ fn a_multi_line_insert_imports_the_same_rows_as_a_single_line_one() {
     let (c, _) = build_from(one_line.as_bytes(), no_sources(), default_now()).unwrap();
     let (d, id) = build_from(multi_line.as_bytes(), no_sources(), default_now()).unwrap();
     assert_eq!(rows(&ia), rows(&id));
+    assert_same_records(&c, &d);
+}
+
+/// MariaDB's program writes a generated column's value too, and names no columns.
+#[test]
+fn a_dump_with_its_generated_columns_values_reads_as_one_without() {
+    let statement = |guid: u32, generated: &str| {
+        format!(
+            "INSERT INTO `landblock_instance` VALUES ({guid},{generated}100,2847146009,1,2,3,\
+             1,0,0,0,'\\0','2021-11-01 00:00:00');\n"
+        )
+    };
+    let dump = fixture::dump();
+    let mysql = dump.clone() + &statement(2_056_994_900, "");
+    let mariadb = dump + &statement(2_056_994_900, "43444,");
+
+    let (a, ia) = import::import(mysql.as_bytes()).unwrap();
+    let (b, ib) = import::import(mariadb.as_bytes()).unwrap();
+    assert_eq!(rows(&ia), rows(&ib));
+    assert_same_records(&a, &b);
+
+    let (c, _) = build_from(mysql.as_bytes(), no_sources(), default_now()).unwrap();
+    let (d, _) = build_from(mariadb.as_bytes(), no_sources(), default_now()).unwrap();
+    assert_same_records(&c, &d);
+}
+
+/// ACE kept an emote's motion in a signed column until October 2021.
+#[test]
+fn a_dump_with_signed_motions_has_the_motions_of_an_unsigned_one() {
+    let unsigned = fixture::dump().replace(",318767235,'first'", ",2147483708,'first'");
+    let signed = unsigned
+        .replace("`motion` int(10) unsigned", "`motion` int(11)")
+        .replace(",2147483708,'first'", ",-2147483588,'first'");
+    assert!(signed.contains("`motion` int(11) DEFAULT NULL") && signed.contains("-2147483588"));
+
+    let (a, _) = import::import(unsigned.as_bytes()).unwrap();
+    let (b, _) = import::import(signed.as_bytes()).unwrap();
+    assert_same_records(&a, &b);
+
+    // Content files for the world as it is now, over the old dump, write unsigned numbers.
+    let patch = || {
+        std::iter::once(Ok(Source {
+            kind: InputKind::Sql,
+            path: PathBuf::from("motion.sql"),
+            bytes: b"INSERT INTO `weenie_properties_emote_action` (`emote_Id`, `order`, `type`, \
+                     `delay`, `extent`, `motion`) VALUES (2, 7, 5, 0, 1, 2147483709);"
+                .to_vec(),
+        }))
+    };
+    let (c, _) = build_from(unsigned.as_bytes(), patch(), default_now()).unwrap();
+    let (d, _) = build_from(signed.as_bytes(), patch(), default_now()).unwrap();
     assert_same_records(&c, &d);
 }
 

@@ -732,11 +732,14 @@ pub fn scan<R: BufRead, S: DumpSink>(reader: R, sink: &mut S) -> Result<Scanned,
                 }
                 let columns = table_columns(s, cur.i)
                     .map_err(|what| sql(line_no, format!("CREATE TABLE `{name}`: {what}")))?;
-                let def = TableDef {
+                let mut def = TableDef {
                     name,
                     columns,
                     sql: String::from_utf8_lossy(s.trim_ascii()).into_owned(),
                 };
+                if EMOTE_ACTIONS.contains(&def.name.as_str()) {
+                    make_motion_unsigned(&mut def.sql);
+                }
                 sink.create_table(&def)?;
                 if let Some(i) = tables.iter().position(|t| t.name == def.name) {
                     tables[i] = def;
@@ -809,7 +812,16 @@ pub fn scan<R: BufRead, S: DumpSink>(reader: R, sink: &mut S) -> Result<Scanned,
                         ));
                     }
                 }
-                let columns: Vec<String> = explicit.unwrap_or_else(|| tables[ti].insert_order());
+                // MariaDB's program writes the generated columns' values too, and doesn't say so.
+                let mut with_generated = explicit
+                    .is_none()
+                    .then(|| tables[ti].columns.iter().map(|c| c.name.clone()).collect());
+                let mut columns: Vec<String> =
+                    explicit.unwrap_or_else(|| tables[ti].insert_order());
+                let motion = EMOTE_ACTIONS
+                    .contains(&name.as_str())
+                    .then(|| columns.iter().position(|c| c == "motion"))
+                    .flatten();
                 let values_at = cur.i;
                 let body = &s[values_at..];
                 let mut values: Vec<Value<'_>> = Vec::new();
@@ -826,10 +838,23 @@ pub fn scan<R: BufRead, S: DumpSink>(reader: R, sink: &mut S) -> Result<Scanned,
                     };
                     let parsed = parse_tuple_ext(body, pos, &mut values)
                         .map_err(|what| sql(line_at(s, line_no, tuple_at()), what))?;
-                    let Some((consumed, plain)) = parsed else {
+                    let Some((consumed, mut plain)) = parsed else {
                         break;
                     };
+                    if let Some(v) = motion.and_then(|i| values.get_mut(i)) {
+                        if let Some(unsigned) = unsigned_motion(v) {
+                            *v = unsigned;
+                            plain = false;
+                        }
+                    }
                     row_counts[ti] += 1;
+                    if values.len() != columns.len() {
+                        if let Some(all) = with_generated
+                            .take_if(|all: &mut Vec<String>| all.len() == values.len())
+                        {
+                            columns = all;
+                        }
+                    }
                     if values.len() != columns.len() {
                         return Err(sql(
                             line_at(s, line_no, tuple_at()),
@@ -877,6 +902,35 @@ pub fn scan<R: BufRead, S: DumpSink>(reader: R, sink: &mut S) -> Result<Scanned,
         }
     }
     Ok(scanned)
+}
+
+/// The tables of emotes' actions, a weenie's and a player's thing's. Until October 2021 ACE kept
+/// their `motion` in a signed column, where a motion above `0x7FFFFFFF` is a negative number.
+const EMOTE_ACTIONS: [&str; 2] = [
+    "weenie_properties_emote_action",
+    "biota_properties_emote_action",
+];
+
+/// Gives `motion` the unsigned type it has had since, when a `CREATE TABLE` is from before.
+fn make_motion_unsigned(sql: &mut String) {
+    const COLUMN: &str = "`motion` int";
+    let Some(at) = sql.to_ascii_lowercase().find(COLUMN) else {
+        return;
+    };
+    let mut at = at + COLUMN.len();
+    if sql[at..].starts_with('(') {
+        at += sql[at..].find(')').map_or(0, |i| i + 1);
+    }
+    let rest = sql[at..].trim_start().to_ascii_lowercase();
+    if !rest.starts_with("unsigned") {
+        sql.insert_str(at, " unsigned");
+    }
+}
+
+/// A negative motion as the unsigned number of the same bits.
+fn unsigned_motion(v: &Value<'_>) -> Option<Value<'static>> {
+    let n: i32 = core::str::from_utf8(v.bytes()?).ok()?.parse().ok()?;
+    (n < 0).then(|| Value::Quoted(n.cast_unsigned().to_string().into_bytes().into()))
 }
 
 /// A tuple in the plain form: `NULL`, bare numbers and `'…'` strings, comma-separated.

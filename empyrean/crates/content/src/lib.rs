@@ -18,7 +18,7 @@
 //! * [`adapter::weenie_converter`]: `WeenieConverter.ConvertToEntityWeenie`, into
 //!   [`empyrean_entity::Weenie`].
 //! * [`import`]: the SQL dump and content files → `world.pack` (the `empyrean-import` binary's
-//!   work).
+//!   work); [`import::players`]: dumps of ACE's shard and accounts → the server's two files.
 //! * [`export`] and [`gdle`]: ACE's `SQLFormatters` and `Source/ACE.Adapter` (the GDLE and
 //!   Lifestoned JSON formats).
 //! * [`pack`]: the container (our own format).

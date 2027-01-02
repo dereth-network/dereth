@@ -8,6 +8,7 @@ pub mod check;
 pub mod json;
 pub mod mysqldump;
 pub mod patch;
+pub mod players;
 pub mod sql;
 pub mod world_rows;
 

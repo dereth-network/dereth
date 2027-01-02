@@ -539,33 +539,26 @@ fn content_schema_mutations_refuse_publication() {
 }
 
 #[test]
-fn target_numeric_constraints_refuse_out_of_range_projection() {
-    let (root, repo, _) = fixture("target-constraints");
+fn a_motion_past_the_signed_range_is_kept() {
+    let (root, repo, _) = fixture("high-motion");
     let path = repo.join(DATABASE).join("3-Core/content.sql");
     let mut rows = std::fs::read_to_string(&path).unwrap();
-    rows.push_str("\nINSERT INTO `weenie_properties_emote` (`id`,`object_Id`,`category`) VALUES (999,100,1);\nINSERT INTO `weenie_properties_emote_action` (`emote_Id`,`order`,`type`,`motion`) VALUES (999,1,1,4294967295);\n");
+    rows.push_str("\nINSERT INTO `weenie_properties_emote` (`id`,`object_Id`,`category`) VALUES (999,100,1);\nINSERT INTO `weenie_properties_emote_action` (`emote_Id`,`order`,`type`,`motion`) VALUES (999,1,1,2147483708);\n");
     std::fs::write(path, rows).unwrap();
     git(&repo, &["add", "Server"]);
     git(
         &repo,
-        &[
-            "-c",
-            "core.hooksPath=",
-            "commit",
-            "-m",
-            "test: target range",
-        ],
+        &["-c", "core.hooksPath=", "commit", "-m", "test: high motion"],
     );
     let sha = git(&repo, &["rev-parse", "HEAD"]);
     let out = root.join("out");
-    let result = run(&repo, &sha, &out, true);
-    assert!(!result.status.success());
-    let error = String::from_utf8_lossy(&result.stderr);
-    assert!(
-        error.contains("world.sql") && error.contains("range"),
-        "{error}"
-    );
-    assert!(!out.exists());
+    success(run(&repo, &sha, &out, true));
+    let pack = PackContent::open(&out.join("world.pack")).unwrap();
+    let weenie = pack.get_weenie(100).unwrap();
+    let motions = (weenie.weenie_properties_emote.iter())
+        .flat_map(|e| &e.weenie_properties_emote_action)
+        .map(|a| a.motion);
+    assert!(motions.into_iter().any(|m| m == Some(0x8000_003C)));
 }
 
 /// Divergence: V462
