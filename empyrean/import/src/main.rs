@@ -34,7 +34,7 @@
 //! empyrean-import spawns [--world <world>] [--sql <dump.sql>] [--out <spawns.tsv>]
 //! empyrean-import schema [--out <schema.json>]
 //! empyrean-import looks
-//! empyrean-import ace --auth <dump.sql> --shard <dump.sql> --world <dump.sql> [--config <Config.js>] --check | --out <new folder>
+//! empyrean-import ace --config <Config.js> [--auth <dump.sql> --shard <dump.sql> --world <dump.sql>] --check | --out <new folder>
 //! empyrean-import ac1999 --revision <sha> [--source <repository|bundle>] [--target launch|classic-1999-10-09|source]
 //!             --allow-incomplete --out <new-directory>
 //! empyrean-import ac1999 package --bundle <bundle> --out <new-directory>
@@ -171,7 +171,7 @@ fn usage() -> ExitCode {
          \x20                  [--report <diff.json>]\n\
          \x20      empyrean-import --corrections <world.pack> [--report <corrections.json>]\n\
          \x20      empyrean-import --version\n\
-         \x20      empyrean-import ace --auth <dump.sql> --shard <dump.sql> --world <dump.sql> [--config <Config.js>] --check | --out <new folder>\n\
+         \x20      empyrean-import ace --config <Config.js> [--auth <dump.sql> --shard <dump.sql> --world <dump.sql>] --check | --out <new folder>\n\
          \x20                  (an ACE server moved to Empyrean: SETUP.md, section 7)\n\
          \x20      empyrean-import ac1999 --revision <sha> [--source <repository|bundle>] [--target launch|classic-1999-10-09|source]\n\
          \x20                  --allow-incomplete --out <new-directory>\n\

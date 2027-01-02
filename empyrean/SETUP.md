@@ -906,6 +906,10 @@ mysqldump -u root -p --single-transaction --result-file=ace_world.sql ace_world
 Use `--result-file`, not `>`: PowerShell's `>` damages the file. The dumps hold your players'
 password hashes and addresses, so keep them to yourself.
 
+Where MySQL's or MariaDB's own programs are on this computer, the command can make the dumps itself:
+give it only `--config`, and it reads the databases your `Config.js` names. In the commands below,
+leave out `--auth`, `--shard` and `--world` then.
+
 If the databases are from an old ACE, start the newest ACE on them once, with
 `AutoApplyDatabaseUpdates` on, before you dump them.
 
