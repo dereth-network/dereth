@@ -128,7 +128,18 @@ fn over_websocket(
                 let grant = u32::try_from(m.len()).expect("a message").to_le_bytes();
                 let _ = ws.send(Message::Binary(grant.to_vec().into()));
             }
-            Ok(Message::Close(frame)) => code = frame.map(|f| f.code),
+            Ok(Message::Close(frame)) => {
+                // Shown when the test fails: why the server broke the stream off.
+                if let Some(f) = &frame {
+                    println!(
+                        "closed after {} bytes: {:?} {}",
+                        got.len(),
+                        f.code,
+                        f.reason
+                    );
+                }
+                code = frame.map(|f| f.code);
+            }
             Ok(_) => {}
             Err(tungstenite::Error::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 panic!("nothing came within the guard")
