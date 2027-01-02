@@ -6,7 +6,8 @@
 //! `empyrean-import fetch` keeps in the user's cache folder; and every building the world places,
 //! with the doors that database stands at them ([`lyceum_foundry::buildings`]), kept beside the
 //! placements by the files' and the database's fingerprints; and the world's own dungeons, so the
-//! Dungeons tab opens at once.
+//! Dungeons tab opens at once. In a world that starts from a month of another the server database has
+//! no say: what stands there is what the world's own months place ([`Standing`]).
 //!
 //! A model is labeled with the town it stands in ([`Towns`]): the world's own places, when its
 //! import names them (its places record, or an older import's places file), else the game's map's
@@ -14,16 +15,21 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::Arc;
 
 use dereth_assets::Region;
 use dereth_client_contract::panels::map::MapPlace;
 use dereth_client_runtime::map_places::Naming;
 use dereth_primitives::EraId;
+use lyceum_annals::Annals;
 use lyceum_foundry::buildings::Catalog as Buildings;
 use lyceum_foundry::dats::DatSet;
 use lyceum_foundry::map::{LandBounds, WorldMap};
 use lyceum_foundry::models::Placements;
 use lyceum_foundry::sql_ids::{self, ServerContent};
+use lyceum_foundry::standing::Standing;
+
+use crate::mistake::{self, Mistake};
 
 /// What the gathering found.
 #[derive(Debug)]
@@ -36,6 +42,8 @@ pub struct Ready {
     /// The server's world: its weenies, instances and links; nothing when it was given no
     /// database.
     pub server: ServerContent,
+    /// What was read of who stands in a world that starts from a month of another.
+    pub standing: Option<Reading>,
     /// Every building the world places, what a drop copies; `None` when the files do not open.
     pub buildings: Option<Buildings>,
     /// The world's own dungeons, by landblock, with their rooms; `None` when the files do not
@@ -51,6 +59,100 @@ pub struct Ready {
     pub problem: Option<String>,
 }
 
+/// The months of a world that starts from a month of another, and what they are read with.
+#[derive(Clone, Debug)]
+pub struct Months {
+    /// The world's file, and the folder of what can be made again of it.
+    pub world: PathBuf,
+    pub kept: PathBuf,
+    /// The server's import tool, and its words.
+    pub import: PathBuf,
+    pub names: lyceum_foundry::content::Schema,
+    /// The pack the land is changed in: its name and folder.
+    pub pack: (String, PathBuf),
+}
+
+impl Months {
+    /// What stands in the world's newest update, as its files are now.
+    #[must_use]
+    pub fn read(&self) -> Reading {
+        Reading::of(&self.world, &self.names, &self.pack, || self.open())
+    }
+
+    fn open(&self) -> Result<Annals, String> {
+        let import = lyceum_foundry::export::ImportProgram(self.import.clone());
+        let ways = lyceum_foundry::months::Ways {
+            import: &import,
+            kept: &self.kept,
+            databases: None,
+        };
+        lyceum_foundry::months::open(&self.world, &ways, &lyceum_annals::Far::default())
+    }
+}
+
+/// What was read of who stands in a world.
+#[derive(Debug)]
+pub struct Reading {
+    /// The world doesn't open, or a file of it doesn't read.
+    pub stands: Result<Box<Standing>, String>,
+    /// What is wrong in the files of its own rows.
+    pub mistakes: Vec<Mistake>,
+    /// A database its months are made from isn't on this computer, which is why it doesn't open.
+    pub to_get: bool,
+}
+
+impl Reading {
+    /// What `open` reads of the world whose file is `world`, in the server's words `names`, when its
+    /// land is changed in the pack `name` in the folder `pack`.
+    pub fn of(
+        world: &Path,
+        names: &lyceum_foundry::content::Schema,
+        (name, pack): &(String, PathBuf),
+        open: impl FnOnce() -> Result<Annals, String>,
+    ) -> Self {
+        let home = world.parent().unwrap_or(Path::new("."));
+        let mut mistakes = mistake::unread(home);
+        let mut to_get = false;
+        let stands = open().and_then(|annals| {
+            to_get = annals.stopped.as_ref().is_some_and(|s| s.lacks.missing);
+            let mut more = mistake::of_rows(&annals.problems, annals.root());
+            more.extend(mistake::fields(home, &annals.schema));
+            let known: Vec<PathBuf> = mistakes.iter().map(|m| m.file.clone()).collect();
+            mistakes.extend(more.into_iter().filter(|m| !known.contains(&m.file)));
+            Standing::read(&annals, names, (name, pack)).map(Box::new)
+        });
+        Self {
+            stands,
+            mistakes,
+            to_get,
+        }
+    }
+}
+
+/// Reads who stands in a world, as often as it is asked.
+#[derive(Clone)]
+pub struct Reader(Arc<dyn Fn() -> Reading + Send + Sync>);
+
+impl std::fmt::Debug for Reader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Reader").finish_non_exhaustive()
+    }
+}
+
+impl Reader {
+    /// One that reads with `read`.
+    #[must_use]
+    pub fn new(read: impl Fn() -> Reading + Send + Sync + 'static) -> Self {
+        Self(Arc::new(read))
+    }
+
+    /// Who stands there now.
+    #[must_use]
+    pub fn read(&self) -> Reading {
+        (self.0)()
+    }
+}
+
 /// The gathering, running, and whether it reads a server database.
 #[derive(Debug)]
 pub struct Catalog {
@@ -63,26 +165,27 @@ impl Catalog {
     /// them (and the scenery of `region`) and the map drawn with the terrain types' `colors`, kept
     /// under `cache`, the weenies of the
     /// SQL file `database`, and the building catalog with the doors of `doors` (the server
-    /// database the session was given, or `database`), on a thread of its own.
+    /// database the session was given, or `database`), on a thread of its own. Of `months`, where
+    /// they are given, what stands in the world is read instead.
     #[must_use]
     pub fn start(
-        (dats, era, imports): (PathBuf, EraId, Vec<PathBuf>),
+        (dats, era, imports, begun): (PathBuf, EraId, Vec<PathBuf>, bool),
         region: Option<Region>,
-        database: Option<PathBuf>,
+        (database, months): (Option<PathBuf>, Option<Reader>),
         doors: Option<PathBuf>,
         cache: PathBuf,
         colors: Vec<[u8; 3]>,
     ) -> Self {
         let (tx, rx) = std::sync::mpsc::channel();
-        let reads = database.is_some();
+        let reads = database.is_some() || months.is_some();
         let spawned = std::thread::Builder::new()
             .name("model names".into())
             .spawn(move || {
                 let _ = tx.send(gather(
                     &dats,
-                    (era, &imports),
+                    (era, &imports, begun),
                     region.as_ref(),
-                    database,
+                    (database, months.as_ref()),
                     doors.as_deref(),
                     &cache,
                     &colors,
@@ -217,11 +320,24 @@ pub fn buildings_file(cache: &Path, set: &DatSet, towns: &Towns, doors: Option<&
     ))
 }
 
+/// A key of everything `content` places: another one when anything else stands anywhere.
+fn placed_key(content: &ServerContent) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for i in &content.instances {
+        (&i.guid, &i.weenie, i.cell).hash(&mut h);
+        for v in i.origin.iter().chain(&i.angles) {
+            v.to_bits().hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
 fn gather(
     dats: &Path,
-    (era, imports): (EraId, &[PathBuf]),
+    (era, imports, begun): (EraId, &[PathBuf], bool),
     region: Option<&Region>,
-    database: Option<PathBuf>,
+    (database, months): (Option<PathBuf>, Option<&Reader>),
     doors: Option<&Path>,
     cache: &Path,
     colors: &[[u8; 3]],
@@ -276,6 +392,8 @@ fn gather(
             Err(e) => problem = Some(format!("{}: {e}", path.display())),
         }
     }
+    let standing = months.map(Reader::read);
+    let stands = standing.as_ref().and_then(|s| s.stands.as_ref().ok());
     let dungeons = opened
         .as_ref()
         .ok()
@@ -294,8 +412,10 @@ fn gather(
             })
             .unwrap_or_default()
     };
-    // Over a land, the dungeons of the player's own files, which a pull copies in.
-    let files_dungeons = if imports.is_empty() {
+    // Over a land, the dungeons of the player's own files, which a pull copies in. Over a month's
+    // files they are those of the month, or of a later one.
+    let over_land = !imports.is_empty() && !begun;
+    let files_dungeons = if !over_land {
         std::collections::BTreeMap::new()
     } else {
         DatSet::open_era(dats, era)
@@ -323,7 +443,18 @@ fn gather(
     });
     let doors = doors.or(database.as_deref());
     let buildings = opened.ok().map(|set| {
-        let file = buildings_file(cache, &set, &towns, doors);
+        let file = match stands {
+            // What stands there is part of what is kept, since it changes as the world does.
+            Some(s) => {
+                let of = buildings_file(cache, &set, &towns, None);
+                of.with_extension(format!("{:016x}.tsv", placed_key(s.content())))
+            }
+            None => buildings_file(cache, &set, &towns, doors),
+        };
+        let file = match begun {
+            true => file.with_extension("month.tsv"),
+            false => file,
+        };
         Buildings::load(&file).unwrap_or_else(|| {
             // The database the session was given on its command line, read here for its doors.
             let given = (doors.is_some() && database.as_deref() != doors)
@@ -331,9 +462,10 @@ fn gather(
                 .flatten()
                 .map(|b| sql_ids::server_content(&String::from_utf8_lossy(&b)));
             let content = given.as_ref().or((database.is_some()).then_some(&server));
+            let content = content.or(stands.map(|s| s.content()));
             // Over an import, the player's own files' buildings it takes away too (AC1's on a
-            // converted land).
-            let files = (!imports.is_empty())
+            // converted land); but not what a month hasn't.
+            let files = over_land
                 .then(|| DatSet::open_era(dats, era).ok())
                 .flatten();
             let c = match &files {
@@ -351,6 +483,7 @@ fn gather(
         map,
         map_land,
         server,
+        standing,
         buildings,
         dungeons,
         dungeon_names,

@@ -47,10 +47,10 @@ pub(crate) struct Laid {
 }
 
 impl World {
-    /// The artwork the world brings of its own, as it is saved. It is read the first time, so that
-    /// is no question for a frame.
-    pub(crate) fn own(&self) -> &Laid {
-        self.artwork.get_or_init(|| {
+    /// The artwork and the land the world brings of its own, as they are saved. They are read the
+    /// first time, and when the land was saved since, so that is no question for a frame.
+    pub(crate) fn own(&self) -> Arc<Laid> {
+        self.artwork(|| {
             let world = &self.annals.world;
             let Ok(lineage) = lyceum_annals::repository::lineage(world) else {
                 return Laid::default();
@@ -65,9 +65,9 @@ impl World {
 
     /// The same as `view` has it, whose new files are in `store`.
     fn own_with(&self, view: &View<'_>, store: Option<&Store>) -> Laid {
-        let mut own = self.own().own.clone();
+        let saved = self.own();
+        let (mut own, mut wrong) = (saved.own.clone(), saved.wrong.clone());
         let annals = view.annals;
-        let mut wrong = self.own().wrong.clone();
         for (layer, pack, files) in view.anew(store) {
             let pack = view.pack(pack);
             let files = files.into_iter().map(|(path, b)| (path, Arc::from(b)));
@@ -84,8 +84,8 @@ impl World {
 
 impl Picture {
     /// The artwork the world brings of its own, with the changes in. No question for a frame.
-    pub(crate) fn own(&self) -> &Laid {
-        self.made.own(|| {
+    pub(crate) fn own(&self) -> Arc<Laid> {
+        self.made.own(self.world.land(), || {
             let store = self.world.store.get();
             self.world.own_with(&self.view(), store)
         })
@@ -166,8 +166,12 @@ fn lock(view: &View<'_>, saved: &WorldLock) -> WorldLock {
     for (name, at) in view.borrowed() {
         out.borrow_from(&name, at);
     }
+    // Those of its land are given by another program, which may have saved since.
+    for (symbol, id) in saved.of(Kind::Cell) {
+        out.insert(Kind::Cell, symbol, id);
+    }
     for (kind, all) in &view.numbers() {
-        let Some(kind) = Kind::parse(kind) else {
+        let Some(kind) = Kind::parse(kind).filter(|k| *k != Kind::Cell) else {
             continue;
         };
         for (symbol, id) in all {

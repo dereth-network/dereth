@@ -28,6 +28,22 @@ pub fn kept(world: &Path) -> PathBuf {
     lyceum_foundry::months::folder(&cache(), world)
 }
 
+/// `path` without the `\\?\` prefix a canonical path carries on Windows: the spelling a person
+/// writes for the same file.
+#[must_use]
+pub fn plain_path(path: &Path) -> PathBuf {
+    let Some(text) = path.to_str() else {
+        return path.to_path_buf();
+    };
+    if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{share}"));
+    }
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => path.to_path_buf(),
+    }
+}
+
 /// The folder of the user's cache.
 #[must_use]
 pub fn cache() -> PathBuf {

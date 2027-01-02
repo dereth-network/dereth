@@ -45,7 +45,7 @@ const FAR: f64 = 0.35;
 /// The places of the month that have names, as far as it is known.
 #[derive(Debug, Default)]
 pub(super) struct Names {
-    atlas: Slot<(usize, u64, Option<Here>), Atlas>,
+    atlas: Slot<(usize, u64, Option<Here>, u64), Atlas>,
     /// The last picture in which what leads somewhere was changed, by its number.
     since: u64,
 }
@@ -66,7 +66,8 @@ impl Names {
         let files = now.files.months(now);
         // Which spells lead somewhere the month's files say, so they are waited for.
         if files.is_some() || !now.files.are_given() {
-            let key = (now.at, self.since, files.as_ref().map(|m| here(m, now.at)));
+            let files_here = files.as_ref().map(|m| here(m, now.at));
+            let key = (now.at, self.since, files_here, now.world.land());
             let picture = Arc::clone(now.picture);
             self.atlas.want(now.jobs, &key, move || {
                 let month = files.and_then(|m| m.nearest(key.0).ok());

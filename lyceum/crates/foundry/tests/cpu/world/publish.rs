@@ -954,7 +954,7 @@ fn game_map() -> Vec<u8> {
 
 /// A region of two terrains, the deep sea's (0) and the grassland's (1), each height-table step two
 /// meters.
-fn sea_and_grass() -> Vec<u8> {
+pub fn sea_and_grass() -> Vec<u8> {
     use dereth_assets::region::{GameTime, LandDefs, LandSurf, TerrainType, TexMerge};
     #[allow(clippy::cast_precision_loss)] // a table index
     let table: Vec<f32> = (0..256).map(|i| i as f32 * 2.0).collect();

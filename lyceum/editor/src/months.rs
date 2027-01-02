@@ -9,11 +9,12 @@
 //! ([`crate::world_home::kept`]), the months' data files in one place for every world.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::process::{Child, Command};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use dereth_desktop::Product as _;
 use lyceum_annals::repository;
-use lyceum_desk::{At, Desk, Opening, Places, Playing, Shared};
+use lyceum_desk::{At, Desk, Land, Lands, Opening, Places, Playing, Shared};
 use lyceum_foundry::content::Schema;
 use lyceum_foundry::dresser::Dresser;
 use lyceum_foundry::export::ImportProgram;
@@ -112,7 +113,36 @@ pub fn opening(asked: &Months, settings: Option<&Path>, words: &Table) -> Openin
         shared: Some(shared),
         play,
         asked: None,
+        lands: Some(lands(asked, world)),
+        watches: lyceum_desk::WATCHES,
     }
+}
+
+/// How the land of `world`, whose months are `asked` for, is shown in Edit Land & Dungeons: in its
+/// window when that is open, else in one that is started.
+fn lands(asked: &Months, world: PathBuf) -> Lands {
+    let (empyrean, dats, keep) = (
+        asked.empyrean.clone(),
+        asked.dats.clone(),
+        asked.keep.clone(),
+    );
+    let meets = beside::folder(&world);
+    let started: Mutex<Option<Child>> = Mutex::new(None);
+    Arc::new(move |land: &Land| {
+        if beside::ask(&meets, land)? {
+            return Ok(true);
+        }
+        let mut started = started.lock().unwrap_or_else(PoisonError::into_inner);
+        // It was started a moment ago and isn't there yet.
+        let waits = |c: &mut Child| matches!(c.try_wait(), Ok(None));
+        if !started.as_mut().is_some_and(waits) {
+            let argv = beside::land_argv(&world, land, empyrean.as_deref(), &dats, keep.as_deref());
+            let me = std::env::current_exe().map_err(|e| e.to_string())?;
+            let child = Command::new(me).args(argv).spawn();
+            *started = Some(child.map_err(|e| e.to_string())?);
+        }
+        Ok(false)
+    })
 }
 
 /// How files are read that people share what they made for a server in.
@@ -147,16 +177,7 @@ fn playing(
     (world, kept): (&Path, &Path),
     settings: Option<&Path>,
 ) -> Option<Playing> {
-    let named = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
-    let client = named("DERETH_CLIENT").map(PathBuf::from);
-    let game = match client.filter(|c| c.is_file()) {
-        Some(client) => (client, Vec::new()),
-        None => {
-            let editor = std::env::current_exe().ok()?;
-            let switches = [crate::game::SWITCH, crate::game::UNTIL_INPUT_ENDS];
-            (editor, switches.map(str::to_owned).to_vec())
-        }
-    };
+    let game = game().ok()?;
     let ways = lyceum_play::Ways {
         import: import.to_owned(),
         server: import.with_file_name(program_file("empyrean-server")),
@@ -170,6 +191,21 @@ fn playing(
         folder: kept.join("played"),
         characters: characters(world, settings),
     })
+}
+
+/// The program a month is played in, with its switches: the Dereth client that `DERETH_CLIENT`
+/// names, else the editor itself.
+///
+/// # Errors
+/// The editor can't be found.
+pub(crate) fn game() -> Result<(PathBuf, Vec<String>), String> {
+    let client = std::env::var_os("DERETH_CLIENT").map(PathBuf::from);
+    if let Some(client) = client.filter(|c| c.is_file()) {
+        return Ok((client, Vec::new()));
+    }
+    let editor = std::env::current_exe().map_err(|e| e.to_string())?;
+    let switches = [crate::game::SWITCH, crate::game::UNTIL_INPUT_ENDS];
+    Ok((editor, switches.map(str::to_owned).to_vec()))
 }
 
 /// The folder of the person's own test characters: with the world's other files that both ways of

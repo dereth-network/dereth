@@ -241,6 +241,20 @@ pub trait Read: Sync {
         state
     }
 
+    /// `item` as it stands at layer `at` before the pack at the place `pack` says anything of it:
+    /// what a row of that pack changes.
+    fn under(&self, item: ItemId, at: usize, pack: u16) -> State
+    where
+        Self: Sized,
+    {
+        let mut state = State::default();
+        let mut rows = Vec::new();
+        self.rows_into(item, &mut rows);
+        rows.retain(|(r, _)| r.pack < pack);
+        run(self, item, &rows, at, false, &mut state, &mut |_| {});
+        state
+    }
+
     /// `item` as it stands at layer `at`.
     fn state(&self, item: ItemId, at: usize) -> State
     where

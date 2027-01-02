@@ -1,0 +1,31 @@
+[package]
+name = "dereth-land-edits"
+description = "What a world changes of its land: the terrain, the statics, the buildings, the rooms and dungeons and the scenery that a pack's edits say, read from its files and made into the records of the files they lie over."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+autotests = false
+
+[dependencies]
+# A world's files as its sources write them: symbols, the lockfile, errors with their place, and
+# which pack wins where two set one thing.
+dereth-pack.workspace = true
+dereth-dat.workspace = true
+dereth-primitives.workspace = true
+# A landblock's records: their decoders and encoders.
+dereth-assets.workspace = true
+# The world's grid of vertices.
+dereth-landscape.workspace = true
+# The ground under a static that stands on it.
+dereth-terrain.workspace = true
+# What each cell of a landblock sees.
+dereth-world-data.workspace = true
+# The records of a world's scenery layer.
+dereth-scenery.workspace = true
+serde.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

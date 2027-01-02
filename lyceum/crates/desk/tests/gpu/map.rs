@@ -1,15 +1,19 @@
 //! The map of a real place.
 
+use std::sync::Arc;
+
 use dereth_assets::{Decode as _, LandblockInfo};
 use dereth_dat::testing::{dat_dir, open_store_or_fail, require_dats};
 use dereth_primitives::DataId;
 use egui::{vec2, Key, Modifiers, PointerButton, Pos2};
 use lyceum_annals::Read;
-use lyceum_desk::Places;
+use lyceum_desk::{Opening, Places, Room};
 use lyceum_window::{Gpu, Needs, Picture};
 use toml::Value;
 
-use crate::small::{open_with, reads, rest, write, Scratch, Window};
+use crate::small::{
+    open_with, opened, opening, read_at, reads, rest, window_on, write, Scratch, Window,
+};
 
 /// Two life stones on a green, eight meters apart.
 const STONE: &str = "spot 0x71010001";
@@ -199,4 +203,80 @@ fn a_building_is_the_files_and_no_hand_moves_it() {
     w.key(Key::Escape);
     rest(&mut w);
     assert!(!says(&w) && points(&picture(&w)) == before);
+}
+
+#[test]
+fn land_that_was_changed_in_the_other_window_is_in_the_next_picture_and_goes_again() {
+    let gpu = Gpu::alone(&Needs::default()).expect("this test needs a graphics card");
+    let s = Scratch::new();
+    write(&s);
+    s.put("small/base/stands.toml", STANDS);
+    let small = "small/world.toml";
+    let text = std::fs::read_to_string(s.path().join(small)).expect("the world");
+    s.put(small, &format!("key = \"small\"\n{text}"));
+    s.put(
+        "mine/world.toml",
+        "format_version = 1\nkey = \"mine\"\nlineage = [\"2001-02-mine\"]\n[from]\n\
+         world = \"../small/world.toml\"\nkey = \"small\"\ntitle = \"Small\"\n\
+         month = \"2001-01-forge\"\n",
+    );
+    let patch = "mine/patches/2001-02-mine";
+    s.put(
+        &format!("{patch}/patch.toml"),
+        "id = \"2001-02-mine\"\ntitle = \"Mine\"\ndate = \"2001-02-01\"\n\
+         after = \"2001-01-forge\"\npacks = [\"land\"]\n",
+    );
+    s.put(
+        &format!("{patch}/packs/land/pack.toml"),
+        "name = \"land\"\n",
+    );
+    let far = "[[vertex]]\nat = [7, 7]\nheight = 60\n";
+    let saves = |text: &str| {
+        let path = format!("{patch}/packs/land/edits/landblocks/A9B4.toml");
+        s.put(&path, text);
+    };
+    saves(far);
+    let from = s.path().join("mine/world.toml");
+    let mut w = opened(window_on(
+        &gpu,
+        Opening {
+            open: Arc::new(move |far| read_at(&from, far)),
+            root: s.path().join("mine"),
+            files: Some(retail(&s)),
+            ..opening(&s)
+        },
+    ));
+    let room = w.app_mut().room_mut().expect("the world is open");
+    room.go_to(2);
+    let other = room.picture().view().item(OTHER).expect("it was read");
+    room.choose(other);
+    w.key_with(Modifiers::COMMAND | Modifiers::SHIFT, Key::M);
+    rest(&mut w);
+    let rect = w.find("World map").expect("a map is shown");
+    let inner = rect.shrink(60.0);
+    // LINT-OK: points of the picture.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let [left, right, top, low] =
+        [inner.min.x, inner.max.x, inner.min.y, inner.max.y].map(|n| n as u32);
+    let points = |w: &Window| -> Vec<[u8; 4]> {
+        let p = picture(w);
+        let all = (top..low).flat_map(|y| (left..right).map(move |x| (x, y)));
+        all.map(|(x, y)| p.at(x, y)).collect()
+    };
+    let before = points(&w);
+    let mut now = |text: &str| {
+        let land = w.app().room().map(Room::land);
+        saves(text);
+        w.wait_for("the land to be seen", |d| d.room().map(Room::land) != land);
+        rest(&mut w);
+        points(&w)
+    };
+    // A hill where the stones are, which also rises from the landblock to the south.
+    let hill = now(&format!(
+        "{far}[[vertex]]\nat = [3, 0]\nto = [4, 1]\nheight = 60\n"
+    ));
+    let others = before.iter().zip(&hill).filter(|(a, b)| a != b).count();
+    assert!(others > before.len() / 4, "{others} of {}", before.len());
+    // Without it, every point is as it was.
+    assert!(now(far) == before);
 }

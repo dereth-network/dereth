@@ -32,29 +32,30 @@ use std::path::{Path, PathBuf};
 use dereth_artwork::dyes::Dyes;
 use dereth_artwork::make;
 use dereth_artwork::records::NewRecord;
-use dereth_assets::world::{CellLandblock, LandblockInfo, ObjectEntry};
+use dereth_assets::world::CellLandblock;
 use dereth_assets::Region;
 use dereth_dat::overlay::{container_name, OverlayDir, OverlayWriter};
 use dereth_dat::{decompose, ModernDat};
 use dereth_primitives::land_grid::LandGrid;
-use dereth_primitives::{DataId, Frame, Quat, Vec3};
+use dereth_primitives::{DataId, EraId};
 
 use crate::conflict::{self, Claim, Item, Override, Settled, SqlKey, SqlSet};
-use crate::dats::{files_of, DatSet};
+use crate::dats::DatSet;
 use crate::error::{Error, Loc};
 use crate::lock::Lock;
-use crate::source::{
-    self, CellRef, Height, LandblockEdits, Located, MoveBuilding, MoveStatic, Pack, Place,
-    RecordRef, Rotation, Target, Which,
-};
+use crate::source::{self, land_of, Pack, Target};
 use crate::sql::{self, Token};
 use crate::symbol::Kind;
 use crate::world::World;
 
 pub use dereth_artwork::make::NEW_RECORD_VERSION;
-
-/// The region record, whose height table turns a vertex's index into meters.
-pub const REGION: DataId = DataId(0x1300_0000);
+pub use dereth_land_edits::grid::{ground, heading_quat, quat_of};
+use dereth_land_edits::land::{self, Land};
+pub use dereth_land_edits::land::{cell_symbol, Part, Staged, StaticOrigin, ADDED, REGION};
+use dereth_land_edits::scenery;
+pub use dereth_land_edits::scenery::{point_place, PointSets};
+use dereth_land_edits::vertices::{self, check_vertices};
+pub use dereth_land_edits::vertices::{copies, field_name, Field, VertexSets};
 
 /// The region of the player's own files `base`, under no import: the ground a template of theirs
 /// stands on is made with it (a converted land's region lays its land on another grid).
@@ -62,27 +63,6 @@ pub const REGION: DataId = DataId(0x1300_0000);
 pub fn files_region(base: &DatSet) -> Option<Region> {
     let bytes = base.file(ModernDat::Portal)?.read(REGION).ok()?;
     base.decode::<Region>(REGION, &bytes).ok()
-}
-
-/// One record of the overlay: its bytes and its version.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Staged {
-    pub bytes: std::sync::Arc<[u8]>,
-    pub version: u16,
-}
-
-/// Where one static of a compiled statics record came from.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum StaticOrigin {
-    /// The base's own, by its place in the base record (moved or not).
-    Base(usize),
-    /// A pack's `[[static]]`: the pack, by its place in the world's list, its symbol when it has
-    /// one, and its place among the landblock file's statics.
-    Pack {
-        pack: usize,
-        name: Option<String>,
-        entry: usize,
-    },
 }
 
 /// The records of each file, by id.
@@ -93,7 +73,7 @@ pub type Records = BTreeMap<ModernDat, BTreeMap<u32, Staged>>;
 pub type Deletions = BTreeMap<ModernDat, BTreeSet<(u32, u32)>>;
 
 /// Whether one of file `t`'s deletions in `gone` covers an id, its ids and families gathered once.
-fn covered(gone: &Deletions, t: ModernDat) -> impl Fn(u32) -> bool {
+pub(crate) fn covered(gone: &Deletions, t: ModernDat) -> impl Fn(u32) -> bool {
     let mut single = std::collections::HashSet::new();
     let mut families: BTreeMap<u32, std::collections::HashSet<u32>> = BTreeMap::new();
     for &(id, mask) in gone.get(&t).into_iter().flatten() {
@@ -110,9 +90,6 @@ fn covered(gone: &Deletions, t: ModernDat) -> impl Fn(u32) -> bool {
                 .any(|(mask, ids)| ids.contains(&(id & mask)))
     }
 }
-
-/// The mark of a cell's static a pack adds, in [`Compiled::cell_statics`].
-pub const ADDED: usize = 1 << 30;
 
 /// A world compiled in memory.
 #[derive(Clone, Debug, Default)]
@@ -177,26 +154,6 @@ pub struct Compiled {
     /// Whether the world's land holds AC2's kit pieces, a land converted from AC2: the kits' pieces
     /// are then its own ([`crate::ac2_kit::from_land`]), each in the one look the land drew it in.
     pub ac2_from_land: bool,
-}
-
-/// A part of a world a compile settles conflicts in, so that compiling a part again replaces
-/// its own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Part {
-    /// The new and replaced records.
-    Records,
-    /// The terrain vertices, over the whole world.
-    Vertices,
-    /// One landblock's statics, buildings and reshaped cells.
-    Statics(u16),
-    /// The statics standing in one landblock's indoor cells.
-    CellStatics(u16),
-    /// The server SQL.
-    Sql,
-    /// The game's tables the packs change field by field ([`crate::tables`]).
-    Tables,
-    /// The points of the world's scenery layer.
-    Scenery,
 }
 
 impl Compiled {
@@ -274,6 +231,86 @@ impl View<'_> {
         self.get(ModernDat::Portal, id)
             .or_else(|| self.get(ModernDat::HighRes, id))
     }
+}
+
+impl land::Below for View<'_> {
+    fn era(&self) -> EraId {
+        self.base.era
+    }
+
+    fn cell(&self, id: u32) -> Option<(Vec<u8>, u16)> {
+        self.get(ModernDat::Cell, id)
+    }
+
+    fn portal(&self, id: u32) -> Option<(Vec<u8>, u16)> {
+        self.get_portal(id)
+    }
+
+    fn piece(&self, id: u32) -> Option<Vec<u8>> {
+        read_compiled(self.c, self.base, ModernDat::Portal, id)
+    }
+
+    fn players_cell(&self, id: u32) -> Option<Vec<u8>> {
+        self.base.file(ModernDat::Cell)?.read(DataId(id)).ok()
+    }
+
+    fn players_region(&self) -> Option<Region> {
+        files_region(self.base)
+    }
+
+    fn has_cell(&self, id: u32) -> bool {
+        let imported = self.c.imported.get(&ModernDat::Cell);
+        imported.is_some_and(|r| r.contains_key(&id))
+            || (!self.deleted(ModernDat::Cell, id)
+                && (self.base.file(ModernDat::Cell))
+                    .is_some_and(|f| f.base_entry(DataId(id)).is_some()))
+    }
+}
+
+/// What `f` does to the land of `c`, over what is under the packs: the land is `c`'s own again
+/// after, whether that worked or not.
+fn in_land<T>(
+    base: &DatSet,
+    c: &mut Compiled,
+    f: impl FnOnce(&View<'_>, &mut Land<crate::dialect::Ac1>) -> Result<T, Error>,
+) -> Result<T, Error> {
+    use std::mem::take;
+    let mut l = Land::new(take(&mut c.lock), take(&mut c.overrides));
+    l.cell = c.records.remove(&ModernDat::Cell).unwrap_or_default();
+    l.statics = take(&mut c.statics);
+    l.cells = take(&mut c.cells);
+    l.rooms = take(&mut c.rooms);
+    l.dropped = take(&mut c.dropped);
+    l.houses = take(&mut c.houses);
+    l.numbered = take(&mut c.numbered);
+    l.summary = take(&mut c.summary);
+    l.warnings = take(&mut c.warnings);
+    l.cell_statics = take(&mut c.cell_statics);
+    l.cell_static_adds = take(&mut c.cell_static_adds);
+    l.settled = take(&mut c.settled);
+    l.grid = c.grid;
+    let out = f(&View { base, c }, &mut l);
+    c.lock = l.lock;
+    c.overrides = l.overrides;
+    if !l.cell.is_empty() {
+        c.records.insert(ModernDat::Cell, l.cell);
+    }
+    if !l.portal.is_empty() {
+        let portal = c.records.entry(ModernDat::Portal).or_default();
+        portal.extend(l.portal);
+    }
+    c.statics = l.statics;
+    c.cells = l.cells;
+    c.rooms = l.rooms;
+    c.dropped = l.dropped;
+    c.houses = l.houses;
+    c.numbered = l.numbered;
+    c.summary = l.summary;
+    c.warnings = l.warnings;
+    c.cell_statics = l.cell_statics;
+    c.cell_static_adds = l.cell_static_adds;
+    c.settled = l.settled;
+    out
 }
 
 impl crate::tables::Below for View<'_> {
@@ -563,7 +600,7 @@ fn land_layer(world: &World, base: &DatSet, c: &mut Compiled) -> Result<(), Erro
             .map_err(|e| Error::Dat(format!("{id:#010X}: {e}")))?;
         #[allow(clippy::cast_possible_truncation)] // a cell id's top half is its landblock
         let land = crate::land::refine(&lb, &table, (id >> 16) as u16, steps);
-        let bytes = written(id, base, land.encode_for(base.era))?;
+        let bytes = land::written(id, &View { base, c }, land.encode_for(base.era))?;
         refined.insert(
             id,
             Staged {
@@ -579,29 +616,6 @@ fn land_layer(world: &World, base: &DatSet, c: &mut Compiled) -> Result<(), Erro
             .extend(refined.iter().map(|(k, v)| (*k, v.clone())));
     }
     c.grid = fine;
-    Ok(())
-}
-
-/// Refuse a pack's vertex that lies off its landblock on the world's land grid `grid`.
-///
-/// # Errors
-/// The first such vertex, where its file sets it.
-fn check_vertices(packs: &[Pack], grid: &LandGrid) -> Result<(), Error> {
-    let last = grid.squares_per_side();
-    for p in packs {
-        for e in &p.edits {
-            for v in &e.vertices {
-                if usize::from(v.item.to.0.max(v.item.from.0)) > last
-                    || usize::from(v.item.to.1.max(v.item.from.1)) > last
-                {
-                    return Err(Error::source(
-                        &v.at,
-                        format!("a vertex of this world is [x, y], each 0 to {last}"),
-                    ));
-                }
-            }
-        }
-    }
     Ok(())
 }
 
@@ -854,56 +868,16 @@ pub fn number(
                 }
                 id
             }
-            Kind::Guid => {
-                let lb = crate::symbol::instance_landblock(symbol)
-                    .ok()
-                    .flatten()
-                    .ok_or_else(|| Error::Refused(format!("{symbol} names no landblock")))?;
-                let prefix = 0x7000_0000 | (u32::from(lb) << 12);
-                let held: BTreeSet<u32> = lock.of(Kind::Guid).map(|(_, id)| id).collect();
-                let mut low = 0xFFFu32;
-                while held.contains(&(prefix | low)) {
-                    low = low.checked_sub(1).ok_or_else(|| {
-                        Error::Refused(format!("no instance id is left in landblock {lb:04X}"))
-                    })?;
-                }
-                prefix | low
-            }
-            Kind::Cell => {
-                let lb = crate::symbol::instance_landblock(symbol)
-                    .ok()
-                    .flatten()
-                    .ok_or_else(|| Error::Refused(format!("{symbol} names no landblock")))?;
-                let first = u32::from(lb) << 16;
-                // After the cells the files hold there, which can be more than the statics
-                // record counts.
-                let held_by_files = |n: u32| {
-                    staged
-                        .get(&ModernDat::Cell)
-                        .is_some_and(|r| r.contains_key(&(first | n)))
-                        || (base
-                            .file(ModernDat::Cell)
-                            .is_some_and(|f| f.base_entry(DataId(first | n)).is_some())
-                            && !deleted(first | n))
-                };
-                let mut after_base = u32::from(crate::cells::FIRST_CELL);
-                while after_base < 0xFFFE && held_by_files(after_base) {
-                    after_base += 1;
-                }
-                let after_held = lock
-                    .of(Kind::Cell)
-                    .filter(|(_, id)| id >> 16 == u32::from(lb))
-                    .map(|(_, id)| (id & 0xFFFF) + 1)
-                    .max()
-                    .unwrap_or(0);
-                let n = after_base.max(after_held);
-                if n >= 0xFFFE {
-                    return Err(Error::Refused(format!(
-                        "no cell number is left in landblock {lb:04X}"
-                    )));
-                }
-                first | n
-            }
+            Kind::Guid => land::spawn_number(lock, symbol)?,
+            Kind::Cell => land::cell_number(lock, symbol, &|id| {
+                staged
+                    .get(&ModernDat::Cell)
+                    .is_some_and(|r| r.contains_key(&id))
+                    || (base
+                        .file(ModernDat::Cell)
+                        .is_some_and(|f| f.base_entry(DataId(id)).is_some())
+                        && !deleted(id))
+            })?,
         };
         lock.insert(*kind, symbol, id);
         out.push((*kind, symbol.clone(), id));
@@ -925,7 +899,9 @@ struct Defs {
 /// A record's source, with the kind and symbol it defines when it is new.
 type RecordClaim = (Claim, Option<(Kind, String)>);
 
-fn defined_records(packs: &[Pack], overrides: &[Override]) -> Defs {
+/// # Errors
+/// Something borrowed that the lockfile doesn't say the files of.
+fn defined_records(packs: &[Pack], overrides: &[Override], lock: &Lock) -> Result<Defs, Error> {
     // Each record's sources, by item: a new record's kind and symbol, a replaced record's id.
     let mut items: BTreeMap<String, Vec<RecordClaim>> = BTreeMap::new();
     for p in packs {
@@ -965,7 +941,14 @@ fn defined_records(packs: &[Pack], overrides: &[Override]) -> Defs {
             }
         }
     }
-    out
+    // What is borrowed is in the files below already, under the ids the lockfile has for it.
+    for b in packs.iter().flat_map(|p| &p.borrows) {
+        dereth_artwork::own::pinned(lock, b)?;
+        for (kind, sym) in b.item.names() {
+            out.defined.insert((kind, sym.to_owned()), b.at.clone());
+        }
+    }
+    Ok(out)
 }
 
 /// The palettes the packs' dyed sets and pictures make with them, added to what `defs` defines.
@@ -1046,180 +1029,6 @@ fn build_records(
     Ok(())
 }
 
-/// A record's bytes in the layout of `base`'s era, or why its files cannot hold it.
-fn written(
-    id: u32,
-    base: &DatSet,
-    r: Result<Vec<u8>, dereth_assets::AssetError>,
-) -> Result<Vec<u8>, Error> {
-    r.map_err(|e| {
-        Error::Dat(format!(
-            "{id:#010X} cannot be written in {}: {e}",
-            files_of(base.era)
-        ))
-    })
-}
-
-/// One field a vertex edit sets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Field {
-    Height,
-    Terrain,
-    Scene,
-    Road,
-}
-
-impl Field {
-    /// Every field, in the order of [`Field::TABLE`].
-    pub const ALL: [Self; 4] = [Self::Height, Self::Terrain, Self::Scene, Self::Road];
-
-    /// The fields as the shared table writes them: each one's name, and its highest value.
-    pub const TABLE: [dereth_landscape::VertexField; 4] = [
-        dereth_landscape::VertexField {
-            name: "height",
-            max: 255,
-        },
-        dereth_landscape::VertexField {
-            name: "terrain",
-            max: crate::land::GROUND_MAX,
-        },
-        dereth_landscape::VertexField {
-            name: "scene",
-            max: 31,
-        },
-        dereth_landscape::VertexField {
-            name: "road",
-            max: 3,
-        },
-    ];
-
-    /// The field called `name`.
-    #[must_use]
-    pub fn parse(name: &str) -> Option<Self> {
-        dereth_landscape::VertexField::find(&Self::TABLE, name).map(|(i, _)| Self::ALL[i])
-    }
-}
-
-/// Every vertex edit of every pack, by world vertex and field: the value and the file that set it.
-pub type VertexSets = BTreeMap<(u32, u32, Field), (u16, Loc)>;
-
-/// Every vertex edit of every pack over the whole world, the source of each field that stands,
-/// and what was settled: conflicts and overrides one per run of vertices, by field and sources.
-/// A file may set a field again; its later edit stands.
-#[must_use]
-pub fn gather_vertices(
-    packs: &[Pack],
-    overrides: &[Override],
-    grid: &LandGrid,
-) -> (VertexSets, Settled) {
-    #[allow(clippy::cast_possible_truncation)] // 8 to 32 squares a block side
-    let squares = grid.squares_per_side() as u32;
-    let mut claims: BTreeMap<(u32, u32, Field), Vec<(u16, Claim)>> = BTreeMap::new();
-    for p in packs {
-        for e in &p.edits {
-            let (bx, by) = (u32::from(e.landblock >> 8), u32::from(e.landblock & 0xFF));
-            for v in &e.vertices {
-                let fields = [
-                    (Field::Height, v.item.height.map(u16::from)),
-                    (Field::Terrain, v.item.terrain),
-                    (Field::Scene, v.item.scene),
-                    (Field::Road, v.item.road),
-                ];
-                for x in v.item.from.0..=v.item.to.0 {
-                    for y in v.item.from.1..=v.item.to.1 {
-                        let g = (bx * squares + u32::from(x), by * squares + u32::from(y));
-                        for (field, value) in fields {
-                            let Some(value) = value else { continue };
-                            let claim = Claim::new(
-                                &p.name,
-                                &v.at,
-                                format!("sets it to {value}"),
-                                value.to_string(),
-                            );
-                            let list = claims.entry((g.0, g.1, field)).or_default();
-                            match list.last_mut() {
-                                Some(last) if last.1.at.file == v.at.file => *last = (value, claim),
-                                _ => list.push((value, claim)),
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    let mut sets = VertexSets::new();
-    // The vertices of each run, by field, by whether it is a conflict, and by its sources.
-    type Runs = BTreeMap<(Field, bool, String), (Vec<(u32, u32)>, Settled)>;
-    let mut runs = Runs::new();
-    for ((gx, gy, field), list) in claims {
-        let (owner, x, y) = crate::edit::vertex_owner(grid, gx, gy);
-        let spacing = grid.vertex_spacing();
-        let mut item = Item::new(format!("vertex {gx},{gy} {}", field_name(field))).at(
-            owner,
-            f32::from(x) * spacing,
-            f32::from(y) * spacing,
-        );
-        item.landblocks
-            .extend(copies(grid, gx, gy).into_iter().map(|(lb, _, _)| lb));
-        let only: Vec<Claim> = list.iter().map(|(_, c)| c.clone()).collect();
-        let mut one = Settled::default();
-        let w = conflict::settle(overrides, &item, &only, &mut one);
-        let (value, claim) = &list[w];
-        sets.insert((gx, gy, field), (*value, claim.at.clone()));
-        let key = if let Some(c) = one.conflicts.first() {
-            (field, true, format!("{:?}", c.claims))
-        } else if let Some(o) = one.overridden.first() {
-            (field, false, format!("{:?} {:?}", o.winner, o.over))
-        } else {
-            continue;
-        };
-        let run = runs.entry(key).or_default();
-        run.0.push((gx, gy));
-        if run.0.len() == 1 {
-            run.1 = one;
-        } else {
-            for c in &mut run.1.conflicts {
-                c.landblocks.extend(&item.landblocks);
-            }
-            for o in &mut run.1.overridden {
-                o.landblocks.extend(&item.landblocks);
-            }
-        }
-    }
-    let mut settled = Settled::default();
-    for ((field, _, _), (vertices, mut run)) in runs {
-        if vertices.len() > 1 {
-            let xs = vertices.iter().map(|v| v.0);
-            let ys = vertices.iter().map(|v| v.1);
-            let what = format!(
-                "the {} of {} vertices from {},{} to {},{}",
-                field_name(field),
-                vertices.len(),
-                xs.clone().min().unwrap_or(0),
-                ys.clone().min().unwrap_or(0),
-                xs.max().unwrap_or(0),
-                ys.max().unwrap_or(0),
-            );
-            for c in &mut run.conflicts {
-                what.clone_into(&mut c.what);
-            }
-            for o in &mut run.overridden {
-                what.clone_into(&mut o.what);
-            }
-        }
-        settled.extend(run);
-    }
-    (sets, settled)
-}
-
-/// Every scenery point every pack sets, by tile and place in the tile: the kind that stands
-/// (`None` for none), and where it was set.
-pub type PointSets = BTreeMap<(u16, u16, u8, u8), (Option<String>, Loc)>;
-
-/// Where a scenery point (counted from the layer's origin) stands: its landblock and its
-/// landblock meters ([`point_place`]).
-pub type PointPlace<'a> = &'a dyn Fn((u32, u32)) -> (u16, f32, f32);
-
 /// Portal-file record `id` as `c` compiles it over `base`: the packs' own, else the one under
 /// them.
 #[must_use]
@@ -1227,236 +1036,22 @@ pub fn portal_record(base: &DatSet, c: &Compiled, id: u32) -> Option<Vec<u8>> {
     crate::tables::Below::portal(&View { base, c }, id).map(|(b, _)| b)
 }
 
-/// The world's scenery layer, read from its head record under the packs: `None` for a world
-/// without one.
-fn scenery_head(base: &DatSet, c: &Compiled) -> Option<dereth_scenery::layer::Head> {
-    let (bytes, _) = View { base, c }.get_portal(dereth_scenery::layer::HEAD)?;
-    dereth_scenery::layer::Head::decode(&bytes).ok()
-}
-
-/// Where scenery point `(i, j)` of tile `(tx, ty)` of the layer `head` stands: its landblock of
-/// land grid `grid`, and its landblock meters.
+/// Every vertex edit of every pack over the whole world, as [`vertices::gather_vertices`] gathers
+/// them.
 #[must_use]
-pub fn point_place(
-    grid: &LandGrid,
-    head: &dereth_scenery::layer::Head,
-    point: (u32, u32),
-) -> (u16, f32, f32) {
-    #[allow(clippy::cast_precision_loss)] // lattice points, a few hundred thousand at most
-    let (x, y) = (
-        head.origin[0] + point.0 as f32 * head.spacing,
-        head.origin[1] + point.1 as f32 * head.spacing,
-    );
-    #[allow(clippy::cast_precision_loss)]
-    let block = grid.squares_per_side() as f32 * grid.vertex_spacing();
-    let (bx, by) = ((x / block).floor(), (y / block).floor());
-    // LINT-OK: a landblock of the world, 0 to 254 a side.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let lb = ((bx.clamp(0.0, 254.0) as u16) << 8) | by.clamp(0.0, 254.0) as u16;
-    (lb, x - bx * block, y - by * block)
-}
-
-/// Every scenery point of every pack, the source of each that stands, and what was settled:
-/// conflicts and overrides one per run of points, by tile and sources. A file may set a point
-/// again; its later row stands. `place` says where a point of the world's layer stands, when the
-/// world has one.
-#[must_use]
-pub fn gather_points(
+pub fn gather_vertices(
     packs: &[Pack],
     overrides: &[Override],
-    place: Option<PointPlace<'_>>,
-    squares: u32,
-) -> (PointSets, Settled) {
-    type Claims = BTreeMap<(u16, u16, u8, u8), Vec<(Option<String>, Claim)>>;
-    let mut claims = Claims::new();
-    for p in packs {
-        for e in &p.scenery {
-            let (tx, ty) = e.tile;
-            for pt in &e.points {
-                let kind = pt.item.kind.clone();
-                let said = kind.as_deref().unwrap_or(crate::source::NO_KIND);
-                for i in pt.item.from.0..=pt.item.to.0 {
-                    for j in pt.item.from.1..=pt.item.to.1 {
-                        let claim = Claim::new(&p.name, &pt.at, format!("grows {said}"), said);
-                        let list = claims.entry((tx, ty, i, j)).or_default();
-                        match list.last_mut() {
-                            Some(last) if last.1.at.file == pt.at.file => {
-                                *last = (kind.clone(), claim);
-                            }
-                            _ => list.push((kind.clone(), claim)),
-                        }
-                    }
-                }
-            }
-        }
-    }
-    let mut sets = PointSets::new();
-    // The points of each run, by tile, by whether it is a conflict, and by its sources.
-    type Runs = BTreeMap<((u16, u16), bool, String), (Vec<(u8, u8)>, Settled)>;
-    let mut runs = Runs::new();
-    for ((tx, ty, i, j), list) in claims {
-        let mut item = Item::new(format!("scenery point {i},{j} of tile {tx:03X}{ty:03X}"));
-        if let Some(place) = place {
-            let point = (
-                u32::from(tx) * squares + u32::from(i),
-                u32::from(ty) * squares + u32::from(j),
-            );
-            let (lb, x, y) = place(point);
-            item = item.at(lb, x, y);
-        }
-        let only: Vec<Claim> = list.iter().map(|(_, c)| c.clone()).collect();
-        let mut one = Settled::default();
-        let w = conflict::settle(overrides, &item, &only, &mut one);
-        let (kind, claim) = &list[w];
-        sets.insert((tx, ty, i, j), (kind.clone(), claim.at.clone()));
-        let key = if let Some(c) = one.conflicts.first() {
-            ((tx, ty), true, format!("{:?}", c.claims))
-        } else if let Some(o) = one.overridden.first() {
-            ((tx, ty), false, format!("{:?} {:?}", o.winner, o.over))
-        } else {
-            continue;
-        };
-        let run = runs.entry(key).or_default();
-        run.0.push((i, j));
-        if run.0.len() == 1 {
-            run.1 = one;
-        }
-    }
-    let mut settled = Settled::default();
-    for (((tx, ty), _, _), (points, mut run)) in runs {
-        if points.len() > 1 {
-            let is = points.iter().map(|p| p.0);
-            let js = points.iter().map(|p| p.1);
-            let what = format!(
-                "the scenery of {} points of tile {tx:03X}{ty:03X} from {},{} to {},{}",
-                points.len(),
-                is.clone().min().unwrap_or(0),
-                js.clone().min().unwrap_or(0),
-                is.max().unwrap_or(0),
-                js.max().unwrap_or(0),
-            );
-            for c in &mut run.conflicts {
-                what.clone_into(&mut c.what);
-            }
-            for o in &mut run.overridden {
-                what.clone_into(&mut o.what);
-            }
-        }
-        settled.extend(run);
-    }
-    (sets, settled)
+    grid: &LandGrid,
+) -> (VertexSets, Settled) {
+    vertices::gather_vertices(&land_of(packs), overrides, grid)
 }
 
-/// The points of `c`'s world's scenery layer the packs set, as [`gather_points`] gathers them
-/// over the layer `c` compiles: its conflicts placed where they stand.
+/// The points of `c`'s world's scenery layer the packs set, over the layer `c` compiles: its
+/// conflicts placed where they stand.
 #[must_use]
 pub fn gather_world_points(packs: &[Pack], base: &DatSet, c: &Compiled) -> (PointSets, Settled) {
-    let head = scenery_head(base, c);
-    let grid = c.grid;
-    let place = head
-        .as_ref()
-        .map(|h| move |p: (u32, u32)| point_place(&grid, h, p));
-    let squares = head.as_ref().map_or(1, |h| h.squares);
-    gather_points(
-        packs,
-        &c.overrides,
-        place
-            .as_ref()
-            .map(|f| f as &dyn Fn((u32, u32)) -> (u16, f32, f32)),
-        squares,
-    )
-}
-
-/// The summary line of scenery tile `(tx, ty)`, painted.
-fn scenery_said(tile: (u16, u16)) -> String {
-    format!("scenery {:03X}{:03X}: kinds painted", tile.0, tile.1)
-}
-
-/// The tiles of the world's scenery layer the packs paint (of the tiles in `only`, or every one),
-/// each its record under the packs (or none, a tile of no kinds and no water) with their points
-/// set.
-fn edit_scenery(
-    packs: &[Pack],
-    base: &DatSet,
-    c: &mut Compiled,
-    only: Option<&BTreeSet<(u16, u16)>>,
-) -> Result<(), Error> {
-    let (points, settled) = gather_world_points(packs, base, c);
-    c.settled.insert(Part::Scenery, settled);
-    let Some(((_, _, _, _), (_, first))) = points.iter().next() else {
-        return Ok(());
-    };
-    let Some(head) = scenery_head(base, c) else {
-        return Err(Error::source(
-            first,
-            "the world has no scenery layer for its scenery rows to paint",
-        ));
-    };
-    let n = head.squares;
-    let kinds: std::collections::HashMap<&str, u8> = head
-        .kinds
-        .iter()
-        .enumerate()
-        .filter_map(|(i, (name, _))| Some((name.as_str(), u8::try_from(i + 1).ok()?)))
-        .collect();
-    let mut tiles: BTreeMap<(u16, u16), (dereth_scenery::Tile, u16)> = BTreeMap::new();
-    for ((tx, ty, i, j), (kind, at)) in &points {
-        let tile = (*tx, *ty);
-        if only.is_some_and(|o| !o.contains(&tile)) {
-            continue;
-        }
-        if u32::from(*i) >= n || u32::from(*j) >= n {
-            return Err(Error::source(
-                at,
-                format!(
-                    "a scenery point is 0 to {} in a tile of {n} squares a side",
-                    n - 1
-                ),
-            ));
-        }
-        let k = match kind {
-            None => 0,
-            Some(name) => *kinds.get(name.as_str()).ok_or_else(|| {
-                Error::source(
-                    at,
-                    format!("the world's scenery layer has no kind named \"{name}\""),
-                )
-            })?,
-        };
-        let (t, _) = match tiles.entry(tile) {
-            std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
-            std::collections::btree_map::Entry::Vacant(e) => {
-                let id = dereth_scenery::layer::tile_record(u32::from(tile.0), u32::from(tile.1))
-                    .unwrap_or(0);
-                let below = View { base, c }.get_portal(id);
-                let t = match &below {
-                    Some((bytes, _)) => dereth_scenery::Tile::decode(bytes, n).map_err(|e| {
-                        Error::Dat(format!("scenery tile {:03X}{:03X}: {e}", tile.0, tile.1))
-                    })?,
-                    None => dereth_scenery::Tile {
-                        water: None,
-                        kinds: vec![0; usize::try_from(n * n).unwrap_or(0)],
-                    },
-                };
-                e.insert((t, below.map_or(1, |(_, v)| v)))
-            }
-        };
-        t.kinds[usize::from(*i) * n as usize + usize::from(*j)] = k;
-    }
-    for (tile, (t, version)) in tiles {
-        let id =
-            dereth_scenery::layer::tile_record(u32::from(tile.0), u32::from(tile.1)).unwrap_or(0);
-        c.summary.push(scenery_said(tile));
-        c.records.entry(ModernDat::Portal).or_default().insert(
-            id,
-            Staged {
-                bytes: t.encode().into(),
-                version,
-            },
-        );
-    }
-    c.summary.sort();
-    Ok(())
+    scenery::gather_world_points(&land_of(packs), &View { base, c }, &c.overrides, c.grid)
 }
 
 /// Compile again the scenery tiles in `touched`, after their points changed: each tile's record
@@ -1492,9 +1087,11 @@ pub fn recompile_scenery(
             }
         }
     }
-    let said: BTreeSet<String> = touched.iter().map(|t| scenery_said(*t)).collect();
+    let said: BTreeSet<String> = touched.iter().map(|t| scenery::scenery_said(*t)).collect();
     c.summary.retain(|l| !said.contains(l));
-    edit_scenery(packs, base, c, Some(touched))?;
+    in_land(base, c, |below, l| {
+        scenery::edit_scenery(&land_of(packs), below, l, Some(touched))
+    })?;
     // A tile painted as the base holds it is left to the base, as a build leaves it.
     if let (Some(f), Some(portal)) = (
         base.file(ModernDat::Portal),
@@ -1517,917 +1114,13 @@ pub fn recompile_scenery(
     Ok(())
 }
 
-/// A field's name, as an item names it.
-#[must_use]
-pub const fn field_name(field: Field) -> &'static str {
-    Field::TABLE[field as usize].name
-}
-
-/// The landblocks holding a copy of world vertex `(gx, gy)` of land grid `grid`, with its place in
-/// each: one inside a landblock, two on an edge, four at a corner.
-#[must_use]
-pub fn copies(grid: &LandGrid, gx: u32, gy: u32) -> Vec<(u16, usize, usize)> {
-    crate::land::world_grid(*grid).copies(gx, gy)
-}
-
-/// The quaternion of a heading: degrees clockwise from north, a turn about up. North is +y,
-/// which a model faces unturned.
-#[must_use]
-pub fn heading_quat(degrees: f32) -> Quat {
-    Quat::from_heading(degrees)
-}
-
-/// What a pack does to one of a landblock's own cells: reshapes it, or takes it away.
-#[derive(Clone, Copy, Debug)]
-enum CellChange<'a> {
-    Reshape(&'a Located<source::ReplaceCell>),
-    Take(&'a Located<source::RemoveCell>),
-}
-
-/// The quaternion a rotation names.
-#[must_use]
-pub fn quat_of(r: Rotation) -> Quat {
-    match r {
-        Rotation::Heading(h) => heading_quat(h),
-        Rotation::Quat([w, x, y, z]) => Quat::new(w, x, y, z),
-    }
-}
-
-/// The ground's height at landblock-local `(x, y)`: the plane of the terrain triangle under it,
-/// as the client and the server split the square, on the region's land grid.
-#[must_use]
-pub fn ground(lb: &CellLandblock, region: &Region, landblock: u16, x: f32, y: f32) -> f32 {
-    dereth_terrain::land::mesh::ground_height(lb, region, landblock, x, y)
-}
-
-fn frame_at(place: Place, rotation: Quat, ground_z: &dyn Fn(f32, f32) -> f32) -> Frame {
-    let z = match place.z {
-        Height::At(z) => z,
-        Height::Ground => ground_z(place.x, place.y),
-    };
-    Frame::new(Vec3::new(place.x, place.y, z), rotation)
-}
-
-/// One landblock's static edits from every pack, in load order, with each pack's place.
-struct BlockEdits<'a> {
-    files: Vec<(usize, &'a LandblockEdits)>,
-}
-
-/// One pack static placed in a landblock: its symbol, where it is written, its pack and place
-/// among the file's statics, and what it places.
-struct Added {
-    name: Option<String>,
-    pack: usize,
-    entry: usize,
-    object: ObjectEntry,
-}
-
-/// The statics standing in landblock `lb`'s indoor cells, as `edits` move and remove them: each
-/// by its place among its cell's statics as the cell's source holds them. A later file's move of
-/// one stands over an earlier's.
-fn cell_statics(
-    packs: &[Pack],
-    lb: u16,
-    edits: &BlockEdits<'_>,
-    base: &DatSet,
-    c: &mut Compiled,
-) -> Result<(), Error> {
-    type Moves = BTreeMap<usize, (Loc, Option<[f32; 3]>, Option<Rotation>)>;
-    type Removes = BTreeMap<usize, (Loc, Option<DataId>)>;
-    // Each static's sources, by its cell and place: a move or a removal.
-    type Change = (
-        Claim,
-        Loc,
-        Option<(Option<[f32; 3]>, Option<Rotation>)>,
-        Option<DataId>,
-    );
-    let number = |r: &CellRef, at: &Loc| -> Result<u16, Error> {
-        match r {
-            CellRef::Number(n) => Ok(*n),
-            CellRef::Symbol(s) => c
-                .lock
-                .get(Kind::Cell, &cell_symbol(s, lb))
-                .and_then(|id| u16::try_from(id & 0xFFFF).ok())
-                .ok_or_else(|| {
-                    Error::source(at, format!("no pack places cell {s} in landblock {lb:04X}"))
-                }),
-        }
-    };
-    let mut changes: BTreeMap<(u16, usize), Vec<Change>> = BTreeMap::new();
-    for (pi, e) in &edits.files {
-        let pack = packs[*pi].name.as_str();
-        for m in &e.cell_moves {
-            let n = number(&m.item.cell, &m.at)?;
-            let mut says = Vec::new();
-            if let Some(a) = m.item.at {
-                says.push(format!("moves it to ({}, {}, {})", a[0], a[1], a[2]));
-            }
-            if let Some(r) = m.item.rotation {
-                says.push(format!("turns it {}", turn_text(r)));
-            }
-            changes.entry((n, m.item.index)).or_default().push((
-                Claim::new(
-                    pack,
-                    &m.at,
-                    says.join(" and "),
-                    format!("{:?} {:?}", m.item.at, m.item.rotation),
-                ),
-                m.at.clone(),
-                Some((m.item.at, m.item.rotation)),
-                None,
-            ));
-        }
-        for r in &e.cell_removes {
-            let n = number(&r.item.cell, &r.at)?;
-            changes.entry((n, r.item.index)).or_default().push((
-                Claim::new(pack, &r.at, "removes it", "removed"),
-                r.at.clone(),
-                None,
-                r.item.model,
-            ));
-        }
-    }
-    // The statics the packs add to cells not their own, in pack and file order.
-    type Adds = Vec<(Loc, usize, usize, ObjectEntry)>;
-    let mut adds: BTreeMap<u16, Adds> = BTreeMap::new();
-    for (pi, e) in &edits.files {
-        for (row, a) in e.cell_adds.iter().enumerate() {
-            let n = number(&a.item.cell, &a.at)?;
-            adds.entry(n).or_default().push((
-                a.at.clone(),
-                *pi,
-                row,
-                ObjectEntry {
-                    id: a.item.model,
-                    frame: Frame::new(
-                        Vec3::new(a.item.at[0], a.item.at[1], a.item.at[2]),
-                        quat_of(a.item.rotation),
-                    ),
-                },
-            ));
-        }
-    }
-    let mut settled = Settled::default();
-    let mut by_cell: BTreeMap<u16, (Moves, Removes)> = BTreeMap::new();
-    for ((n, i), list) in changes {
-        let claims: Vec<Claim> = list.iter().map(|x| x.0.clone()).collect();
-        let item = Item::new(format!("cell-static {lb:04X} {n:04X} {i}")).in_landblock(lb);
-        let w = conflict::settle(&c.overrides, &item, &claims, &mut settled);
-        let (_, at, moved, model) = list[w].clone();
-        let entry = by_cell.entry(n).or_default();
-        match moved {
-            Some((to, turn)) => {
-                entry.0.insert(i, (at, to, turn));
-            }
-            None => {
-                entry.1.insert(i, (at, model));
-            }
-        }
-    }
-    if settled != Settled::default() {
-        c.settled.insert(Part::CellStatics(lb), settled);
-    }
-    let changed: BTreeSet<u16> = by_cell.keys().chain(adds.keys()).copied().collect();
-    for n in changed {
-        let (moves, removes) = by_cell.remove(&n).unwrap_or_default();
-        let added = adds.remove(&n).unwrap_or_default();
-        let id = (u32::from(lb) << 16) | u32::from(n);
-        let first = moves
-            .values()
-            .map(|m| m.0.clone())
-            .chain(removes.values().map(|r| r.0.clone()))
-            .chain(added.iter().map(|a| a.0.clone()))
-            .next()
-            .unwrap_or_else(|| Loc::new(Path::new(""), 0));
-        let held = c
-            .records
-            .get(&ModernDat::Cell)
-            .and_then(|r| r.get(&id))
-            .map(|s| (s.bytes.to_vec(), s.version))
-            .or_else(|| View { base, c }.get(ModernDat::Cell, id));
-        let Some((bytes, version)) = held else {
-            return Err(Error::source(
-                &first,
-                format!("landblock {lb:04X} has no cell {n:04X}"),
-            ));
-        };
-        let mut cell = base
-            .decode::<dereth_assets::world::EnvCell>(DataId(id), &bytes)
-            .map_err(|e| Error::Dat(format!("{id:#010X}: {e}")))?;
-        let len = cell.static_objects.len();
-        let no_static = |at: &Loc, i: usize| {
-            Error::source(
-                at,
-                format!("cell {n:04X} of landblock {lb:04X} has {len} statics; there is no {i}"),
-            )
-        };
-        for (i, (at, ..)) in &moves {
-            if *i >= len {
-                return Err(no_static(at, *i));
-            }
-        }
-        for (i, (at, model)) in &removes {
-            let Some(o) = cell.static_objects.get(*i) else {
-                return Err(no_static(at, *i));
-            };
-            if let Some(m) = model {
-                if *m != o.id {
-                    return Err(Error::source(
-                        at,
-                        format!(
-                            "static {i} of cell {n:04X} of landblock {lb:04X} is {:#010X}, not {:#010X}",
-                            o.id.raw(),
-                            m.raw()
-                        ),
-                    ));
-                }
-            }
-        }
-        let mut objects = Vec::with_capacity(len);
-        let mut origins = Vec::with_capacity(len);
-        for (i, o) in cell.static_objects.iter().enumerate() {
-            if removes.contains_key(&i) {
-                continue;
-            }
-            let mut o = *o;
-            if let Some((_, at, rotation)) = moves.get(&i) {
-                let origin = at.map_or(o.frame.origin, |p| Vec3::new(p[0], p[1], p[2]));
-                let turn = rotation.map_or(o.frame.rotation, quat_of);
-                o.frame = Frame::new(origin, turn);
-            }
-            objects.push(o);
-            origins.push(i);
-        }
-        let mut placed = Vec::with_capacity(added.len());
-        for (k, (_, pack, row, o)) in added.into_iter().enumerate() {
-            objects.push(o);
-            origins.push(ADDED | k);
-            placed.push((pack, row));
-        }
-        if !placed.is_empty() {
-            c.cell_static_adds.insert(id, placed);
-        }
-        cell.static_objects = objects;
-        if cell.static_objects.is_empty() {
-            cell.flags &= !2;
-        } else {
-            cell.flags |= 2;
-        }
-        c.records.entry(ModernDat::Cell).or_default().insert(
-            id,
-            Staged {
-                bytes: written(id, base, cell.encode_for(base.era))?.into(),
-                version,
-            },
-        );
-        c.cell_statics.insert(id, origins);
-        c.summary.push(format!(
-            "{lb:04X}: cell {n:04X}: {} static(s) moved, {} removed",
-            moves.len(),
-            removes.len()
-        ));
-    }
-    Ok(())
-}
-
-/// A static's frame after `m` moves or turns it from `from`.
-fn moved(from: Frame, m: &MoveStatic, ground_z: &dyn Fn(f32, f32) -> f32) -> Frame {
-    let place = m.at.unwrap_or(Place {
-        x: from.origin.x,
-        y: from.origin.y,
-        z: Height::At(from.origin.z),
-    });
-    let rot = m.rotation.map_or(from.rotation, quat_of);
-    frame_at(place, rot, ground_z)
-}
-
-/// A place as the report says it.
-fn place_text(p: Place) -> String {
-    match p.z {
-        Height::At(z) => format!("({}, {}, {z})", p.x, p.y),
-        Height::Ground => format!("({}, {}, on the ground)", p.x, p.y),
-    }
-}
-
-/// A turn as the report says it.
-fn turn_text(r: Rotation) -> String {
-    match r {
-        Rotation::Heading(h) => format!("to heading {h}"),
-        Rotation::Quat(q) => format!("to rotation {q:?}"),
-    }
-}
-
-/// What a static's move sets, as the report says it.
-fn move_says(m: &MoveStatic) -> String {
-    match (m.at, m.rotation) {
-        (Some(p), Some(r)) => format!(
-            "moves it to {} and turns it {}",
-            place_text(p),
-            turn_text(r)
-        ),
-        (Some(p), None) => format!("moves it to {}", place_text(p)),
-        (None, Some(r)) => format!("turns it {}", turn_text(r)),
-        (None, None) => "leaves it where it is".into(),
-    }
-}
-
-/// What a building's move sets, as the report says it.
-fn building_says(m: &MoveBuilding) -> String {
-    let to =
-        m.at.map(|a| format!("moves it to ({}, {}, {})", a[0], a[1], a[2]));
-    let turn = m.rotation.map(|r| format!("turns it {}", turn_text(r)));
-    match (to, turn) {
-        (Some(a), Some(b)) => format!("{a} and {b}"),
-        (Some(a), None) | (None, Some(a)) => a,
-        (None, None) => "leaves it where it is".into(),
-    }
-}
-
-/// The buildings landblock `lb`'s files drop and the dungeons they copy, copied from their
-/// templates (read under the packs, or from the player's own files for a row that says so) with
-/// their rooms numbered: a room's number is the
-/// lockfile's, given here the first time, and so is a house's spawn's when no SQL names it.
-fn drop_buildings(
-    edits: &BlockEdits<'_>,
-    lb: u16,
-    base: &DatSet,
-    c: &mut Compiled,
-    region: Option<&Region>,
-    ground_z: &dyn Fn(f32, f32) -> f32,
-) -> Result<Vec<crate::drops::Dropped>, Error> {
-    let rows: Vec<&Located<source::AddBuilding>> = edits
-        .files
-        .iter()
-        .flat_map(|(_, e)| e.drops.iter())
-        .collect();
-    let dungeons: Vec<&Located<source::AddDungeon>> = edits
-        .files
-        .iter()
-        .flat_map(|(_, e)| e.dungeon_copies.iter())
-        .collect();
-    if rows.is_empty() && dungeons.is_empty() {
-        return Ok(Vec::new());
-    }
-    let (prepared, copied) = {
-        let view = View { base, c };
-        let read = |id: u32| view.get(ModernDat::Cell, id).map(|(b, _)| b);
-        // A row whose templates are the player's own files' reads them there, under no import,
-        // their ground made with their own region.
-        let files = |id: u32| base.file(ModernDat::Cell)?.read(DataId(id)).ok();
-        let own = rows
-            .iter()
-            .any(|r| r.item.from_files)
-            .then(|| files_region(base))
-            .flatten();
-        (
-            rows.iter()
-                .map(|r| {
-                    let (from, region): (&dyn Fn(u32) -> Option<Vec<u8>>, _) = if r.item.from_files
-                    {
-                        (&files, own.as_ref())
-                    } else {
-                        (&read, region)
-                    };
-                    crate::drops::prepare(r, from, region, base.era)
-                })
-                .collect::<Result<Vec<_>, _>>()?,
-            dungeons
-                .iter()
-                .map(|r| {
-                    let from: &dyn Fn(u32) -> Option<Vec<u8>> =
-                        if r.item.from_files { &files } else { &read };
-                    crate::drops::prepare_dungeon(r, from, base.era)
-                })
-                .collect::<Result<Vec<_>, _>>()?,
-        )
-    };
-    let wanted: BTreeSet<(Kind, String)> = prepared
-        .iter()
-        .flat_map(|p| p.symbols(lb))
-        .chain(copied.iter().flat_map(|d| d.symbols(lb)))
-        .collect();
-    let mut lock = c.lock.clone();
-    let numbered = number(&mut lock, &wanted, base, &c.imported, &c.tombstones, 0)?;
-    c.lock = lock;
-    c.numbered.extend(numbered);
-    let out: Vec<crate::drops::Dropped> = prepared
-        .iter()
-        .map(|p| p.copy(lb, &c.lock, ground_z))
-        .chain(copied.iter().map(|d| d.copy(lb, &c.lock)))
-        .collect::<Result<_, _>>()?;
-    let houses: BTreeMap<String, u32> = out.iter().flat_map(|d| d.houses.clone()).collect();
-    if !houses.is_empty() {
-        c.houses.insert(lb, houses);
-    }
-    Ok(out)
-}
-
-/// Apply every pack's operations to the landblocks they touch (all of them, or those in `only`),
-/// over the imports and the base, and put the records that come out into `c`.
-#[allow(clippy::too_many_lines)]
-fn edit_landblocks(
-    packs: &[Pack],
-    base: &DatSet,
-    c: &mut Compiled,
-    only: Option<&BTreeSet<u16>>,
-) -> Result<(), Error> {
-    let wanted = |lb: u16| only.is_none_or(|o| o.contains(&lb));
-    let grid = c.grid;
-    let (vertices, settled) = gather_vertices(packs, &c.overrides, &grid);
-    c.settled.insert(Part::Vertices, settled);
-    let mut blocks: BTreeMap<u16, BlockEdits<'_>> = BTreeMap::new();
-    for (pi, p) in packs.iter().enumerate() {
-        for e in &p.edits {
-            if !wanted(e.landblock) {
-                continue;
-            }
-            blocks
-                .entry(e.landblock)
-                .or_insert_with(|| BlockEdits { files: Vec::new() })
-                .files
-                .push((pi, e));
-        }
-    }
-    // The vertices first: every landblock holding a copy of an edited vertex.
-    let mut terrain: BTreeMap<u16, (CellLandblock, u16)> = BTreeMap::new();
-    let landblock_of = |c: &Compiled, lb: u16| -> Result<(CellLandblock, u16), Error> {
-        let id = (u32::from(lb) << 16) | 0xFFFF;
-        let view = View { base, c };
-        let (bytes, version) = view
-            .get(ModernDat::Cell, id)
-            .ok_or_else(|| Error::Dat(format!("the files have no landblock {lb:04X}")))?;
-        let decoded = base
-            .decode::<CellLandblock>(DataId(id), &bytes)
-            .map_err(|e| Error::Dat(format!("landblock {lb:04X}: {e}")))?;
-        Ok((decoded, version))
-    };
-    for ((gx, gy, field), (value, _)) in &vertices {
-        for (lb, x, y) in copies(&grid, *gx, *gy) {
-            if !wanted(lb) {
-                continue;
-            }
-            let (t, _) = match terrain.entry(lb) {
-                std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
-                std::collections::btree_map::Entry::Vacant(e) => e.insert(landblock_of(c, lb)?),
-            };
-            crate::land::set(t, x, y, *field, *value);
-        }
-    }
-    let region = {
-        let view = View { base, c };
-        view.get_portal(REGION.raw())
-            .and_then(|(b, _)| base.decode::<Region>(REGION, &b).ok())
-    };
-    for (lb, edits) in &blocks {
-        c.cells.remove(lb);
-        c.rooms.remove(lb);
-        c.dropped.remove(lb);
-        c.houses.remove(lb);
-        let has_statics = edits.files.iter().any(|(_, e)| e.touches_statics());
-        if !has_statics {
-            continue;
-        }
-        if !terrain.contains_key(lb) {
-            terrain.insert(*lb, landblock_of(c, *lb)?);
-        }
-        let lbi_id = (u32::from(*lb) << 16) | 0xFFFE;
-        let existing = {
-            let view = View { base, c };
-            view.get(ModernDat::Cell, lbi_id)
-        };
-        let made = existing.is_none();
-        let (mut info, version) = match existing {
-            Some((bytes, v)) => (
-                base.decode::<LandblockInfo>(DataId(lbi_id), &bytes)
-                    .map_err(|e| Error::Dat(format!("{lbi_id:#010X}: {e}")))?,
-                v,
-            ),
-            None => (
-                LandblockInfo {
-                    id: DataId(lbi_id),
-                    num_cells: 0,
-                    objects: Vec::new(),
-                    pack_mask: 0,
-                    buildings: Vec::new(),
-                    restrictions: None,
-                },
-                NEW_RECORD_VERSION,
-            ),
-        };
-        let (t, _) = &terrain[lb];
-        let t = t.clone();
-        let ground_z =
-            |x: f32, y: f32| -> f32 { region.as_ref().map_or(0.0, |r| ground(&t, r, *lb, x, y)) };
-        let base_len = info.objects.len();
-        let overrides = c.overrides.clone();
-        let mut settled = Settled::default();
-        let name_of = |pi: usize| packs[pi].name.as_str();
-        let no_static = |at: &Loc, i: usize| {
-            Error::source(
-                at,
-                format!("landblock {lb:04X} has {base_len} statics; there is no {i}"),
-            )
-        };
-        // Base statics: each source's removal or move of one, by its index, checked against what
-        // the base holds.
-        let mut changes: BTreeMap<usize, Vec<(Claim, Option<Frame>)>> = BTreeMap::new();
-        for (pi, e) in &edits.files {
-            for r in &e.removes {
-                let Which::Index(i) = r.item.which else {
-                    continue;
-                };
-                let Some(o) = info.objects.get(i) else {
-                    return Err(no_static(&r.at, i));
-                };
-                if let Some(m) = r.item.model {
-                    if m != o.id {
-                        return Err(Error::source(
-                            &r.at,
-                            format!(
-                                "static {i} of landblock {lb:04X} is {:#010X}, not {:#010X}",
-                                o.id.raw(),
-                                m.raw()
-                            ),
-                        ));
-                    }
-                }
-                changes.entry(i).or_default().push((
-                    Claim::new(name_of(*pi), &r.at, "removes it", "removed"),
-                    None,
-                ));
-            }
-            for m in &e.moves {
-                let Which::Index(i) = m.item.which else {
-                    continue;
-                };
-                let Some(o) = info.objects.get(i) else {
-                    return Err(no_static(&m.at, i));
-                };
-                let frame = moved(o.frame, &m.item, &ground_z);
-                changes.entry(i).or_default().push((
-                    Claim::new(
-                        name_of(*pi),
-                        &m.at,
-                        move_says(&m.item),
-                        format!("{frame:?}"),
-                    ),
-                    Some(frame),
-                ));
-            }
-        }
-        let mut removed: BTreeSet<usize> = BTreeSet::new();
-        let mut moved_to: BTreeMap<usize, Frame> = BTreeMap::new();
-        for (i, list) in &changes {
-            let claims: Vec<Claim> = list.iter().map(|(c, _)| c.clone()).collect();
-            let o = info.objects[*i].frame.origin;
-            let item = Item::new(format!("static {lb:04X} {i}")).at(*lb, o.x, o.y);
-            match list[conflict::settle(&overrides, &item, &claims, &mut settled)].1 {
-                None => {
-                    removed.insert(*i);
-                }
-                Some(f) => {
-                    moved_to.insert(*i, f);
-                }
-            }
-        }
-        // The packs' statics, placed in load order; a named one is one item, whoever places it.
-        let mut added: Vec<Added> = Vec::new();
-        let mut placed_by: BTreeMap<String, Vec<(Claim, usize)>> = BTreeMap::new();
-        for (pi, e) in &edits.files {
-            for (entry, s) in e.statics.iter().enumerate() {
-                let model = match &s.item.model {
-                    RecordRef::Id(id) => *id,
-                    RecordRef::Symbol(sym) => {
-                        DataId(c.lock.get(Kind::Setup, sym).ok_or_else(|| {
-                            Error::source(&s.at, format!("no setup {sym} was numbered"))
-                        })?)
-                    }
-                };
-                let frame = frame_at(s.item.at, quat_of(s.item.rotation), &ground_z);
-                if let Some(name) = &s.item.name {
-                    placed_by.entry(name.clone()).or_default().push((
-                        Claim::new(
-                            name_of(*pi),
-                            &s.at,
-                            format!("places {:#010X} at {}", model.raw(), place_text(s.item.at)),
-                            format!("{:?} {frame:?}", s.item.model),
-                        ),
-                        added.len(),
-                    ));
-                }
-                added.push(Added {
-                    name: s.item.name.clone(),
-                    pack: *pi,
-                    entry,
-                    object: ObjectEntry { id: model, frame },
-                });
-            }
-        }
-        let mut dropped: BTreeSet<usize> = BTreeSet::new();
-        for (name, list) in &placed_by {
-            if list.len() < 2 {
-                continue;
-            }
-            let claims: Vec<Claim> = list.iter().map(|(c, _)| c.clone()).collect();
-            let o = added[list[0].1].object.frame.origin;
-            let item = Item::new(format!("static {lb:04X} {name}")).at(*lb, o.x, o.y);
-            let w = conflict::settle(&overrides, &item, &claims, &mut settled);
-            dropped.extend(
-                list.iter()
-                    .enumerate()
-                    .filter(|(j, _)| *j != w)
-                    .map(|(_, (_, k))| *k),
-            );
-        }
-        let mut k = 0;
-        added.retain(|_| {
-            k += 1;
-            !dropped.contains(&(k - 1))
-        });
-        // The packs' statics moved or removed, by symbol.
-        let mut named: BTreeMap<&String, Vec<(Claim, Option<Frame>)>> = BTreeMap::new();
-        for (pi, e) in &edits.files {
-            for r in &e.removes {
-                if let Which::Symbol(sym) = &r.item.which {
-                    named.entry(sym).or_default().push((
-                        Claim::new(name_of(*pi), &r.at, "removes it", "removed"),
-                        None,
-                    ));
-                }
-            }
-            for m in &e.moves {
-                if let Which::Symbol(sym) = &m.item.which {
-                    let Some(a) = added.iter().find(|a| a.name.as_ref() == Some(sym)) else {
-                        return Err(Error::source(
-                            &m.at,
-                            format!("no pack places a static {sym} in landblock {lb:04X}"),
-                        ));
-                    };
-                    let frame = moved(a.object.frame, &m.item, &ground_z);
-                    named.entry(sym).or_default().push((
-                        Claim::new(
-                            name_of(*pi),
-                            &m.at,
-                            move_says(&m.item),
-                            format!("{frame:?}"),
-                        ),
-                        Some(frame),
-                    ));
-                }
-            }
-        }
-        for (sym, list) in &named {
-            let Some(a) = added.iter().position(|a| a.name.as_ref() == Some(*sym)) else {
-                return Err(Error::source(
-                    &list[0].0.at,
-                    format!("no pack places a static {sym} in landblock {lb:04X}"),
-                ));
-            };
-            let claims: Vec<Claim> = list.iter().map(|(c, _)| c.clone()).collect();
-            let o = added[a].object.frame.origin;
-            let item = Item::new(format!("static {lb:04X} {sym}")).at(*lb, o.x, o.y);
-            match list[conflict::settle(&overrides, &item, &claims, &mut settled)].1 {
-                None => {
-                    added.remove(a);
-                }
-                Some(f) => added[a].object.frame = f,
-            }
-        }
-        let mut objects = Vec::with_capacity(base_len + added.len());
-        let mut origins = Vec::with_capacity(base_len + added.len());
-        for (i, o) in info.objects.iter().enumerate() {
-            if removed.contains(&i) {
-                continue;
-            }
-            let mut o = *o;
-            if let Some(f) = moved_to.get(&i) {
-                o.frame = *f;
-            }
-            objects.push(o);
-            origins.push(StaticOrigin::Base(i));
-        }
-        for a in &added {
-            objects.push(a.object);
-            origins.push(StaticOrigin::Pack {
-                pack: a.pack,
-                name: a.name.clone(),
-                entry: a.entry,
-            });
-        }
-        let (n_removed, n_moved, n_added) = (removed.len(), moved_to.len(), added.len());
-        info.objects = objects;
-        // The cells: new ones placed, buildings moved with theirs.
-        let adds: Vec<_> = edits
-            .files
-            .iter()
-            .flat_map(|(_, e)| e.cells.iter())
-            .collect();
-        // A building moved by two sources is one item.
-        let mut building_claims: BTreeMap<usize, Vec<(Claim, &Located<MoveBuilding>)>> =
-            BTreeMap::new();
-        for (pi, e) in &edits.files {
-            for m in &e.buildings {
-                building_claims.entry(m.item.index).or_default().push((
-                    Claim::new(
-                        name_of(*pi),
-                        &m.at,
-                        building_says(&m.item),
-                        format!("{:?} {:?}", m.item.at, m.item.rotation),
-                    ),
-                    m,
-                ));
-            }
-        }
-        let mut building_moves: Vec<&Located<MoveBuilding>> = Vec::new();
-        for (i, list) in &building_claims {
-            let claims: Vec<Claim> = list.iter().map(|(c, _)| c.clone()).collect();
-            let item = Item::new(format!("building {lb:04X} {i}"));
-            let item = match info.buildings.get(*i) {
-                Some(b) => item.at(*lb, b.frame.origin.x, b.frame.origin.y),
-                None => item,
-            };
-            building_moves.push(list[conflict::settle(&overrides, &item, &claims, &mut settled)].1);
-        }
-        // A cell of the landblock's own reshaped or taken away by two sources is one item.
-        let mut replace_claims: BTreeMap<u16, Vec<(Claim, CellChange<'_>)>> = BTreeMap::new();
-        for (pi, e) in &edits.files {
-            for r in &e.replaces {
-                let item = &r.item;
-                replace_claims.entry(item.cell).or_default().push((
-                    Claim::new(
-                        name_of(*pi),
-                        &r.at,
-                        format!(
-                            "reshapes it as {:04X}/{} at ({}, {}, {})",
-                            item.environment.raw() & 0xFFFF,
-                            item.piece,
-                            item.at[0],
-                            item.at[1],
-                            item.at[2]
-                        ),
-                        format!("{item:?}"),
-                    ),
-                    CellChange::Reshape(r),
-                ));
-            }
-            for t in &e.taken {
-                replace_claims.entry(t.item.cell).or_default().push((
-                    Claim::new(name_of(*pi), &t.at, "takes it away", "taken away"),
-                    CellChange::Take(t),
-                ));
-            }
-        }
-        let mut replaces: Vec<&Located<source::ReplaceCell>> = Vec::new();
-        let mut taken: Vec<u16> = Vec::new();
-        for (n, list) in &replace_claims {
-            let claims: Vec<Claim> = list.iter().map(|(c, _)| c.clone()).collect();
-            let item = Item::new(format!("cell {lb:04X} {n:04X}"));
-            let item = match list[0].1 {
-                CellChange::Reshape(r) => item.at(*lb, r.item.at[0], r.item.at[1]),
-                CellChange::Take(_) => item,
-            };
-            match list[conflict::settle(&overrides, &item, &claims, &mut settled)].1 {
-                CellChange::Reshape(r) => replaces.push(r),
-                CellChange::Take(t) => taken.push(t.item.cell),
-            }
-        }
-        if settled != Settled::default() {
-            c.settled.insert(Part::Statics(*lb), settled);
-        }
-        let dropped = drop_buildings(edits, *lb, base, c, region.as_ref(), &ground_z)?;
-        if !adds.is_empty()
-            || !building_moves.is_empty()
-            || !replaces.is_empty()
-            || !taken.is_empty()
-            || !dropped.is_empty()
-        {
-            let view = View { base, c };
-            let mut base_cells = BTreeMap::new();
-            let mut versions = BTreeMap::new();
-            let mut n = crate::cells::FIRST_CELL;
-            while let Some((bytes, v)) =
-                view.get(ModernDat::Cell, (u32::from(*lb) << 16) | u32::from(n))
-            {
-                let id = DataId((u32::from(*lb) << 16) | u32::from(n));
-                let cell = base
-                    .decode::<dereth_assets::world::EnvCell>(id, &bytes)
-                    .map_err(|e| Error::Dat(format!("{:#010X}: {e}", id.raw())))?;
-                base_cells.insert(n, cell);
-                versions.insert(n, v);
-                n += 1;
-            }
-            let env = |id: DataId| {
-                read_compiled(c, base, ModernDat::Portal, id.raw())
-                    .and_then(|b| base.decode::<dereth_assets::Environment>(id, &b).ok())
-            };
-            let numbers = adds
-                .iter()
-                .map(|a| {
-                    c.lock
-                        .get(Kind::Cell, &cell_symbol(&a.item.name, *lb))
-                        .and_then(|id| u16::try_from(id & 0xFFFF).ok())
-                        .ok_or_else(|| {
-                            Error::source(&a.at, format!("cell {} was not numbered", a.item.name))
-                        })
-                })
-                .collect::<Result<Vec<u16>, Error>>()?;
-            let placed = crate::cells::place(
-                *lb,
-                &mut info,
-                &base_cells,
-                &crate::cells::Changes {
-                    adds: &adds,
-                    numbers: &numbers,
-                    moves: &building_moves,
-                    replaces: &replaces,
-                    taken: &taken,
-                    drops: &dropped,
-                },
-                &env,
-            )?;
-            c.summary.extend(placed.summary);
-            if !placed.warnings.is_empty() {
-                c.warnings.insert(*lb, placed.warnings);
-            }
-            if !placed.names.is_empty() {
-                c.cells.insert(*lb, placed.names.clone());
-            }
-            if !placed.rooms.is_empty() {
-                c.rooms.insert(*lb, placed.rooms.clone());
-            }
-            if !placed.dropped.is_empty() {
-                c.dropped.insert(*lb, placed.dropped.clone());
-            }
-            for (n, cell) in placed.cells {
-                let id = (u32::from(*lb) << 16) | u32::from(n);
-                let version = versions.get(&n).copied().unwrap_or(NEW_RECORD_VERSION);
-                c.records.entry(ModernDat::Cell).or_default().insert(
-                    id,
-                    Staged {
-                        bytes: written(id, base, cell.encode_for(base.era))?.into(),
-                        version,
-                    },
-                );
-            }
-        }
-        c.statics.insert(*lb, origins);
-        if made {
-            if let Some((t, _)) = terrain.get_mut(lb) {
-                t.lbi_exists = 1;
-            }
-        }
-        c.summary.push(format!(
-            "{lb:04X}: {n_added} static(s) placed, {n_moved} moved, {n_removed} removed{}",
-            if made {
-                ", its statics record made"
-            } else {
-                ""
-            }
-        ));
-        let bytes = written(lbi_id, base, info.encode_for(base.era))?;
-        c.records.entry(ModernDat::Cell).or_default().insert(
-            lbi_id,
-            Staged {
-                bytes: bytes.into(),
-                version,
-            },
-        );
-    }
-    // The statics standing in indoor cells, moved and removed.
-    for (lb, edits) in &blocks {
-        if edits.files.iter().any(|(_, e)| e.touches_cell_statics()) {
-            cell_statics(packs, *lb, edits, base, c)?;
-        }
-    }
-    let vertex_blocks: BTreeSet<u16> = vertices
-        .keys()
-        .flat_map(|(gx, gy, _)| copies(&grid, *gx, *gy).into_iter().map(|(lb, _, _)| lb))
-        .filter(|lb| wanted(*lb))
-        .collect();
-    for lb in &vertex_blocks {
-        c.summary.push(format!("{lb:04X}: terrain edited"));
-    }
-    for (lb, (t, version)) in terrain {
-        let id = (u32::from(lb) << 16) | 0xFFFF;
-        c.records.entry(ModernDat::Cell).or_default().insert(
-            id,
-            Staged {
-                bytes: written(id, base, t.encode_for(base.era))?.into(),
-                version,
-            },
-        );
-    }
-    c.summary.sort();
-    Ok(())
-}
-
 fn fill_sql(
     packs: &[Pack],
     defined: &Defined,
     tokens: &BTreeMap<(usize, usize), Vec<Token>>,
     c: &mut Compiled,
 ) -> Result<(), Error> {
-    let mut cells = cell_symbols(packs, None);
+    let mut cells = land::cell_symbols(&land_of(packs), None);
     for (lb, rooms) in &c.rooms {
         cells.extend(rooms.keys().map(|r| (Kind::Cell, cell_symbol(r, *lb))));
     }
@@ -2538,47 +1231,6 @@ fn sql_symbols(packs: &[Pack], defined: &Defined) -> Result<SqlSymbols, Error> {
     Ok((tokens, wanted))
 }
 
-/// The symbol of every new cell the packs place (in the landblocks in `only`, or everywhere):
-/// its name and its landblock, as the lockfile keeps it.
-fn cell_symbols(packs: &[Pack], only: Option<&BTreeSet<u16>>) -> BTreeSet<(Kind, String)> {
-    packs
-        .iter()
-        .flat_map(|p| &p.edits)
-        .filter(|e| only.is_none_or(|o| o.contains(&e.landblock)))
-        .flat_map(|e| {
-            e.cells
-                .iter()
-                .map(move |c| (Kind::Cell, cell_symbol(&c.item.name, e.landblock)))
-        })
-        .collect()
-}
-
-/// The instance symbols the packs' dropped buildings and copied dungeons number: their houses'
-/// and other spawns'.
-fn drop_spawn_symbols(packs: &[Pack]) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    for e in packs.iter().flat_map(|p| &p.edits) {
-        let lb = e.landblock;
-        for d in &e.drops {
-            for h in d.item.house.iter().chain(&d.item.spawns) {
-                out.insert(crate::drops::instance_symbol(h, lb));
-            }
-        }
-        for d in &e.dungeon_copies {
-            for h in d.item.house.iter().chain(&d.item.spawns) {
-                out.insert(crate::drops::instance_symbol(h, lb));
-            }
-        }
-    }
-    out
-}
-
-/// A new cell's symbol: its name (in full) and its landblock.
-#[must_use]
-pub fn cell_symbol(name: &str, landblock: u16) -> String {
-    format!("{name}@{landblock:04X}")
-}
-
 /// Leave to the base every record (of the landblocks in `only`, or every record) that came out
 /// as the base holds it, but one an import deletes: the base's copy is hidden, so the world holds
 /// it only as its own.
@@ -2597,55 +1249,6 @@ fn leave_to_base(c: &mut Compiled, base: &DatSet, only: Option<&BTreeSet<u16>>) 
         });
     }
     c.records.retain(|_, r| !r.is_empty());
-}
-
-/// Make the terrain of every landblock whose statics record the world writes (of the landblocks
-/// in `only`, or every one) say it has one: the client loads a landblock's statics only when its
-/// terrain says so. Every terrain of the end of retail's files with a statics record says so
-/// already; a few of the February 2005 files' do not, and their statics are not drawn until a
-/// world changes them.
-fn flag_statics(
-    c: &mut Compiled,
-    base: &DatSet,
-    only: Option<&BTreeSet<u16>>,
-) -> Result<(), Error> {
-    #[allow(clippy::cast_possible_truncation)] // a cell id's top half is its landblock
-    let lbis: Vec<u32> = c
-        .records
-        .get(&ModernDat::Cell)
-        .into_iter()
-        .flat_map(BTreeMap::keys)
-        .copied()
-        .filter(|id| id & 0xFFFF == 0xFFFE && only.is_none_or(|o| o.contains(&((id >> 16) as u16))))
-        .collect();
-    for lbi in lbis {
-        let id = lbi | 0xFFFF;
-        let held = c
-            .records
-            .get(&ModernDat::Cell)
-            .and_then(|r| r.get(&id))
-            .map(|s| (s.bytes.to_vec(), s.version))
-            .or_else(|| View { base, c }.get(ModernDat::Cell, id));
-        let Some((bytes, version)) = held else {
-            continue;
-        };
-        let mut t = base
-            .decode::<CellLandblock>(DataId(id), &bytes)
-            .map_err(|e| Error::Dat(format!("{id:#010X}: {e}")))?;
-        if t.lbi_exists != 0 {
-            continue;
-        }
-        t.lbi_exists = 1;
-        let bytes = written(id, base, t.encode_for(base.era))?;
-        c.records.entry(ModernDat::Cell).or_default().insert(
-            id,
-            Staged {
-                bytes: bytes.into(),
-                version,
-            },
-        );
-    }
-    Ok(())
 }
 
 /// Compile `packs` (the world's, in load order) over `base`, keeping the ids `lock` holds.
@@ -2692,12 +1295,13 @@ pub fn compile_with(
     };
     read_imports(world, base, &mut c)?;
     land_layer(world, base, &mut c)?;
-    check_vertices(packs, &c.grid)?;
-    let mut defs = defined_records(packs, &c.overrides);
+    let edits = land_of(packs);
+    check_vertices(&edits, &c.grid)?;
+    let mut defs = defined_records(packs, &c.overrides, &c.lock)?;
     dyed_palettes(packs, base, &c, &mut defs)?;
     // Every symbol the SQL names, and every new cell, read before anything is numbered.
     let (tokens, mut wanted) = sql_symbols(packs, &defs.defined)?;
-    wanted.extend(cell_symbols(packs, None));
+    wanted.extend(land::cell_symbols(&edits, None));
     let mut lock = c.lock.clone();
     c.numbered = number(
         &mut lock,
@@ -2711,13 +1315,15 @@ pub fn compile_with(
     build_records(packs, &defs, base, &mut c, false)?;
     c.settled.insert(Part::Records, defs.settled.clone());
     ac2_kits(packs, &world.imports, base, ac2, &mut c)?;
-    edit_landblocks(packs, base, &mut c, None)?;
-    edit_scenery(packs, base, &mut c, None)?;
+    in_land(base, &mut c, |below, l| {
+        land::edit_landblocks(&edits, below, l, None)?;
+        scenery::edit_scenery(&edits, below, l, None)
+    })?;
     game_tables(packs, base, &mut c)?;
     fill_sql(packs, &defs.defined, &tokens, &mut c)?;
     // A record that came out as the base holds it is left to the base.
     leave_to_base(&mut c, base, None);
-    flag_statics(&mut c, base, None)?;
+    in_land(base, &mut c, |below, l| land::flag_statics(l, below, None))?;
     Ok(c)
 }
 
@@ -2801,7 +1407,7 @@ pub fn recompile_clothing(packs: &[Pack], base: &DatSet, c: &mut Compiled) -> Re
             }
         }
     }
-    let mut defs = defined_records(packs, &c.overrides);
+    let mut defs = defined_records(packs, &c.overrides, &c.lock)?;
     dyed_palettes(packs, base, c, &mut defs)?;
     let wanted: BTreeSet<(Kind, String)> = defs.defined.keys().cloned().collect();
     let mut lock = c.lock.clone();
@@ -2870,10 +1476,11 @@ pub fn recompile_landblocks(
     c.summary
         .retain(|l| !names.iter().any(|n| l.starts_with(n.as_str())));
     // A new cell is numbered as a build numbers it, and keeps its number after.
+    let edits = land_of(packs);
     let mut lock = c.lock.clone();
     let numbered = number(
         &mut lock,
-        &cell_symbols(packs, Some(touched)),
+        &land::cell_symbols(&edits, Some(touched)),
         base,
         &c.imported,
         &c.tombstones,
@@ -2881,10 +1488,13 @@ pub fn recompile_landblocks(
     )?;
     c.lock = lock;
     c.numbered.extend(numbered);
-    edit_landblocks(packs, base, c, Some(touched))?;
+    in_land(base, c, |below, l| {
+        land::edit_landblocks(&edits, below, l, Some(touched))
+    })?;
     leave_to_base(c, base, Some(touched));
-    flag_statics(c, base, Some(touched))?;
-    Ok(())
+    in_land(base, c, |below, l| {
+        land::flag_statics(l, below, Some(touched))
+    })
 }
 
 /// Number the symbols and fill the SQL again, after the packs' SQL changed: every symbol is
@@ -2900,11 +1510,11 @@ pub fn refresh_sql(
     lock: &Lock,
     c: &mut Compiled,
 ) -> Result<(), Error> {
-    let mut defs = defined_records(packs, &c.overrides);
+    let mut defs = defined_records(packs, &c.overrides, &c.lock)?;
     dyed_palettes(packs, base, c, &mut defs)?;
     let defined = defs.defined;
     let (tokens, mut wanted) = sql_symbols(packs, &defined)?;
-    wanted.extend(cell_symbols(packs, None));
+    wanted.extend(land::cell_symbols(&land_of(packs), None));
     let mut lock = lock.clone();
     // The cells and the clothing keep the numbers their records were made with, and the loot tables
     // the numbers they were first given, which the editor knows them by; so do the spawns a dropped
@@ -2922,7 +1532,7 @@ pub fn refresh_sql(
             }
         }
     }
-    let dropped = drop_spawn_symbols(packs);
+    let dropped = land::drop_spawn_symbols(&land_of(packs));
     for (symbol, id) in c.lock.of(Kind::Guid) {
         if dropped.contains(symbol) && lock.get(Kind::Guid, symbol).is_none() {
             lock.insert(Kind::Guid, symbol, id);

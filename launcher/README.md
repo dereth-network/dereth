@@ -445,11 +445,16 @@ it) and **Other Worlds** (others Lyceum or the launcher opened). A world in an o
 
 - **Edit Content** opens its creatures, items, quests and where they are, month by month
   (`lyceum-editor --months`). A world without months or updates of its own doesn't have it.
-- **Edit Land & Dungeons** opens its land, buildings and dungeons. Dereth's months, and worlds that
-  start from one, are on the game's own land and don't have it.
+- **Edit Land & Dungeons** opens its ground, buildings and dungeons
+  ([how to change them](../lyceum/README.md#edit-land--dungeons)). Dereth's own months don't have it.
 
-Opening a row shows the world's era, when it was last saved, and what it changes (landblocks,
-statics, buildings, dungeons, rooms, spawns, weenies, textures and models). Then:
+Click a world's row for more. **A world that starts from a month**, or has Dereth's months, has
+**Delete** (below) and:
+
+- **Host This** makes a world you host from it. For one that starts from a month it offers your newest
+  update, such as **First Update**. Your changes are there; the month you started from stays as it was.
+
+**Any other world** shows its era, when it was last saved and what it changes, and has:
 
 - **Export For** Empyrean, ACE or GDLE writes the world for that server (`lyceum export`) into a
   folder you choose.
@@ -469,10 +474,12 @@ statics, buildings, dungeons, rooms, spawns, weenies, textures and models). Then
 **Open World** opens any world by its folder.
 
 A world that somebody else made is its folder: put it with your own, or open it with **Open World**, and
-it can be hosted as yours are. One that starts from a month reads that month from the Dereth in your
-Library, so download Dereth first. To give somebody such a world of yours, give them its folder: it
-doesn't say where Dereth is on your computer. An older one has a `world` line under `[from]` in its
-`world.toml`, which does. You can delete that line: the launcher then uses the Dereth in your Library.
+it can be hosted as yours are. One that starts from a month also needs Dereth's months: press
+**Download** on Dereth under **Official Worlds** first. To give somebody such a world of yours, give
+them its folder. It has everything you changed, your land and dungeons included.
+
+Who can play a world that starts from a month: Dereth clients, always; the retail client, only when it
+starts from May 2014.
 
 **Official Worlds** lists Dereth and New Dereth. **Download** on Dereth puts its newest release in the
 Library, where **Edit Content** opens it; **Make Your Own** copies all of its months into a world of
@@ -482,7 +489,7 @@ naming the files, while you have changed any, so an update never throws away you
 For now both take the repository's main branch; once a world's repository publishes releases, they
 will take its newest release, as Yalain fetches its world.
 
-Publishing builds the saved world with the `lyceum` command into the hosted world, which must be
+**Publish To** builds the saved world with the `lyceum` command into the hosted world, which must be
 stopped and plays it from then on. Close Lyceum first. Each publish that changes something gets
 the next version number, and the world keeps the three newest. Players need the Dereth client,
 which the world patches as it joins. A world with a content overlay (`world_overlay_path`) can't be

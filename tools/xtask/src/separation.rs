@@ -56,6 +56,7 @@ pub const SHARED: &[&str] = &[
     "dereth-client-sdk",
     "dereth-dat",
     "dereth-datfetch",
+    "dereth-land-edits",
     "dereth-landscape",
     "dereth-navigation",
     "dereth-pack",

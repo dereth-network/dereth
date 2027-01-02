@@ -63,5 +63,5 @@ pub use icon::Icon;
 pub use image::Image;
 pub use offer::Offer;
 pub use press::second_press;
-pub use text::one_line;
+pub use text::{is_typed, one_line};
 pub use theme::{Look, Mark};

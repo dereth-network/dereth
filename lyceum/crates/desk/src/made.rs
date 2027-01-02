@@ -3,7 +3,7 @@
 //! made when it is first asked for, never by a part of a job ([`Jobs`](crate::job::Jobs)). A picture
 //! that says something else of the same changes, a title or a reason, shares it with the one before.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use lyceum_annals::change::About;
 use lyceum_annals::tell::Told;
@@ -20,12 +20,21 @@ pub(crate) struct Made {
     faults: OnceLock<Vec<Fault>>,
     answer: OnceLock<Answer>,
     art: OnceLock<Art>,
-    own: OnceLock<Laid>,
+    /// By the land that is in it.
+    own: Mutex<Option<(u64, Arc<Laid>)>>,
 }
 
 impl Made {
-    pub fn own(&self, make: impl FnOnce() -> Laid) -> &Laid {
-        self.own.get_or_init(make)
+    pub fn own(&self, land: u64, make: impl FnOnce() -> Laid) -> Arc<Laid> {
+        let mut own = self.own.lock().unwrap_or_else(PoisonError::into_inner);
+        match &*own {
+            Some((of, laid)) if *of == land => Arc::clone(laid),
+            _ => {
+                let laid = Arc::new(make());
+                *own = Some((land, Arc::clone(&laid)));
+                laid
+            }
+        }
     }
 
     pub fn art(&self, view: &View<'_>) -> &Art {

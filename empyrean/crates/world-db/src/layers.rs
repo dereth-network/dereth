@@ -1146,20 +1146,21 @@ impl Folding {
         *slot = Some(restore);
     }
 
-    /// Have the layer `id` restore its portal file, if only to what it is, so that records can be
-    /// laid over it: nothing changes for one that does, or that has no such file.
-    pub fn restore_unchanged_portal(&mut self, id: &str) {
+    /// Have the layer `id` restore its data file `name` (`portal` or `cell`), if only to what it is,
+    /// so that records can be laid over it: nothing changes for one that does, or that has no such
+    /// file.
+    pub fn restore_unchanged(&mut self, id: &str, name: &str) {
         let Some(n) = self.ids.iter().position(|i| i == id) else {
             return;
         };
-        let base = self.iterations.get(n).and_then(|i| i.get("portal"));
+        let base = self.iterations.get(n).and_then(|i| i.get(name));
         let (Some(slot), Some(&base)) = (self.restores.get_mut(n), base) else {
             return;
         };
         let restore = slot.get_or_insert_with(Restore::default);
         let files = &mut restore.files;
         files
-            .entry("portal".to_owned())
+            .entry(name.to_owned())
             .or_insert_with(|| unchanged(base));
     }
 

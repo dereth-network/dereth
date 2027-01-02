@@ -26,6 +26,8 @@
 #![windows_subsystem = "windows"]
 
 use dereth_desktop::crashlog;
+#[cfg(gpu)]
+use lyceum_editor::begun;
 use lyceum_editor::Lyceum;
 
 #[cfg_attr(not(gpu), allow(dead_code))]
@@ -108,6 +110,24 @@ fn run(argv: &[String]) -> Result<(), String> {
     let mut args = lyceum_editor::args::parse(argv)
         .map_err(|e| format!("{e}\n{}", lyceum_editor::args::USAGE))?;
     lyceum_editor::programs::fill_empyrean(&mut args.empyrean);
+    // A world that starts from a month of another stands on that month's files.
+    if args.on.is_none() && begun::is_begun(&args.world) {
+        let folders: Vec<_> = (args.folders.iter().cloned())
+            .chain(start::data_folders())
+            .collect();
+        match begun::Files::of(&args.world, &folders, || ())? {
+            Some(files) => match files.laid(args.headless)? {
+                Some(laid) => args = args.over(laid),
+                None => {
+                    return match begun::wait_for(&args.world, &folders, &start::text().table())? {
+                        true => lyceum_editor::app::content::start_again(argv),
+                        false => Ok(()),
+                    };
+                }
+            },
+            None => return Err("this world has no update of its own yet".to_owned()),
+        }
+    }
     // Where the world was left, when the command line names no landblock to start at; a world
     // repository left nowhere yet starts where its characters do.
     let named = args
@@ -160,13 +180,16 @@ fn run(argv: &[String]) -> Result<(), String> {
             s.blocks_reread,
             editor.faults.len()
         );
+        for f in &editor.faults {
+            println!("{}", f.text);
+        }
     } else {
         editor.run();
         if editor.session.unsaved() {
             eprintln!("lyceum-editor: the window closed with edits that were not saved");
         }
         if editor.content.again {
-            let mut argv = argv.to_vec();
+            let mut argv = lyceum_editor::args::left_there(argv);
             let (up, starting) = editor.live_state();
             if (up || starting) && !args.live {
                 argv.push("--live".to_owned());

@@ -123,7 +123,7 @@ impl Month {
         }
         let mut f = empyrean_world_db::world::open_bare(world, from)
             .map_err(|e| format!("There is no month {from} to borrow from: {e}"))?;
-        f.restore_unchanged_portal(from);
+        f.restore_unchanged(from, "portal");
         let restore = f.restores().into_iter().find(|(id, _)| id == from);
         let (_, restore) = restore
             .ok_or_else(|| format!("{from} doesn't say which data files it is played on"))?;
@@ -146,7 +146,8 @@ impl Month {
             sources.add(Source::Set(set.id.clone()), open(path)?);
         }
         let scratch = Scratch::fresh();
-        let file = restores::portal(from, &restore, dats, captures, &scratch)?;
+        let [file, _] = restores::files(from, &restore, dats, captures, &scratch, false)?;
+        let file = file.ok_or_else(|| format!("{from}: it has no portal file"))?;
         Ok(Self {
             _scratch: Some(scratch),
             file: Arc::new(file),

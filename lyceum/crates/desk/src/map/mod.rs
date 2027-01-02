@@ -10,7 +10,7 @@
 
 mod bar;
 mod carry;
-mod changed;
+pub(crate) mod changed;
 pub(crate) mod eye;
 mod far;
 pub(crate) mod found;
@@ -358,6 +358,10 @@ impl Map {
             Some(Go::Land(blocks)) => {
                 (self.land, self.stop) = (true, None);
                 self.brings = Some(Brings::Land(blocks));
+            }
+            Some(Go::Rooms(block)) => {
+                (self.land, self.stop) = (true, None);
+                self.brings = Some(Brings::Rooms(block));
             }
             Some(Go::Starts) => {
                 self.starts = true;

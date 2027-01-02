@@ -30,16 +30,15 @@ use dereth_pack::lineage::Lineage;
 use dereth_pack::provenance::Rows;
 use dereth_pack::{Dialect, Lock};
 use dereth_primitives::{DataId, EraId};
-use serde::de::IgnoredAny;
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use toml::Spanned;
 
 use crate::borrow::{self, Borrow, LeftOut, Others};
 use crate::dyes::Dyes;
+use crate::land::{self, Laid, OwnLand};
 use crate::make::{self, Made, Over};
-use crate::records::{self, Located, NewRecord, RecordRef, Target};
+use crate::records::{self, Located, NewRecord, PassedOver, RecordRef, Target};
 use crate::symbol::{is_name, Kind};
+use dereth_land_edits::rows::LandblockEdits;
 
 /// The name of a world's lockfile, beside its world file.
 pub const LOCK: &str = "world.lock";
@@ -181,7 +180,10 @@ impl PackFiles {
 
     /// Whether a row of its records files makes a record of the client's files, or may.
     fn has_records(&self) -> bool {
-        let makes = |(path, text): (PathBuf, &str)| Ok(!File::read(&path, text)?.is_empty());
+        let makes = |(path, text): (PathBuf, &str)| {
+            let file = read_file(&path, text)?;
+            Ok(!file.rows().is_empty() || !file.borrowed.is_empty())
+        };
         let mut files = self.texts();
         // One that doesn't read says so when its records are asked for.
         files.any(|file| file.and_then(makes).unwrap_or(true))
@@ -235,95 +237,32 @@ impl Resources for PackFiles {
 }
 
 /// A records file, its rows of the game's tables passed over: those are read elsewhere.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(dead_code)]
-struct File {
-    #[serde(default)]
-    piece: Vec<Spanned<records::PieceRow>>,
-    #[serde(default)]
-    model: Vec<Spanned<records::ModelRow>>,
-    #[serde(default, rename = "render-surface")]
-    render_surface: Vec<Spanned<records::RenderSurfaceRow>>,
-    #[serde(default, rename = "surface-texture")]
-    surface_texture: Vec<Spanned<records::SurfaceTextureRow>>,
-    #[serde(default)]
-    surface: Vec<Spanned<records::SurfaceRow>>,
-    #[serde(default)]
-    palette: Vec<Spanned<records::PaletteRow>>,
-    #[serde(default, rename = "palette-set")]
-    palette_set: Vec<Spanned<records::PaletteSetRow>>,
-    #[serde(default)]
-    clothing: Vec<Spanned<records::ClothingRow>>,
-    #[serde(default)]
-    borrowed: Vec<Spanned<borrow::BorrowedRow>>,
-    #[serde(default, rename = "ac2-kit")]
-    ac2_kit: Vec<Spanned<IgnoredAny>>,
-    #[serde(default)]
-    skill: IgnoredAny,
-    #[serde(default)]
-    experience: IgnoredAny,
-    #[serde(default)]
-    level: IgnoredAny,
-    #[serde(default)]
-    spell: IgnoredAny,
-    #[serde(default, rename = "starter-area")]
-    starter_area: IgnoredAny,
-    #[serde(default)]
-    heritage: IgnoredAny,
-    #[serde(default, rename = "heritage-skill")]
-    heritage_skill: IgnoredAny,
-    #[serde(default, rename = "heritage-template")]
-    heritage_template: IgnoredAny,
-    #[serde(default, rename = "creature-type")]
-    creature_type: IgnoredAny,
-    #[serde(default)]
-    contract: IgnoredAny,
+type File = records::RecordsFile<PassedOver>;
+
+fn read_file(path: &Path, text: &str) -> Result<File, Error> {
+    let file: File = records::parse_toml(path, text)?;
+    if let Some(kit) = file.ac2_kit.first() {
+        let at = Loc::at(path, text, kit.span().start);
+        let why = "a dungeon kit of Asheron's Call 2 can't be brought by an update";
+        return Err(Error::source(&at, why));
+    }
+    Ok(file)
 }
 
-impl File {
-    fn read(path: &Path, text: &str) -> Result<Self, Error> {
-        let file: Self = records::parse_toml(path, text)?;
-        if let Some(kit) = file.ac2_kit.first() {
-            let at = Loc::at(path, text, kit.span().start);
-            let why = "a dungeon kit of Asheron's Call 2 can't be brought by an update";
-            return Err(Error::source(&at, why));
-        }
-        Ok(file)
-    }
-
-    fn rows(&self) -> records::RecordRows<'_> {
-        records::RecordRows {
-            piece: &self.piece,
-            model: &self.model,
-            render_surface: &self.render_surface,
-            surface_texture: &self.surface_texture,
-            surface: &self.surface,
-            palette: &self.palette,
-            palette_set: &self.palette_set,
-            clothing: &self.clothing,
-        }
-    }
-
-    fn is_empty(&self) -> bool {
-        self.rows().is_empty() && self.borrowed.is_empty()
-    }
-
-    /// What its rows borrow, for the pack `pack`; `path` and `text` are its own.
-    fn borrows(
-        &self,
-        pack: &str,
-        (path, text): (&Path, &str),
-        rows: &mut Rows,
-    ) -> Result<Vec<Located<Borrow>>, Error> {
-        let all = self.borrowed.iter().map(|row| {
-            let at = Loc::at(path, text, row.span().start);
-            rows.note(&at, row.get_ref().prov.as_ref());
-            let item = row.get_ref().read(&at, pack)?;
-            Ok(Located { at, item })
-        });
-        all.collect()
-    }
+/// What the rows of `file` borrow, for the pack `pack`; `path` and `text` are the file's own.
+fn borrows_of(
+    file: &File,
+    pack: &str,
+    (path, text): (&Path, &str),
+    rows: &mut Rows,
+) -> Result<Vec<Located<Borrow>>, Error> {
+    let all = file.borrowed.iter().map(|row| {
+        let at = Loc::at(path, text, row.span().start);
+        rows.note(&at, row.get_ref().prov.as_ref());
+        let item = row.get_ref().read(&at, pack)?;
+        Ok(Located { at, item })
+    });
+    all.collect()
 }
 
 /// A pack of an update, and the records it makes.
@@ -365,7 +304,7 @@ impl Resources for Noted<'_> {
 impl Part {
     /// The records of the file `path`, whose text is `text`, of the pack `name` with `files`.
     fn read(files: &PackFiles, name: &str, path: PathBuf, text: &str) -> Result<Self, Error> {
-        let file = File::read(&path, text)?;
+        let file = read_file(&path, text)?;
         let noted = Noted {
             files,
             read: RefCell::new(within(&files.dir, &path).into_iter().collect()),
@@ -373,7 +312,7 @@ impl Part {
         let notes = &mut Rows::default();
         let (folder, its) = ((&*files.dir, &noted as &dyn Resources), (&*path, text));
         let mut rows = records::read(&file.rows(), name, folder, its, notes)?;
-        let borrows = file.borrows(name, its, notes)?;
+        let borrows = borrows_of(&file, name, its, notes)?;
         rows.sort_by_key(|(start, _)| *start);
         Ok(Self {
             file: path,
@@ -471,6 +410,7 @@ pub struct UpdateAt<'a> {
 #[derive(Clone, Debug, Default)]
 pub struct Own {
     updates: Vec<Update>,
+    land: OwnLand,
     /// The ids they have.
     pub lock: WorldLock,
 }
@@ -500,7 +440,10 @@ impl Resources for Several<'_> {
 ///
 /// # Errors
 /// That it says nothing of it, or where something the row said before is.
-fn pinned<'a>(lock: &'a WorldLock, b: &Located<Borrow>) -> Result<&'a Borrowed, Error> {
+pub fn pinned<'a, D: Dialect>(
+    lock: &'a Lock<D>,
+    b: &Located<Borrow>,
+) -> Result<&'a Borrowed, Error> {
     let at = lock.borrowed(&b.item.symbol);
     at.filter(|p| b.item.is_at(p)).ok_or_else(|| {
         let why = format!("{LOCK} doesn't say yet which files {} is in", b.item.symbol);
@@ -583,24 +526,37 @@ pub fn symbols(rows: &[Located<NewRecord>]) -> impl Iterator<Item = (Kind, &str)
     rows.iter().flat_map(|r| r.item.brings())
 }
 
+/// The folder the world file `world` is in.
+fn folder_of(world: &Path) -> &Path {
+    match world.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    }
+}
+
+/// Whether a folder is the one the world file `world` is in.
+pub(crate) fn is_of(world: &Path) -> impl Fn(&Path) -> bool + '_ {
+    let folder = folder_of(world);
+    move |a: &Path| {
+        let whole = |p: &Path| p.canonicalize().ok();
+        a == folder || whole(a).is_some_and(|a| Some(a) == whole(folder))
+    }
+}
+
 impl Own {
     /// What the updates of the world whose file is `world`, and whose layers are `lineage`, bring:
     /// those of a world it begins in aren't its own. The last are the files that don't read.
     #[must_use]
     pub fn of_world(lineage: &Lineage, world: &Path) -> (Self, Vec<Error>) {
-        let folder = match world.parent() {
-            Some(p) if !p.as_os_str().is_empty() => p,
-            _ => Path::new("."),
-        };
-        let same = |a: &Path| {
-            let whole = |p: &Path| p.canonicalize().ok();
-            a == folder || whole(a).is_some_and(|a| Some(a) == whole(folder))
-        };
+        let same = is_of(world);
         let updates = lineage.layers.iter().map(|l| UpdateAt {
             id: &l.id,
             packs: if same(&l.world) { &l.packs } else { &[] },
         });
-        Self::what_reads(updates, &folder.join(LOCK))
+        let (land, mut wrong) = OwnLand::of_world(lineage, world);
+        let (own, more) = Self::with_land(land, updates, &folder_of(world).join(LOCK));
+        wrong.extend(more);
+        (own, wrong)
     }
 
     /// What a world's `updates`, in order, bring, with the ids the lockfile `lock` has: none where
@@ -621,7 +577,19 @@ impl Own {
         updates: impl IntoIterator<Item = UpdateAt<'u>>,
         lock: &Path,
     ) -> (Self, Vec<Error>) {
-        let (mut out, mut wrong) = (Self::default(), Vec::new());
+        Self::with_land(OwnLand::default(), updates, lock)
+    }
+
+    fn with_land<'u>(
+        land: OwnLand,
+        updates: impl IntoIterator<Item = UpdateAt<'u>>,
+        lock: &Path,
+    ) -> (Self, Vec<Error>) {
+        let mut wrong = Vec::new();
+        let mut out = Self {
+            land,
+            ..Self::default()
+        };
         for u in updates {
             let mut packs = Vec::new();
             for dir in u.packs {
@@ -642,7 +610,7 @@ impl Own {
             let id = u.id.to_owned();
             out.updates.push(Update { id, packs });
         }
-        if out.updates.iter().any(|u| !u.packs.is_empty()) {
+        if out.last().is_some() {
             match WorldLock::read(lock) {
                 Ok(lock) => out.lock = lock,
                 Err(e) => wrong.push(e),
@@ -723,7 +691,12 @@ impl Own {
                         .to_string_lossy()
                         .into_owned()
                 };
-                self.put(&name(&update), &name(&pack), PackFiles::read(&pack)?)?;
+                let (update, called) = (name(&update), name(&pack));
+                self.put(&update, &called, PackFiles::read(&pack)?)?;
+                // The land of a pack stays as it was unless this has it too.
+                if pack.join(land::EDITS).is_dir() {
+                    self.land.put(&update, &called, &pack)?;
+                }
             }
         }
         let lock = folder.join(LOCK);
@@ -779,6 +752,15 @@ impl Own {
         all.map(|b| (b, pinned(&self.lock, b).ok()))
     }
 
+    /// The ids of everything that could be brought for what the updates up to `update` borrow.
+    #[must_use]
+    pub fn borrowed_ids(&self, update: &str) -> BTreeSet<u32> {
+        let all = self.through(update).iter();
+        let all = all.flat_map(|u| self.borrowed_symbols(u));
+        all.filter_map(|(kind, sym)| self.lock.get(kind, &sym))
+            .collect()
+    }
+
     /// The updates it was read for, in order, those that bring nothing too.
     pub fn updates(&self) -> impl Iterator<Item = &str> {
         self.updates.iter().map(|u| u.id.as_str())
@@ -790,11 +772,12 @@ impl Own {
         packs.flat_map(|p| &p.parts).flat_map(|f| &f.records)
     }
 
-    /// The last update with records of its own.
+    /// The last update with records or land of its own.
     #[must_use]
     pub fn last(&self) -> Option<&str> {
-        let mut with = self.updates.iter().filter(|u| !u.packs.is_empty());
-        with.next_back().map(|u| u.id.as_str())
+        let land = self.land.last();
+        let with = |u: &&Update| !u.packs.is_empty() || land == Some(&u.id);
+        self.updates.iter().rfind(with).map(|u| u.id.as_str())
     }
 
     /// That every new record up to `update` has an id, and that no two packs of one update make the
@@ -811,13 +794,63 @@ impl Own {
             Ids::Given(&self.lock).see(&new)?;
             defined.extend(new);
         }
-        Ok(())
+        self.land.check(update, &self.lock)
     }
 
-    /// Whether the month of `update` has no records of the world's own.
+    /// Whether the month of `update` has no records of the world's own, and the land its files
+    /// have.
     #[must_use]
     pub fn is_empty(&self, update: &str) -> bool {
-        self.through(update).iter().all(|u| u.packs.is_empty())
+        !self.has_land(update) && self.through(update).iter().all(|u| u.packs.is_empty())
+    }
+
+    /// Whether the world changes the land of the month of `update`, in that update or one before.
+    #[must_use]
+    pub fn has_land(&self, update: &str) -> bool {
+        !self.land.is_empty(update)
+    }
+
+    /// What `update` itself says of each landblock, by its packs in their order: none of what those
+    /// before it do.
+    pub fn lands(&self, update: &str) -> impl Iterator<Item = (u16, &LandblockEdits)> {
+        self.land.lands(update)
+    }
+
+    /// Have `land` ([`OwnLand::of_world`]) in place of the land it has. The ids of its cells are in [`Self::lock`], which
+    /// this leaves as it is.
+    pub fn set_land(&mut self, land: OwnLand) {
+        self.land = land;
+    }
+
+    /// The land the world brings to the month of `update`, as records of the month's files, which
+    /// `files` are, with what [`Self::what_makes`] makes of them laid over. A row nothing can be
+    /// made of is left out and said.
+    #[must_use]
+    pub fn what_lands(
+        &self,
+        update: &str,
+        files: &dyn dereth_land_edits::land::Below,
+    ) -> (Vec<Laid>, Vec<Error>) {
+        self.land.what_makes(update, &self.lock, files)
+    }
+
+    /// Give every cell up to `update` that has no id one, and what spawns in its buildings, over
+    /// the files [`Self::what_lands`] is told of.
+    ///
+    /// # Errors
+    /// A row nothing can be made of.
+    pub fn number_land(
+        &mut self,
+        update: &str,
+        files: &dyn dereth_land_edits::land::Below,
+    ) -> Result<(), Error> {
+        self.land.number(update, &mut self.lock, files)
+    }
+
+    /// Whether [`Self::number_land`] has something up to `update` to number.
+    #[must_use]
+    pub fn land_needs_ids(&self, update: &str) -> bool {
+        self.land.needs_ids(update, &self.lock)
     }
 
     /// A name for the records of the month of `update`, over any files: another when a row, a
@@ -842,6 +875,10 @@ impl Own {
                     line([b"file", name.as_bytes(), bytes]);
                 }
             }
+        }
+        for ([update, pack, name], bytes) in self.land.files(update) {
+            line([b"land", update.as_bytes(), pack.as_bytes()]);
+            line([b"file", name.as_bytes(), bytes]);
         }
         line([b"ids", self.lock.render().as_bytes(), b""]);
         let hex = |b: &u8| format!("{b:02x}");

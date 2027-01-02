@@ -114,6 +114,8 @@ impl Given {
             shared: Some(shared),
             play: self.plays.then(|| plays::playing(self)),
             asked: None,
+            lands: None,
+            watches: lyceum_desk::WATCHES,
         }
     }
 }

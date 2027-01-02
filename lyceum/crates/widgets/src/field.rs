@@ -1416,6 +1416,10 @@ impl<'a> Field<'a> {
                 t.offered.close();
             }
         }
+        // The keyboard may stay here after the text was taken.
+        if focused && !form.typing.iter().any(|t| t.line == id && t.is_begun()) {
+            text::rests(ui.ctx());
+        }
         let why = form
             .typing
             .iter()

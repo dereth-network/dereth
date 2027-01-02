@@ -527,6 +527,18 @@ or 24 at 12 or 8 m, and a world vertex (`vertex 1354,1440 height`) counts on tha
 A vertex on a landblock's edge is shared with its neighbors, and the build changes every copy. Two
 packs that set the same vertex differently stop the build, naming both files.
 
+### In a world that starts from a month
+
+Each of the world's own updates may have packs with `records/`, `art/` and `edits/`. What they hold is
+in the month of that update and in every later one, and a later update's stands in place of an earlier
+one's. An `edits/` in one of Dereth's own months is refused, as is a row that names a record its
+month's files don't have, with its file and line.
+
+Each new record and each new room needs an id in `world.lock`. Edit Land & Dungeons gives them when it
+saves. For packs written by hand, `empyrean-import world number --world <world.toml>` does, with
+`--dats` and `--captures` (the folders the month's files are made from) for rooms and where a palette
+set is another in a new color.
+
 ### What grows: the scenery layer
 
 A world whose land has a scenery layer (`docs/formats/50-scenery-layer.md`) grows its trees,

@@ -75,8 +75,8 @@ pub fn is_repository(world: &Path) -> bool {
     table_of(world).contains_key("lineage")
 }
 
-/// Whether `world` is a world of months on the game's own land, as Dereth is: Lyceum opens it at
-/// them, and it is hosted a month at a time.
+/// Whether `world` is a world of months, as Dereth is, and a world that begins at one of them: Lyceum
+/// opens it at them, and it is hosted a month at a time.
 #[must_use]
 pub fn has_months(world: &Path) -> bool {
     is_repository(world) && !dereth_pack::land::is_own(world)
@@ -134,11 +134,11 @@ pub fn has_content(world: &Path) -> bool {
     is_repository(world)
 }
 
-/// Whether the land and dungeons of `world` may be changed: not those of a world of months, which is
-/// on the game's own land.
+/// Whether the land and dungeons of `world` may be changed: not those of Dereth's own months, which
+/// stay as they were, but those of a world that begins at one of them.
 #[must_use]
 pub fn has_land(world: &Path) -> bool {
-    !has_months(world)
+    !has_months(world) || begun(world).is_some()
 }
 
 /// The month that the world of months `world` was last open at, by its id. Lyceum keeps it in its

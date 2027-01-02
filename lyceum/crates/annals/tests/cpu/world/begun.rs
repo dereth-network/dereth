@@ -1,10 +1,13 @@
 //! A world that begins at a month of another one: read as a copy of that one would be, and written in
 //! its own months alone.
 
+use std::collections::BTreeMap;
+
 use lyceum_annals::change::About;
+use lyceum_annals::grounds::Landblock;
 use lyceum_annals::repository::home;
 use lyceum_annals::save::write;
-use lyceum_annals::{Annals, Work};
+use lyceum_annals::{Annals, Atlas, Work};
 
 use super::drafts::open;
 use crate::changes::works::{all, at, reads, set, small};
@@ -120,4 +123,98 @@ fn it_is_known_by_its_own_name_and_credited_to_nobody_until_it_says_so() {
     own.put("world.toml", &format!("authors = [\"Me\"]\n{text}"));
     let said = made(&open(&own));
     assert!(said.contains("authors = [\"Me\"]"), "{said}");
+}
+
+const PACK: &str = "patches/2001-04-mine/packs/rows";
+
+#[test]
+fn land_that_another_program_saves_is_told_and_leaves_what_was_read_as_it_was() {
+    let (_other, own, _) = begun();
+    own.put("world.lock", "[clothing]\nhat = 0x10000001\n");
+    let a = open(&own);
+    let before = a.land();
+    assert_eq!((a.land(), a.outgrown()), (before, None));
+    let hill = "[[vertex]]\nat = [1, 1]\nheight = 9\n";
+    own.put(&format!("{PACK}/edits/landblocks/A9B4.toml"), hill);
+    // A new room of the land gets its number.
+    own.put(
+        "world.lock",
+        "[clothing]\nhat = 0x10000001\n[cell]\n\"rows/hall\" = 0xA9B40100\n",
+    );
+    let after = a.land();
+    assert_ne!(before, after);
+    assert!(a.is_as_read() && a.outgrown().is_none());
+    // What changes the annals' own numbers is another world.
+    own.put("world.lock", "[clothing]\nhat = 0x10000002\n");
+    assert!(!a.is_as_read());
+    own.put("world.lock", "[clothing]\nhat = 0x10000001\n");
+    assert!(a.is_as_read());
+    own.put(
+        &format!("{PACK}/edits/scenery/000000.toml"),
+        "[[point]]\nat = [1, 1]\nkind = \"none\"\n",
+    );
+    assert_ne!(a.land(), after);
+}
+
+#[test]
+fn a_row_a_model_or_a_pack_that_another_program_adds_is_told_and_another_worlds_is_not() {
+    let (other, own, _) = begun();
+    let a = open(&own);
+    other.put("patches/2001-02-b/patch.toml", "id = \"2001-02-b\"\n");
+    assert!(!a.is_as_read());
+    assert_eq!(a.outgrown(), None);
+    own.put(
+        &format!("{PACK}/things.toml"),
+        "[[thing]]\nid = 2\nint.power = 98\n",
+    );
+    let row = a.outgrown();
+    assert!(row.is_some());
+    own.put(&format!("{PACK}/art/stone.glb"), "stone");
+    let model = a.outgrown();
+    assert!(model.is_some() && model != row);
+    let patch = "patches/2001-04-mine/patch.toml";
+    let text = std::fs::read_to_string(own.path().join(patch)).unwrap();
+    own.put(patch, &text.replace("[\"rows\"]", "[\"rows\", \"land\"]"));
+    assert!(a.outgrown().is_some() && a.outgrown() != model);
+}
+
+#[test]
+fn the_landblocks_an_update_of_its_own_changes_are_listed_with_its_dungeons() {
+    let (other, own, _) = begun();
+    let others = "patches/2001-02-b/packs/rows/edits/landblocks/0101.toml";
+    other.put(others, "");
+    let file = |name: &str| format!("{PACK}/edits/landblocks/{name}");
+    own.put(&file("A9B4.toml"), "[[vertex]]\nat = [1, 1]\nheight = 9\n");
+    own.put(&file("019E.toml"), "[dungeon]\nname = \"Deep Hall\"\n");
+    own.put(&file("0202.toml"), "this isn't toml");
+    own.put(&file("notes.txt"), "");
+    own.put(&file("A9B4B.toml"), "");
+    let a = open(&own);
+    let of = |block, dungeon: Option<&str>| Landblock {
+        block,
+        dungeon: dungeon.map(str::to_owned),
+    };
+    let all = [
+        of(0x019E, Some("Deep Hall")),
+        of(0x0202, None),
+        of(0xA9B4, None),
+    ];
+    assert_eq!(a.landblocks(4), all);
+    assert_eq!((a.landblocks(2), a.landblocks(9)), (Vec::new(), Vec::new()));
+}
+
+#[test]
+fn a_dungeon_an_update_builds_is_known_by_its_name_from_that_month_on() {
+    let (_other, own, _) = begun();
+    let file = format!("{PACK}/edits/landblocks/019E.toml");
+    own.put(&file, "[dungeon]\nname = \"Deep Hall\"\n");
+    let a = open(&own);
+    let none = Work::default();
+    let atlas = |at| Atlas::of(&none.over(&a), at, &BTreeMap::new());
+    let (before, after) = (atlas(3), atlas(4));
+    assert!(before.beneath(0x019E).is_none() && !before.is_dungeon(0x019E));
+    let site = after.beneath(0x019E).expect("it has a name");
+    assert_eq!(site.title(), "Deep Hall");
+    assert!(after.is_dungeon(0x019E));
+    assert_eq!(after.called("deep hall").map(|s| s.block()), Some(0x019E));
 }

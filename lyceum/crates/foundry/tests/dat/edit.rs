@@ -1025,6 +1025,65 @@ fn the_packs_outdoor_things_follow_the_ground_a_brush_moves_and_nothing_else_doe
     assert_eq!(guide(&s), guide_before);
 }
 
+/// Somebody against the wall of a building stays with it, as its door and its sign do, when the ground
+/// around it rises, and follows the ground from a few meters further.
+#[test]
+fn a_spawn_at_a_buildings_wall_stays_there_when_the_ground_rises() {
+    use lyceum_foundry::brush::{dab, Brush};
+    use lyceum_foundry::edit::Op;
+    let (_dir, world) = super::sample::sample("follow-door");
+    let mut s = Session::open(&world, &dereth_dat::testing::dat_dir(), None).unwrap();
+    let lb = 0xA9B4u16;
+    let guide = |s: &Session| {
+        let mut all = s.spawns().into_iter();
+        all.find(|sp| sp.landblock() == lb && !sp.server)
+            .expect("the sample's guide")
+    };
+    // The room behind the first door of a house, as far west as it goes.
+    let (info, cells) = (s.statics(lb).unwrap(), s.cells(lb));
+    let house = (info.buildings.iter())
+        .find(|b| !b.portals.is_empty())
+        .expect("a house");
+    let room = &cells[&house.portals[0].other_cell_id];
+    let shape = s.environment(room.environment).unwrap();
+    let shape = &shape.cells[usize::from(room.cell_struct)];
+    let corners = shape.vertex_array.vertices.iter();
+    let corners: Vec<Vec3> = corners
+        .map(|v| dereth_primitives::frame::localtoglobal(&room.frame, v.position))
+        .collect();
+    let west = corners.iter().map(|c| c.x).fold(f32::MAX, f32::min);
+    let south = corners.iter().map(|c| c.y).fold(f32::MAX, f32::min);
+    let north = corners.iter().map(|c| c.y).fold(f32::MIN, f32::max);
+    let y = f32::midpoint(south, north);
+    let mut rises = |away: f32| {
+        let g = guide(&s);
+        let x = west - away;
+        let z = s.ground(lb, x, y).unwrap();
+        s.apply(&Op::MoveSpawn {
+            file: g.file,
+            guid: g.guid,
+            origin: Vec3::new(x, y, z),
+            heading: 0.0,
+        })
+        .unwrap();
+        assert!(guide(&s).cell & 0xFFFF < 0x100, "outdoors");
+        let o = pick::block_origin(lb);
+        let sets = dab(&s, Brush::Raise(6), o.x + x, o.y + y, 30.0);
+        s.apply_following(&Op::SetVertices(sets), false).unwrap();
+        let rose = guide(&s).frame.origin.z - z;
+        let ground = s.ground(lb, x, y).unwrap() - z;
+        s.undo().unwrap();
+        (rose, ground)
+    };
+    let (rose, ground) = rises(0.3);
+    assert!(ground > 0.1 && rose.abs() < 0.001, "{rose} {ground}");
+    let (rose, ground) = rises(40.0);
+    assert!(
+        ground > 0.1 && (rose - ground).abs() < 0.01,
+        "{rose} {ground}"
+    );
+}
+
 /// Holtburg's four landblocks, A9B3 to AAB4, exported as images and imported again through an
 /// edits file change nothing, the vertices their edges share included; a painted pixel on the
 /// edge two landblocks share sets that vertex in both.
@@ -1149,5 +1208,227 @@ fn a_heightmap_import_carries_the_packs_things_with_the_ground_when_they_follow(
         // A stone written to stand on the ground follows it when its landblock compiles again,
         // whatever the setting; one written at a height stays.
         assert!(now.z >= was.z);
+    }
+}
+
+mod own_month {
+    //! The land of a world that starts from a month of another, as the world builder draws it and as
+    //! the month's data files get it: each makes it from the same saved edits by itself, and they are
+    //! to be the same.
+
+    use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
+
+    use dereth_artwork::own::{Months, Own};
+    use dereth_dat::testing::ScratchDir;
+    use dereth_dat::ModernDat;
+    use dereth_land_edits::land::Below;
+    use dereth_pack::lineage::Lineage;
+    use dereth_pack::store::DiskStore;
+    use dereth_primitives::{DataId, EraId};
+    use lyceum_foundry::compile::Field;
+    use lyceum_foundry::dats::DatSet;
+    use lyceum_foundry::edit::{Op, Session, VertexSet};
+    use lyceum_foundry::repo_world::begun_world;
+
+    /// A town changed in every way there is, over what February 2005 and the end have there.
+    const TOWN: &str = r#"
+[[static]]
+name = "stone"
+model = 0x0200040B
+at = [24.0, 24.0, "ground"]
+heading = 30.0
+[[move-static]]
+index = 2
+at = [30.0, 40.0, "ground"]
+[[remove-static]]
+index = 3
+[[vertex]]
+at = [0, 0]
+to = [3, 2]
+height = 60
+terrain = 3
+road = 0
+[[move-building]]
+index = 0
+heading = 45.0
+[[add-cell-static]]
+cell = 0x0101
+model = 0x0200040B
+at = [61.5, 40.2, 94.0]
+heading = 90.0
+[[add-building]]
+name = "cottage"
+model = 0x01002228
+template = "3B9C/3"
+at = [12.0, 12.0, "ground"]
+heading = 20.0
+[[remove-cell]]
+cell = 0x0107
+[[cell]]
+name = "nook"
+environment = 0x0D000105
+piece = 0
+surfaces = [0x080000A1, 0x080000A1, 0x080000A1, 0x080000A1]
+at = [100.0, 100.0, 60.0]
+portals = ["", "", ""]
+"#;
+    /// What the next update does to the same town: some of what the first one did, done otherwise, and
+    /// another building, copied from the player's own files.
+    const LATER: &str = r#"
+[[static]]
+name = "stone"
+model = 0x0200040B
+at = [150.0, 20.0, "ground"]
+[[move-static]]
+index = 2
+at = [33.0, 44.0, "ground"]
+[[vertex]]
+at = [1, 1]
+height = 75
+[[move-building]]
+index = 0
+heading = 80.0
+[[add-building]]
+name = "copied"
+model = 0x01002228
+template = "3B9C/3"
+from = "files"
+at = [170.0, 170.0, "ground"]
+"#;
+    const DUNGEON: &str =
+        "[dungeon]\nname = \"Hole\"\n[[add-dungeon]]\nname = \"hole\"\ntemplate = 0x0163\n";
+    const DEEPER: &str = "[[add-dungeon]]\nname = \"hole\"\ntemplate = 0x0163\n[[add-cell-static]]\ncell = 0x0100\nmodel = 0x0200040B\nat = [1.0, 1.0, 0.0]\n";
+
+    /// A world with two updates over a month of another.
+    fn world(dir: &ScratchDir) -> PathBuf {
+        let put = |path: &str, text: &str| {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let update = |of: &str, id: &str, after: &str, pack: &str| {
+            put(
+            &format!("{of}/patches/{id}/patch.toml"),
+            &format!("id = \"{id}\"\ntitle = \"{id}\"\ndate = \"{}-01\"\nafter = \"{after}\"\npacks = [\"{pack}\"]\n", &id[..7]),
+        );
+            put(
+                &format!("{of}/patches/{id}/packs/{pack}/pack.toml"),
+                &format!("name = \"{pack}\"\nversion = \"1\"\n"),
+            );
+        };
+        put("other/world.toml", "key = \"other\"\ntitle = \"Other\"\ngame = \"ac1\"\npacks = []\nlineage = [\"2003-06-heart\"]\n");
+        update("other", "2003-06-heart", "", "theirs");
+        put("own/world.toml", "format_version = 1\nkey = \"own\"\ntitle = \"Own\"\ngame = \"ac1\"\nlineage = [\"2003-07-one\", \"2003-08-two\"]\n[from]\nworld = \"../other/world.toml\"\nkey = \"other\"\nmonth = \"2003-06-heart\"\n");
+        update("own", "2003-07-one", "2003-06-heart", "first");
+        update("own", "2003-08-two", "2003-07-one", "second");
+        for (at, landblock, text) in [
+            ("2003-07-one/packs/first", "A9B4", TOWN),
+            ("2003-07-one/packs/first", "0107", DUNGEON),
+            ("2003-08-two/packs/second", "A9B4", LATER),
+            ("2003-08-two/packs/second", "0107", DEEPER),
+        ] {
+            put(
+                &format!("own/patches/{at}/edits/landblocks/{landblock}.toml"),
+                text,
+            );
+        }
+        dir.path().join("own/world.toml")
+    }
+
+    /// The month's own files.
+    struct Files<'a>(&'a DatSet);
+
+    impl Below for Files<'_> {
+        fn era(&self) -> EraId {
+            self.0.era
+        }
+
+        fn cell(&self, id: u32) -> Option<(Vec<u8>, u16)> {
+            Some((self.0.cell.read(DataId(id)).ok()?, 1))
+        }
+
+        fn portal(&self, id: u32) -> Option<(Vec<u8>, u16)> {
+            Some((self.0.portal.read(DataId(id)).ok()?, 1))
+        }
+    }
+
+    type All = BTreeMap<(ModernDat, u32), Vec<u8>>;
+
+    /// The records the month's data files get.
+    fn hosted(world: &Path, files: &DatSet) -> All {
+        let lineage = Lineage::read_world_file::<Months>(&DiskStore, world).unwrap();
+        let (own, wrong) = Own::of_world(&lineage, world);
+        assert!(wrong.is_empty(), "{wrong:?}");
+        let (laid, wrong) = own.what_lands("2003-08-two", &Files(files));
+        assert!(wrong.is_empty(), "{wrong:?}");
+        let of = |l: dereth_artwork::land::Laid| ((l.file, l.id.raw()), l.bytes.to_vec());
+        laid.into_iter().map(of).collect()
+    }
+
+    /// The records the world builder draws.
+    fn drawn(s: &Session) -> All {
+        let of_file =
+            |(file, all): (&ModernDat, &BTreeMap<u32, lyceum_foundry::compile::Staged>)| {
+                let file = *file;
+                let all = all
+                    .iter()
+                    .map(move |(id, r)| ((file, *id), r.bytes.to_vec()));
+                all.collect::<Vec<_>>()
+            };
+        s.compiled().records.iter().flat_map(of_file).collect()
+    }
+
+    fn are_the_same(tag: &str, era: EraId, dats: &Path, files: &DatSet) {
+        let dir = ScratchDir::new(tag).unwrap();
+        let world = world(&dir);
+        let begun = begun_world(&world, (era, None), &dir.path().join("out")).unwrap();
+        let mut s = Session::open_begun(begun.unwrap(), dats, None).unwrap();
+        // A hill made in the editor beside what the files say, in the middle of the town and over its
+        // edge, and saved with the numbers of the new rooms.
+        let hill = [(4, 4, 90), (8, 4, 70), (4, 8, 70)].map(|(x, y, value)| VertexSet {
+            gx: 0xA9 * 8 + x,
+            gy: 0xB4 * 8 + y,
+            field: Field::Height,
+            value,
+        });
+        s.apply(&Op::SetVertices(hill.to_vec())).unwrap();
+        s.save().unwrap();
+
+        let (hosted, drawn) = (hosted(&world, files), drawn(&s));
+        let is = |all: &All| {
+            all.keys()
+                .map(|(f, id)| format!("{f:?} {id:08X}"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(is(&hosted), is(&drawn));
+        for (id, bytes) in &hosted {
+            assert_eq!(bytes, &drawn[id], "{:?} {:08X}", id.0, id.1);
+        }
+        for id in [0xA9B4_FFFF, 0xA9B4_FFFE, 0x0107_FFFE, 0xAAB4_FFFF] {
+            assert!(hosted.contains_key(&(ModernDat::Cell, id)), "{id:08X}");
+        }
+        let rooms = |lb: u32| {
+            let of = |(f, id): &&(ModernDat, u32)| {
+                *f == ModernDat::Cell && id >> 16 == lb && id & 0xFFFF < 0xFFFE
+            };
+            hosted.keys().filter(of).count()
+        };
+        // The cottage's seven, the copied one's seven, and the room; the dungeon's.
+        assert!(rooms(0xA9B4) >= 15 && rooms(0x0107) >= 178);
+    }
+
+    #[test]
+    fn the_editor_draws_the_land_a_month_gets_over_the_files_of_february_2005() {
+        let era = crate::pretod::ERA;
+        let (dats, files) = (crate::pretod::dir(), crate::pretod::files());
+        are_the_same("own-month-older", era, &dats, files);
+    }
+
+    #[test]
+    fn the_editor_draws_the_land_a_month_gets_over_the_files_of_the_end() {
+        let dats = dereth_dat::testing::dat_dir();
+        let files = DatSet::open(&dats).unwrap();
+        are_the_same("own-month-later", EraId::Eor, &dats, &files);
     }
 }

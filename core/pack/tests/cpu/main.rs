@@ -670,6 +670,9 @@ fn the_lockfile_is_saved_only_when_its_ids_changed_and_never_made_empty() {
     lock.insert(ToyKind::Class, "a:x", 5000);
     assert!(lock.save(&store, path).unwrap());
     assert!(!lock.save(&store, path).unwrap(), "the same text");
+    let by_another = lock.render().replace("toybox build", "another program");
+    dereth_pack::store::SourceStore::write(&store, path, by_another.as_bytes()).unwrap();
+    assert!(!lock.save(&store, path).unwrap(), "the same ids");
     assert_eq!(Lock::<Toy>::read_from(&store, path).unwrap(), lock);
 }
 

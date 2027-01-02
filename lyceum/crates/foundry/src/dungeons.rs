@@ -30,28 +30,21 @@ const PORTAL: u32 = 7;
 /// outside — with its number of cells.
 #[must_use]
 pub fn retail(read: &dyn Fn(DataId) -> Option<Vec<u8>>, era: EraId) -> BTreeMap<u16, u32> {
-    let mut out = BTreeMap::new();
-    for lb in 0..=u16::MAX {
-        let first = u32::from(lb) << 16;
-        let Some(bytes) = read(DataId(first | 0xFFFE)) else {
-            continue;
-        };
-        let Ok(info) = LandblockInfo::decode_payload_for(era, DataId(first | 0xFFFE), &bytes)
-        else {
-            continue;
-        };
-        if info.num_cells == 0 {
-            continue;
-        }
-        let id = DataId(first | 0x0100);
-        let dungeon = read(id)
-            .and_then(|b| EnvCell::decode_payload_for(era, id, &b).ok())
-            .is_some_and(|c| c.flags & 1 == 0);
-        if dungeon {
-            out.insert(lb, info.num_cells);
-        }
-    }
-    out
+    (0..=u16::MAX)
+        .filter_map(|lb| Some((lb, cells(read, era, lb)?)))
+        .collect()
+}
+
+/// How many cells the dungeon of landblock `lb` has, of the cell file `read` reads; none where its
+/// first cell isn't a dungeon's.
+#[must_use]
+pub fn cells(read: &dyn Fn(DataId) -> Option<Vec<u8>>, era: EraId, lb: u16) -> Option<u32> {
+    let first = u32::from(lb) << 16;
+    let id = DataId(first | 0xFFFE);
+    let info = LandblockInfo::decode_payload_for(era, id, &read(id)?).ok()?;
+    let id = DataId(first | 0x0100);
+    let cell = || EnvCell::decode_payload_for(era, id, &read(id)?).ok();
+    (info.num_cells > 0 && cell()?.flags & 1 == 0).then_some(info.num_cells)
 }
 
 /// The most rooms a building of a town has: one whose doorways lead into more stands over a

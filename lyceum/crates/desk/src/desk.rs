@@ -16,8 +16,9 @@ use lyceum_foundry::months::{Getting, Step};
 use lyceum_widgets::theme::{self, Look};
 use lyceum_window::{App, Frame, Gpu, Painter, Setup, Waker};
 
-use crate::doer::{Kept, Wrote};
+use crate::doer::{Kept, Picture, Wrote};
 use crate::draw;
+use crate::hangs::Stood;
 use crate::job::spare_the_window;
 use crate::page::Page;
 use crate::playing::{Player, Playing};
@@ -75,7 +76,22 @@ pub struct Opening {
     pub play: Option<Playing>,
     /// What other programs ask to be shown, from the start on; whoever asks wakes the window.
     pub asked: Option<Receiver<At>>,
+    /// What edits the land and the dungeons of a world that begins at a month of another.
+    pub lands: Option<Lands>,
+    /// How often it is looked at whether that program saved ([`WATCHES`]).
+    pub watches: Duration,
 }
+
+/// A place of the land that another program is to show: a landblock, and where in it, in its own
+/// meters.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Land {
+    pub block: u16,
+    pub at: Option<[f64; 2]>,
+}
+
+/// Has the program that edits land show a place of it; whether its window was open already.
+pub type Lands = Arc<dyn Fn(&Land) -> Result<bool, String> + Send + Sync>;
 
 /// A thing another program asks to be shown, and the month it is seen in.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -180,6 +196,8 @@ pub struct Desk {
     unmerges: Option<String>,
     /// What was asked to be shown, until it is.
     shows: Option<At>,
+    /// What stands on the ground, as far as it was seen.
+    stood: Stood,
     waker: Waker,
     ctx: Context,
 }
@@ -209,6 +227,7 @@ impl Desk {
             opening,
             wrote: None,
             moved: false,
+            stood: Stood::default(),
             says: None,
             unmerges: None,
             shows: None,
@@ -340,6 +359,25 @@ impl Desk {
         })
     }
 
+    /// Goes on over `world`, the same that was read anew, with the piece of work `which` that `was`
+    /// open: also with what of it can be undone.
+    fn take_anew(
+        &mut self,
+        world: Arc<World>,
+        which: Which,
+        was: Option<Arc<Picture>>,
+    ) -> Result<(), String> {
+        let folder = self.opening.folder.clone();
+        self.begin(move |_| {
+            let mut kept = Kept::read(folder.as_deref(), &which, &world)?;
+            if let Some(was) = was {
+                let before = (&was.world.annals, &was.work);
+                kept.work.go_on(&world.annals, before);
+            }
+            Ok(Came::Work(world, Box::new(kept)))
+        })
+    }
+
     /// Opens the file at `path`, which someone sent, over the world of the room that is open.
     fn open(&mut self, path: PathBuf) -> Result<(), String> {
         let folder = self.opening.folder.clone();
@@ -456,7 +494,7 @@ impl Desk {
                 Room::new(
                     &world,
                     *kept,
-                    (&self.opening, player),
+                    (&self.opening, player, &self.stood),
                     &self.waker,
                     &self.ctx,
                 )
@@ -475,7 +513,7 @@ impl Desk {
                 Ok(None)
             }
             Came::Again(world) => {
-                let mut which = Which::Last;
+                let (mut which, mut was) = (Which::Last, None);
                 if let State::Open(room) = &mut self.state {
                     room.leave(&self.ctx);
                     // The room has the piece of work until all that was done to it is kept: what
@@ -487,9 +525,10 @@ impl Desk {
                         "" => Which::Last,
                         name => Which::This(name.to_owned()),
                     };
+                    was = Some(Arc::clone(room.picture()));
                 }
                 self.state = State::Opening(format!("Opening {}…", self.opening.name));
-                self.take(world, which, None).map(|()| None)
+                self.take_anew(world, which, was).map(|()| None)
             }
         });
         match next {

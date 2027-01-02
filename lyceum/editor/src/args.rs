@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! lyceum-editor <world.toml> [--dats <dir>] [--classic-dats <dir>] [--ac2-dats <dir>] [--pack <name>]
-//!               [--landblock <XXYY>]
+//!               [--landblock <XXYY> [--at <X,Y>]]
 //!               [--weenies <sql> | --no-weenies] [--schema <json>] [--thumbnails <dir>]
 //!               [--repo <world.toml>] [--on <overlay>]
 //!               [--radius <n>]
@@ -22,6 +22,8 @@
 //!   none. `--open` is a file that someone sent: a change to the world, to look through, or the
 //!   answer to one that was sent.
 //! - `--dats`: the player's data files (the later set); the folder the client would find otherwise.
+//!   For a world that starts from a month of another it may be given more than once, as `--months`
+//!   takes it: what the month's files are made from is looked for in all of them.
 //! - `--classic-dats`: the files from before Throne of Destiny (`portal.dat`, `cell.dat`), which an
 //!   Infiltration world is built on, when they are not beside the later ones.
 //! - `--keep`: the folder Edit Content, opened from the editor, keeps what it downloads in.
@@ -29,6 +31,7 @@
 //!   for (`[[ac2-kit]]`) are made from.
 //! - `--pack`: the pack edits are written into; the world's last otherwise.
 //! - `--landblock`: where the camera starts; the first landblock the world's packs edit otherwise.
+//!   `--at` is a place in it, in its own meters.
 //! - `--weenies`: ACE SQL (an export or a dump) naming the server's own weenies' setups and names,
 //!   so a spawn of one is drawn and the model browser names the models they are drawn with. The
 //!   newest world database `empyrean-import fetch` keeps in the user's cache folder otherwise, read
@@ -59,11 +62,15 @@
 
 use std::path::PathBuf;
 
+use dereth_primitives::EraId;
+
 /// The command line, read.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Args {
     pub world: PathBuf,
     pub dats: Option<PathBuf>,
+    /// Every folder of data files that was named.
+    pub folders: Vec<PathBuf>,
     /// The folder Edit Content keeps what it downloads in, when it is opened from here.
     pub keep: Option<PathBuf>,
     /// The files from before Throne of Destiny, when they are not beside the later ones.
@@ -73,6 +80,8 @@ pub struct Args {
     pub ac2: Option<PathBuf>,
     pub pack: Option<String>,
     pub landblock: Option<u16>,
+    /// Where in it, in its own meters.
+    pub at: Option<[f64; 2]>,
     pub weenies: Option<PathBuf>,
     /// The server's names for the weenie forms (`empyrean-import schema`'s file).
     pub schema: Option<PathBuf>,
@@ -80,6 +89,8 @@ pub struct Args {
     pub repo: Option<PathBuf>,
     /// The land a world repository opened as the world is built over: its converted overlay.
     pub on: Option<PathBuf>,
+    /// The era of the files the world is built on, when it isn't the world's file that says it.
+    pub era: Option<EraId>,
     /// Whether to read the server database in the user's cache when `weenies` names none.
     pub server_database: bool,
     pub thumbnails: Option<PathBuf>,
@@ -105,7 +116,7 @@ pub const STREAM_BUDGET_MS: u32 = 4;
 /// The usage line, for a command line that does not read.
 pub const USAGE: &str = "\
 lyceum-editor <world.toml> [--dats <dir>] [--classic-dats <dir>] [--pack <name>]
-              [--landblock <XXYY>] [--weenies <sql> | --no-weenies] [--schema <json>] [--thumbnails <dir>]
+              [--landblock <XXYY> [--at <X,Y>]] [--weenies <sql> | --no-weenies] [--schema <json>] [--thumbnails <dir>]
               [--radius <n>] [--empyrean <dir>] [--live-dir <dir>] [--live] [--keep <dir>]
               [--text <toml>] [--renderer vulkan|d3d12|wgpu] [--headless]
               [--size <w>x<h>]
@@ -234,6 +245,20 @@ pub fn write_text(argv: &[String]) -> Option<Result<WriteText, String>> {
     Some(Ok(w))
 }
 
+/// The command line `argv` without the place to start at: the editor then starts where it was left.
+#[must_use]
+pub fn left_there(argv: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut it = argv.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--landblock" | "--at" => drop(it.next()),
+            _ => out.push(arg.clone()),
+        }
+    }
+    out
+}
+
 /// Read `argv` (without the program's name).
 ///
 /// # Errors
@@ -242,15 +267,18 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
     let mut a = Args {
         world: PathBuf::new(),
         dats: None,
+        folders: Vec::new(),
         keep: None,
         classic_dats: None,
         ac2: None,
         pack: None,
         landblock: None,
+        at: None,
         weenies: None,
         schema: None,
         repo: None,
         on: None,
+        era: None,
         server_database: true,
         thumbnails: None,
         radius: 2,
@@ -274,7 +302,7 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
                 .ok_or_else(|| format!("{name} takes a value"))
         };
         match arg.as_str() {
-            "--dats" => a.dats = Some(PathBuf::from(value(arg)?)),
+            "--dats" => a.folders.push(PathBuf::from(value(arg)?)),
             "--classic-dats" => a.classic_dats = Some(PathBuf::from(value(arg)?)),
             "--ac2-dats" => a.ac2 = Some(PathBuf::from(value(arg)?)),
             "--pack" => a.pack = Some(value(arg)?),
@@ -286,6 +314,12 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
                         .filter(|_| v.len() == 4)
                         .ok_or_else(|| format!("{v:?} is not a landblock: four hex digits"))?,
                 );
+            }
+            "--at" => {
+                let v = value(arg)?;
+                let all: Option<Vec<f64>> = v.split(',').map(|n| n.trim().parse().ok()).collect();
+                let at = all.and_then(|all| <[f64; 2]>::try_from(all).ok());
+                a.at = Some(at.ok_or_else(|| format!("{v:?} is not a place: X,Y in meters"))?);
             }
             "--weenies" => a.weenies = Some(PathBuf::from(value(arg)?)),
             "--no-weenies" => a.server_database = false,
@@ -342,6 +376,9 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
         }
     }
     a.world = world.ok_or("which world: lyceum-editor <world.toml>")?;
+    let whole = |d: &&PathBuf| dereth_dat::holds_modern_dats(d);
+    let dats = a.folders.iter().find(whole).or(a.folders.first());
+    a.dats = dats.cloned();
     if !a.headless && (a.frames.is_some() || a.script.is_some() || !a.captures.is_empty()) {
         return Err("--frames, --script and --capture-at are for a --headless run".into());
     }
@@ -352,9 +389,37 @@ impl Args {
     /// The era whose files the world is built on, as its `world.toml` names it; the end of
     /// retail's when the file does not read (the editor says why once it opens the world).
     #[must_use]
-    pub fn world_era(&self) -> dereth_primitives::EraId {
-        lyceum_foundry::world::World::read(&self.world)
-            .map_or(dereth_primitives::EraId::Eor, |w| w.era)
+    pub fn world_era(&self) -> EraId {
+        if let Some(era) = self.era {
+            return era;
+        }
+        lyceum_foundry::world::World::read(&self.world).map_or(EraId::Eor, |w| w.era)
+    }
+
+    /// The world opened over the files of the month it starts from ([`crate::begun`]), which are
+    /// in `laid`.
+    #[must_use]
+    pub fn over(self, laid: lyceum_dats::Laid) -> Self {
+        let classic = laid.era == dereth_dat::ContainerEra::Classic;
+        // The client's later files are had too where there are any, for what the earlier lack.
+        let later = self
+            .dats
+            .clone()
+            .filter(|d| dereth_dat::holds_modern_dats(d));
+        Self {
+            dats: Some(match classic {
+                true => later.unwrap_or_else(|| laid.pair.clone()),
+                false => laid.pair.clone(),
+            }),
+            classic_dats: classic.then_some(laid.pair),
+            era: Some(if classic {
+                EraId::Infiltration
+            } else {
+                EraId::Eor
+            }),
+            on: laid.overlay,
+            ..self
+        }
     }
 
     /// The client's own command line for the runtime under the editor: offline, no body, no game
@@ -386,7 +451,7 @@ impl Args {
             v.push(d.display().to_string());
         }
         let era = self.world_era();
-        if era != dereth_primitives::EraId::Eor {
+        if era != EraId::Eor {
             v.push("--era".into());
             v.push(era.name().into());
         }
@@ -483,6 +548,71 @@ mod tests {
             [(10, PathBuf::from("a.png")), (30, PathBuf::from("b.png"))]
         );
         assert_eq!(a.landblock, Some(0xA9B4));
+    }
+
+    #[test]
+    fn a_place_in_the_landblock_is_two_numbers() {
+        let a = args(&["w.toml", "--landblock", "A9B4", "--at", "84.5, -3"]).unwrap();
+        assert_eq!((a.landblock, a.at), (Some(0xA9B4), Some([84.5, -3.0])));
+        for wrong in ["84.5", "1,2,3", "a,b", ""] {
+            let why = args(&["w.toml", "--at", wrong]).unwrap_err();
+            assert!(why.contains("is not a place"), "{why}");
+        }
+    }
+
+    #[test]
+    fn the_editor_starts_again_where_it_was_left() {
+        let all = [
+            "w.toml",
+            "--landblock",
+            "A9B4",
+            "--live",
+            "--at",
+            "84.5,-3",
+            "--keep",
+            "k",
+        ];
+        let again = left_there(&all.map(str::to_owned));
+        assert_eq!(again, ["w.toml", "--live", "--keep", "k"]);
+        assert_eq!(left_there(&again), again);
+    }
+
+    #[test]
+    fn a_world_is_opened_over_the_files_of_its_month() {
+        use dereth_dat::{ContainerEra, ModernDat};
+        let dir = std::env::temp_dir().join(format!("lyceum-args-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (kept, last) = (dir.join("kept"), dir.join("last"));
+        for folder in [&kept, &last] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(ModernDat::Portal.in_dir(&last), "").unwrap();
+        let name = |p: &PathBuf| p.to_str().unwrap().to_owned();
+        let (kept_name, last_name) = (name(&kept), name(&last));
+        let a = args(&["w.toml", "--dats", &kept_name, "--dats", &last_name]).unwrap();
+        assert_eq!(a.folders, [kept, last.clone()]);
+        // Whichever was named first, the last client's files are the player's.
+        assert_eq!(a.dats.as_ref(), Some(&last));
+
+        let pair = PathBuf::from("pair");
+        let laid = |era, overlay: Option<&str>| lyceum_dats::Laid {
+            pair: pair.clone(),
+            era,
+            overlay: overlay.map(PathBuf::from),
+        };
+        let early = a.clone().over(laid(ContainerEra::Classic, Some("over")));
+        assert_eq!(
+            (early.dats.as_ref(), early.classic_dats.as_ref()),
+            (Some(&last), Some(&pair))
+        );
+        assert_eq!(
+            (early.era, early.on),
+            (Some(EraId::Infiltration), Some("over".into()))
+        );
+        let late = a.over(laid(ContainerEra::Modern, None));
+        assert_eq!((late.dats, late.classic_dats), (Some(pair.clone()), None));
+        assert_eq!((late.era, late.on), (Some(EraId::Eor), None));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

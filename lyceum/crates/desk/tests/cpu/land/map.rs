@@ -163,7 +163,7 @@ fn numbers(w: &Window, item: &str, field: &str, month: usize) -> Option<Vec<f64>
 }
 
 /// Whether `item` stands at `to` in the month at `month`, as near as a hand can put it.
-fn is_at(w: &Window, item: &str, month: usize, to: [f64; 3]) -> bool {
+pub fn is_at(w: &Window, item: &str, month: usize, to: [f64; 3]) -> bool {
     let at = numbers(w, item, "at", month).unwrap_or_default();
     let near = at.len() == 3 && at.iter().zip(to).all(|(a, b)| (a - b).abs() < 0.15);
     assert!(near, "{item} is at {at:?}, not at {to:?}");

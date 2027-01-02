@@ -42,6 +42,7 @@ pub mod doer;
 mod draw;
 mod files;
 mod hands;
+mod hangs;
 mod icons;
 pub mod job;
 mod judged;
@@ -54,6 +55,7 @@ mod missing;
 mod notes;
 mod offers;
 mod outing;
+mod own_land;
 mod page;
 pub mod panel;
 mod paths;
@@ -74,11 +76,15 @@ mod trip;
 mod trying;
 mod typed;
 mod verbs;
+mod watch;
 mod whereabouts;
 mod world;
 
-pub use desk::{At, Desk, Gets, Given, Opening, Others, Reads, Reveals, Shared, Takes};
+pub use desk::{
+    At, Desk, Gets, Given, Land, Lands, Opening, Others, Reads, Reveals, Shared, Takes,
+};
 pub use doer::{Picture, TRIES};
+pub use files::{lack, lack_borrowed, Act, Said};
 pub use lyceum_dats::Places;
 pub use page::arrive::{arrivals, Arrival};
 pub use page::{Among, Are, Asked, Inside, Life, Making, Many, Page, Recipe, Rules};
@@ -86,4 +92,5 @@ pub use pick::Pick;
 pub use playing::{Ask, Playing};
 pub use room::Room;
 pub use trying::Tryout;
+pub use watch::WATCHES;
 pub use world::{Month, World};

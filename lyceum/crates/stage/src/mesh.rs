@@ -460,7 +460,7 @@ fn kept<T>(
 
 /// The place of the vertex a polygon calls `i`: the one with that number, else the one at that
 /// place.
-fn corner_of(points: &VertexArray, i: u16) -> Option<usize> {
+pub fn corner_of(points: &VertexArray, i: u16) -> Option<usize> {
     let v = &points.vertices;
     let at = usize::from(i);
     let named = |v: &dereth_assets::common::SwVertex| u16::try_from(v.id) == Ok(i);

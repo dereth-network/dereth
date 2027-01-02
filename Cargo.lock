@@ -1789,6 +1789,7 @@ dependencies = [
  "dereth-builder",
  "dereth-dat",
  "dereth-gltf",
+ "dereth-land-edits",
  "dereth-pack",
  "dereth-primitives",
  "dereth-render-cpu",
@@ -2296,6 +2297,22 @@ dependencies = [
  "dereth-dat",
  "dereth-primitives",
  "thiserror 2.0.20",
+]
+
+[[package]]
+name = "dereth-land-edits"
+version = "0.0.0"
+dependencies = [
+ "dereth-assets",
+ "dereth-dat",
+ "dereth-landscape",
+ "dereth-pack",
+ "dereth-primitives",
+ "dereth-scenery",
+ "dereth-terrain",
+ "dereth-world-data",
+ "serde",
+ "toml",
 ]
 
 [[package]]
@@ -3389,6 +3406,7 @@ dependencies = [
  "dereth-assets",
  "dereth-dat",
  "dereth-datfetch",
+ "dereth-land-edits",
  "dereth-pack",
  "dereth-physics",
  "dereth-primitives",
@@ -4788,6 +4806,7 @@ dependencies = [
  "dereth-assets",
  "dereth-dat",
  "dereth-datfetch",
+ "dereth-land-edits",
  "dereth-pack",
  "dereth-primitives",
  "dereth-restore",
@@ -4868,10 +4887,12 @@ dependencies = [
  "embed-resource",
  "glam",
  "lyceum-annals",
+ "lyceum-dats",
  "lyceum-desk",
  "lyceum-foundry",
  "lyceum-looks",
  "lyceum-play",
+ "lyceum-widgets",
  "lyceum-window",
  "png",
  "rusqlite",
@@ -4894,6 +4915,7 @@ dependencies = [
  "dereth-builder",
  "dereth-dat",
  "dereth-gltf",
+ "dereth-land-edits",
  "dereth-landscape",
  "dereth-pack",
  "dereth-physics",
@@ -4905,6 +4927,7 @@ dependencies = [
  "dereth-world-data",
  "lyceum-annals",
  "png",
+ "rayon",
  "serde",
  "serde_json",
  "sha2",

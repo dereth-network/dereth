@@ -2,11 +2,12 @@
 //! as high above the ground as it stood, the ground sampled as the client splits each square into
 //! triangles ([`crate::compile::ground`]). A static written to stand on the ground follows of
 //! itself when its landblock is compiled again; one written at a height, and every spawn, is moved
-//! by how much the ground under it rose or fell. Only what the pack being edited owns moves:
-//! the base's statics, the server's spawns, buildings and anything in a building's or a
-//! dungeon's rooms stay where they are.
+//! by how much the ground under it rose or fell. Only what the pack being edited owns moves, and
+//! in a world that starts from a month everybody who stands there in it: the base's statics, the
+//! server's spawns elsewhere, buildings with the doors and signs at them, and anything in a
+//! building's or a dungeon's rooms stay where they are.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use dereth_primitives::Vec3;
@@ -14,10 +15,15 @@ use dereth_primitives::Vec3;
 use crate::compile::{Field, StaticOrigin};
 use crate::edit::{Applied, Op, Session};
 use crate::error::Error;
+use crate::footprint::Extent;
+use crate::mirror::Mirror;
 use crate::source::{Height, Place};
 
 /// How far a height may move before it counts as moved, in meters.
 const MOVED: f32 = 0.01;
+
+/// How near a building a spawn stays with it: a door, a sign on its wall, in meters.
+const AT_BUILDING: f32 = 0.5;
 
 /// One thing that may follow the ground, as it stood before the change.
 #[derive(Clone, Debug, PartialEq)]
@@ -81,7 +87,8 @@ fn heights_reached(session: &Session, op: &Op) -> BTreeSet<u16> {
     out
 }
 
-/// The target pack's outdoor statics and spawns on landblocks `lbs`, with the ground under each.
+/// The target pack's outdoor statics and spawns on landblocks `lbs`, with the ground under each, and
+/// in a world that starts from a month everybody else's spawns too.
 fn standing_on(session: &Session, lbs: &BTreeSet<u16>) -> Vec<Standing> {
     let target = session.target();
     let mut out = Vec::new();
@@ -108,9 +115,15 @@ fn standing_on(session: &Session, lbs: &BTreeSet<u16>) -> Vec<Standing> {
             });
         }
     }
-    for s in session.spawns() {
+    let months = session.mirror().is_some_and(Mirror::is_begun);
+    let spawns = match months {
+        true => session.spawns_and(lbs),
+        false => session.spawns(),
+    };
+    for s in spawns {
         let lb = s.landblock();
-        if s.server || s.pack != target || s.cell & 0xFFFF >= 0x0100 || !lbs.contains(&lb) {
+        let of_it = months || (!s.server && s.pack == target);
+        if !of_it || s.cell & 0xFFFF >= 0x0100 || !lbs.contains(&lb) {
             continue;
         }
         let at = s.frame.origin;
@@ -133,8 +146,8 @@ fn standing_on(session: &Session, lbs: &BTreeSet<u16>) -> Vec<Standing> {
 
 impl Session {
     /// [`Self::apply`] (or [`Self::apply_into_last`], with `into_last`) of a change of the land,
-    /// the target pack's outdoor statics and spawns on the land it moves following the ground in
-    /// the same step; and how many moved.
+    /// what stands outdoors on the land it moves ([the module](self)) following the ground in the
+    /// same step; and how many moved.
     ///
     /// # Errors
     /// As [`Self::apply`]; nothing changes then.
@@ -148,9 +161,9 @@ impl Session {
         })
     }
 
-    /// `op` made a step by `apply` (an [`Self::apply`] of it, or one with its own label), the
-    /// target pack's outdoor statics and spawns on the land it moves following the ground in the
-    /// same step; and how many moved.
+    /// `op` made a step by `apply` (an [`Self::apply`] of it, or one with its own label), what
+    /// stands outdoors on the land it moves following the ground in the same step; and how many
+    /// moved.
     pub(crate) fn following(
         &mut self,
         op: &Op,
@@ -161,6 +174,7 @@ impl Session {
         let mut applied = apply(self)?;
         let mut moved = 0;
         let mut ops = Vec::new();
+        let mut buildings: BTreeMap<u16, Vec<Extent>> = BTreeMap::new();
         for s in before {
             let lb = s.thing.landblock();
             let at = s.thing.at();
@@ -170,6 +184,12 @@ impl Session {
             let rise = ground - s.ground;
             if rise.abs() < MOVED {
                 continue;
+            }
+            if matches!(s.thing, Thing::Spawn { .. }) {
+                let extents = (buildings.entry(lb)).or_insert_with(|| self.building_extents(lb));
+                if extents.iter().any(|b| b.reaches(at, AT_BUILDING)) {
+                    continue;
+                }
             }
             moved += 1;
             let z = at.z + rise;

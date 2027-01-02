@@ -6,9 +6,10 @@
 //! [`clothing`], [`pictures`], [`dyes`] (the pictures dyes color) and [`model_import`] are the kinds
 //! that take more than a line, and [`era`] is how a sentence names an era's files. [`own`] is all of
 //! it for a world that is a list of updates: what they bring, its ids, and the records of a month.
-//! [`borrow`] is what it takes from another month of the game.
+//! [`borrow`] is what it takes from another month of the game, and [`land`] what it changes of the
+//! land.
 //!
-//! **Depends on** `dereth-pack` (symbols, the lockfile, a source's place), `dereth-dat`,
+//! **Depends on** `dereth-land-edits` (the land, and the symbols and eras both share), `dereth-pack` (symbols, the lockfile, a source's place), `dereth-dat`,
 //! `dereth-primitives`, `dereth-assets` (the records' decoders and encoders), `dereth-world-data`
 //! (how each month numbers motions), `dereth-render-cpu` (pictures unpacked and packed),
 //! `dereth-gltf` (the scenes) and `dereth-builder` (a mesh's trees). **Used by** `lyceum-foundry`, which compiles a
@@ -18,11 +19,13 @@
 //!
 //! **Must never** write a file, or read one but those a pack's rows name.
 
+pub use dereth_land_edits::{era, symbol};
+
 mod areas;
 pub mod borrow;
 pub mod clothing;
 pub mod dyes;
-pub mod era;
+pub mod land;
 pub mod make;
 pub mod model_import;
 pub mod own;
@@ -30,4 +33,3 @@ pub mod pictures;
 mod ramp;
 pub mod records;
 mod reduce;
-pub mod symbol;

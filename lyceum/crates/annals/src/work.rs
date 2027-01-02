@@ -33,7 +33,7 @@ use rayon::prelude::*;
 use crate::already;
 use crate::brought::{is_digest, Borrows, Brought, Numbers, Place, Says};
 use crate::change::Came;
-use crate::compile::kind_of;
+use crate::compile::{kind_of, Does, NONE};
 use crate::draft::{Draft, Hand, How, Question, Reason, Refused, View, Why};
 use crate::intern::small;
 use crate::lists::{carry, Entry};
@@ -42,7 +42,7 @@ use crate::renumbered::Moves;
 use crate::rule::{Deed, Fate, Rule};
 use crate::run::{Read, State};
 use crate::scores::settle;
-use crate::store::{layer_place, Annals, ItemId, NameId, ValueId};
+use crate::store::{layer_place, Annals, ItemId, NameId, Row, RowId, ValueId};
 use crate::timeline::Timeline;
 use crate::value::{encode, Val};
 use crate::verdict::{Say, Verdict, Verdicts};
@@ -306,6 +306,27 @@ impl What {
             Self::File { path: p, .. } => path.is_none_or(|path| path == p),
             Self::Several(all) => all.iter().any(|w| w.files(path)),
             _ => false,
+        }
+    }
+
+    /// The things it names, and the files, each with `true`.
+    fn names<'a>(&'a self, out: &mut BTreeSet<(bool, &'a str)>) {
+        match self {
+            Self::Set { item, .. }
+            | Self::Make { item, .. }
+            | Self::TakeOut { item }
+            | Self::PutBack { item }
+            | Self::Bring { item }
+            | Self::Hold { item, .. }
+            | Self::Yield { item, .. } => {
+                out.insert((false, item));
+            }
+            Self::File { path, .. } => {
+                out.insert((true, path));
+            }
+            // It looks for its things itself, whenever it is done.
+            Self::Rule(_) => {}
+            Self::Several(all) => all.iter().for_each(|w| w.names(out)),
         }
     }
 
@@ -1155,6 +1176,35 @@ impl Work {
         Some(touched)
     }
 
+    /// Takes over what can be taken back and done again in `was`, the same work over the world
+    /// `before`, which was read anew as `annals`; whether it did. It doesn't where someone else has
+    /// changed what one of those steps is about: they know that thing only as it was.
+    pub fn go_on(&mut self, annals: &Annals, (before, was): (&Annals, &Self)) -> bool {
+        if (self.acts.len(), self.received) != (was.acts.len(), was.received) {
+            return false;
+        }
+        let mut all = BTreeSet::new();
+        for m in was.moves.iter().chain(&was.back) {
+            match m {
+                Move::Did(act) => act.what.names(&mut all),
+                Move::Again { was, now, .. } => {
+                    was.iter().chain(now).for_each(|a| a.what.names(&mut all));
+                }
+                Move::Said { .. } | Move::Judged { .. } => {}
+            }
+        }
+        let same = |(is_file, name): (bool, &str)| match is_file {
+            true => before.file_stood(name) == annals.file_stood(name),
+            false => written(before, name) == written(annals, name),
+        };
+        let goes_on = all.into_par_iter().all(same);
+        if goes_on {
+            self.moves.clone_from(&was.moves);
+            self.back.clone_from(&was.back);
+        }
+        goes_on
+    }
+
     /// Whether there is something to take back, and something to do again.
     #[must_use]
     pub fn can(&self) -> (bool, bool) {
@@ -1663,6 +1713,35 @@ fn rebased(turn: &Turn, theirs: Option<&toml::Value>) -> Option<Option<toml::Val
 /// What `came` of act `n` for whoever sent it, when it is one of the first `sent`.
 fn outcome(came: &Arc<Outcome>, sent: usize, n: usize) -> Option<&Outcome> {
     (n < sent).then_some(&**came)
+}
+
+/// A row as it is written: its layer, its pack, what it does and the fields it sets.
+type Written = (String, String, Does, Vec<(String, toml::Value)>);
+
+/// What the files of the world say of the thing called `name`.
+fn written(annals: &Annals, name: &str) -> Vec<Written> {
+    let mut rows = Vec::new();
+    if let Some(item) = annals.item(name) {
+        annals.rows_into(item, &mut rows);
+    }
+    let row = |(row, id): &(Row, RowId)| {
+        let (names, values) = annals.fields(row, *id);
+        let fields = names.iter().zip(values).map(|(n, v)| {
+            let value = match *v {
+                NONE => toml::Value::Boolean(false),
+                v => toml::Value::Array(vec![annals.value(ValueId(v)).to_toml()]),
+            };
+            (annals.name(NameId(*n)).to_owned(), value)
+        });
+        let layer = annals.layers[usize::from(row.layer)].id.clone();
+        (
+            layer,
+            annals.row(*id).1.to_owned(),
+            row.does,
+            fields.collect(),
+        )
+    };
+    rows.iter().map(row).collect()
 }
 
 /// Whether one of `acts` was to do something to the thing called `item`, and that is left.

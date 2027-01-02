@@ -62,6 +62,8 @@ pub(crate) enum Go {
     Things(Vec<ItemId>),
     /// Over these landblocks.
     Land(Vec<u16>),
+    /// Into the rooms of this landblock, or over it when they are a house's.
+    Rooms(u16),
     /// To this point, marked with what it is called.
     Spot(Point, String),
     /// Where the characters of the month start.
@@ -198,7 +200,7 @@ impl Sight {
         let world = self.world.get_mut()?;
         self.ground.follow(now, before, &mut world.stage);
         let there = now.files.there();
-        let is_behind = there.is_none_or(|m| self.ground.is_behind(&m));
+        let is_behind = there.is_none() || self.ground.is_behind(now.files);
         self.behind = now.files.are_given() && is_behind;
         let says = if self.whole {
             self.ground.says(now)
@@ -313,8 +315,7 @@ impl Sight {
 
     /// Whether the map that is shown isn't whole yet.
     pub fn is_busy(&self, files: &Files) -> bool {
-        let there = files.there();
-        let land = there.is_some_and(|m| self.ground.is_behind(&m));
+        let land = self.ground.is_behind(files);
         let reads = self.world.get().is_none_or(|w| w.stage.busy()) && !self.is_broken();
         self.shown && (reads || land)
     }

@@ -21,6 +21,7 @@ use dereth_pack::land;
 use lyceum_annals::{parcel, repository, Answer, Change};
 use lyceum_desk::{arrivals, Arrival};
 use lyceum_editor::text::{Table, Text};
+use lyceum_editor::world_home::plain_path;
 use lyceum_editor::Lyceum;
 use lyceum_foundry::repo_world::is_repository;
 
@@ -158,21 +159,6 @@ impl Recent {
             .filter(|w| w.is_file())
             .cloned()
             .collect()
-    }
-}
-
-/// `path` without the `\\?\` prefix a canonical path carries on Windows: the spelling a person
-/// writes for the same file.
-fn plain_path(path: &Path) -> PathBuf {
-    let Some(text) = path.to_str() else {
-        return path.to_path_buf();
-    };
-    if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
-        return PathBuf::from(format!(r"\\{share}"));
-    }
-    match text.strip_prefix(r"\\?\") {
-        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
-        _ => path.to_path_buf(),
     }
 }
 

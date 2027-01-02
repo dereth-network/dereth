@@ -1,6 +1,7 @@
 //! The records a pack's rows describe, read: `[[render-surface]]`, `[[surface-texture]]`,
 //! `[[surface]]`, `[[palette]]`, `[[palette-set]]`, `[[clothing]]`, `[[model]]` and `[[piece]]` of a
-//! `records/*.toml`. Rows of other kinds in the same file are their readers' own.
+//! `records/*.toml`. [`RecordsFile`] is the whole file, with every kind of row one may hold; what the
+//! rows of the other kinds say is for its readers.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -10,18 +11,15 @@ use dereth_gltf::Resources;
 use dereth_pack::error::{Error, Loc};
 use dereth_pack::provenance::{Provenance, Rows};
 use dereth_primitives::DataId;
+use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::Deserialize;
 use toml::Spanned;
 
+pub use dereth_land_edits::named::{id_of, parse_toml, record_ref, Located, RecordRef};
+
+use crate::borrow::BorrowedRow;
 pub use crate::clothing::{ClothingRow, PaletteRow, PaletteSetRow};
 use crate::symbol::{self, Kind};
-
-/// Something read from a source, and where.
-#[derive(Clone, Debug)]
-pub struct Located<T> {
-    pub at: Loc,
-    pub item: T,
-}
 
 /// Where a new record goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,13 +28,6 @@ pub enum Target {
     New(String),
     /// An id the base holds, written over.
     Replace(DataId),
-}
-
-/// A record a record names: an id, or a symbol (in full).
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum RecordRef {
-    Id(DataId),
-    Symbol(String),
 }
 
 /// A picture record's pixel format.
@@ -191,6 +182,104 @@ impl NewRecord {
     }
 }
 
+/// What a reader of records files makes of the rows that describe no record by themselves: an
+/// Asheron's Call 2 dungeon kit, and the rows of the game's tables.
+pub trait OtherRows {
+    type Ac2Kit: DeserializeOwned;
+    type Skill: DeserializeOwned;
+    type Experience: DeserializeOwned;
+    type Level: DeserializeOwned;
+    type Spell: DeserializeOwned;
+    type StarterArea: DeserializeOwned;
+    type Heritage: DeserializeOwned;
+    type HeritageSkill: DeserializeOwned;
+    type HeritageTemplate: DeserializeOwned;
+    type CreatureType: DeserializeOwned;
+    type Contract: DeserializeOwned;
+}
+
+/// The other rows passed over: they are read elsewhere.
+#[derive(Debug)]
+pub enum PassedOver {}
+
+impl OtherRows for PassedOver {
+    type Ac2Kit = IgnoredAny;
+    type Skill = IgnoredAny;
+    type Experience = IgnoredAny;
+    type Level = IgnoredAny;
+    type Spell = IgnoredAny;
+    type StarterArea = IgnoredAny;
+    type Heritage = IgnoredAny;
+    type HeritageSkill = IgnoredAny;
+    type HeritageTemplate = IgnoredAny;
+    type CreatureType = IgnoredAny;
+    type Contract = IgnoredAny;
+}
+
+/// A records file (`records/*.toml`): every kind of row one may hold. All who read one read it as
+/// this, so that a kind one of them knows is known to all.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields, bound = "")]
+pub struct RecordsFile<O: OtherRows> {
+    #[serde(default)]
+    pub piece: Vec<Spanned<PieceRow>>,
+    #[serde(default)]
+    pub model: Vec<Spanned<ModelRow>>,
+    #[serde(default, rename = "render-surface")]
+    pub render_surface: Vec<Spanned<RenderSurfaceRow>>,
+    #[serde(default, rename = "surface-texture")]
+    pub surface_texture: Vec<Spanned<SurfaceTextureRow>>,
+    #[serde(default)]
+    pub surface: Vec<Spanned<SurfaceRow>>,
+    #[serde(default)]
+    pub palette: Vec<Spanned<PaletteRow>>,
+    #[serde(default, rename = "palette-set")]
+    pub palette_set: Vec<Spanned<PaletteSetRow>>,
+    #[serde(default)]
+    pub clothing: Vec<Spanned<ClothingRow>>,
+    #[serde(default)]
+    pub borrowed: Vec<Spanned<BorrowedRow>>,
+    #[serde(default, rename = "ac2-kit")]
+    pub ac2_kit: Vec<Spanned<O::Ac2Kit>>,
+    #[serde(default)]
+    pub skill: Vec<Spanned<O::Skill>>,
+    #[serde(default)]
+    pub experience: Vec<Spanned<O::Experience>>,
+    #[serde(default)]
+    pub level: Vec<Spanned<O::Level>>,
+    #[serde(default)]
+    pub spell: Vec<Spanned<O::Spell>>,
+    #[serde(default, rename = "starter-area")]
+    pub starter_area: Vec<Spanned<O::StarterArea>>,
+    #[serde(default)]
+    pub heritage: Vec<Spanned<O::Heritage>>,
+    #[serde(default, rename = "heritage-skill")]
+    pub heritage_skill: Vec<Spanned<O::HeritageSkill>>,
+    #[serde(default, rename = "heritage-template")]
+    pub heritage_template: Vec<Spanned<O::HeritageTemplate>>,
+    #[serde(default, rename = "creature-type")]
+    pub creature_type: Vec<Spanned<O::CreatureType>>,
+    #[serde(default)]
+    pub contract: Vec<Spanned<O::Contract>>,
+}
+
+impl<O: OtherRows> RecordsFile<O> {
+    /// Its rows of the client's records.
+    #[must_use]
+    pub fn rows(&self) -> RecordRows<'_> {
+        RecordRows {
+            piece: &self.piece,
+            model: &self.model,
+            render_surface: &self.render_surface,
+            surface_texture: &self.surface_texture,
+            surface: &self.surface,
+            palette: &self.palette,
+            palette_set: &self.palette_set,
+            clothing: &self.clothing,
+        }
+    }
+}
+
 /// A records file's rows of the client's records, by kind.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RecordRows<'a> {
@@ -311,43 +400,6 @@ pub struct SurfaceRow {
     /// Where the row came from; left out, a person wrote it.
     #[serde(default)]
     prov: Option<Provenance>,
-}
-
-/// `text`, the file at `path`, read as a `T`.
-///
-/// # Errors
-/// Text that doesn't read as one, with its line.
-pub fn parse_toml<T: serde::de::DeserializeOwned>(path: &Path, text: &str) -> Result<T, Error> {
-    toml::from_str(text).map_err(|e| {
-        let at = e
-            .span()
-            .map_or_else(|| Loc::new(path, 0), |s| Loc::at(path, text, s.start));
-        Error::source(&at, e.message().to_owned())
-    })
-}
-
-/// An id written as a TOML integer, which holds the whole `u32` range.
-///
-/// # Errors
-/// A number that is no `u32`.
-pub fn id_of(at: &Loc, v: i64, what: &str) -> Result<DataId, Error> {
-    u32::try_from(v)
-        .map(DataId)
-        .map_err(|_| Error::source(at, format!("{what} {v:#x} is not a data id")))
-}
-
-/// The record `v` names, in a row of pack `pack`: an id, or a symbol.
-///
-/// # Errors
-/// Neither, or a symbol that isn't one.
-pub fn record_ref(at: &Loc, pack: &str, v: &toml::Value) -> Result<RecordRef, Error> {
-    match v {
-        toml::Value::Integer(i) => Ok(RecordRef::Id(id_of(at, *i, "the record")?)),
-        toml::Value::String(s) => symbol::qualify(pack, s)
-            .map(RecordRef::Symbol)
-            .map_err(|why| Error::source(at, why)),
-        _ => Err(Error::source(at, "a record is named by a symbol or an id")),
-    }
 }
 
 /// Where a row's record goes: a new one by its name, or over the one it replaces.

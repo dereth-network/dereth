@@ -17,6 +17,7 @@ dereth-assets.workspace = true
 dereth-pack.workspace = true
 # What a world brings of its own, made for each month.
 dereth-artwork.workspace = true
+dereth-land-edits.workspace = true
 # Puts a month's files together by its recipe.
 dereth-restore.workspace = true
 # Where each capture is had from, and the steps that get it.

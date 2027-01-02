@@ -108,7 +108,7 @@
 //! `host` makes a folder a server hosts one month from, with everything the month needs found or
 //! fetched, and moves such a folder on to a later month ([`host`]).
 //!
-//! `number` gives the textures, models and looks the world brings of its own their ids, in its
+//! `number` gives the textures, models, looks and rooms the world brings of its own their ids, in its
 //! `world.lock` ([`own`]). `check` and `build` lay them over the files of each month they are in, and
 //! `check` refuses one that has no id.
 
@@ -222,7 +222,7 @@ fn with_restores(
     captures: Option<&Path>,
 ) -> Result<Folding, String> {
     let brings = own::over_months(world, None)?;
-    own::restore_portals(&mut f, &brings);
+    own::restore_files(&mut f, &brings);
     let restores = f.restores();
     if restores.is_empty() {
         return Ok(f);

@@ -56,7 +56,8 @@ fn called(r: &Located<NewRecord>) -> Option<(Kind, String)> {
 pub(crate) fn of(picture: &Picture) -> Used {
     let view = picture.view();
     let all = &picture.art().all;
-    let records: Vec<&Located<NewRecord>> = picture.own().own.records().collect();
+    let laid = picture.own();
+    let records: Vec<&Located<NewRecord>> = laid.own.records().collect();
     let mut by_name: BTreeMap<(Kind, String), Vec<usize>> = BTreeMap::new();
     for (i, r) in records.iter().enumerate() {
         if let Some(called) = called(r) {

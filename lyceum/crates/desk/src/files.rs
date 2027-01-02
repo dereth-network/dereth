@@ -36,9 +36,12 @@ pub(crate) struct Files {
     there: There,
     /// What the months have of the world's own, by the picture it is of, as a number that is
     /// another whenever something of it is.
-    laid: RefCell<Slot<u64, u64>>,
+    laid: RefCell<Slot<Its, u64>>,
     /// What is wrong with it: by the month, the picture, and whether the month's files are here.
-    wrong: RefCell<Slot<(usize, u64, bool), Flaws>>,
+    wrong: RefCell<Slot<(usize, Its, bool), Flaws>>,
+    /// The land there was when these were made: the months have that one from the first, or one
+    /// that was saved since.
+    first: u64,
     /// The months something can be borrowed from.
     pub lends: RefCell<Lending>,
 }
@@ -51,8 +54,8 @@ pub(crate) type There = Arc<OnceLock<Arc<Months>>>;
 
 impl Files {
     /// Those that are had from `places`; none at all without. Another world is read by `others`,
-    /// and what its later months need is got by `gets`.
-    pub fn new(places: Option<Places>, others: Others, gets: Option<Gets>) -> Self {
+    /// and what its later months need is got by `gets`. The world's land is `first`.
+    pub fn new(places: Option<Places>, others: Others, gets: Option<Gets>, first: u64) -> Self {
         Self {
             lends: RefCell::new(Lending::new(places.clone(), others, gets)),
             places,
@@ -60,6 +63,7 @@ impl Files {
             there: There::default(),
             laid: RefCell::default(),
             wrong: RefCell::default(),
+            first,
         }
     }
 
@@ -75,15 +79,16 @@ impl Files {
         let picture = now.picture;
         let of = of(picture);
         // As it is saved, the months have it from the first.
-        if of == 0 && laid.get().is_none() {
+        if of == (0, self.first) && laid.get().is_none() {
             return 0;
         }
         if let Some(months) = self.there.get() {
             let (months, picture) = (Arc::clone(months), Arc::clone(picture));
             laid.want(now.jobs, &of, move || {
-                let own = &picture.own().own;
-                months.bring(own.clone());
-                own.last().and_then(|u| own.digest(u)).map_or(1, hash)
+                let own = picture.own().own.clone();
+                let digest = own.last().and_then(|u| own.digest(u));
+                months.bring(own);
+                digest.map_or(1, |d| hash(&(d, of.1)))
             });
         }
         laid.get().copied().unwrap_or(0)
@@ -94,10 +99,11 @@ impl Files {
     /// is known.
     pub fn wrong(&self, now: &Now<'_>) -> Option<Flaws> {
         let months = self.months(now);
-        let _ = self.lay(now);
         let (picture, at) = (now.picture, now.at);
         let of = of(picture);
-        let laid = of == 0 && self.laid.borrow().get().is_none() || self.laid.borrow().has(&of);
+        let _ = self.lay(now);
+        let laid = self.laid.borrow();
+        let laid = laid.has(&of) || of == (0, self.first) && laid.get().is_none();
         // Without their files only what doesn't read is known.
         let given = self.are_given();
         let mut wrong = self.wrong.borrow_mut();
@@ -115,6 +121,11 @@ impl Files {
     /// Which the months have now.
     pub fn laid(&self) -> u64 {
         self.laid.borrow().get().copied().unwrap_or(0)
+    }
+
+    /// Which land of the world's own the months have now ([`World::land`](crate::world::World)).
+    pub fn land(&self) -> u64 {
+        self.laid.borrow().key().map_or(self.first, |of| of.1)
     }
 
     /// Whether there can be any.
@@ -159,15 +170,18 @@ impl Files {
     }
 }
 
-/// Which the artwork of `picture` is: nought is as it is saved.
-fn of(picture: &Picture) -> u64 {
-    match picture.work.has_files() {
+/// Which the artwork of a picture is, nought as it is saved, and which the land.
+type Its = (u64, u64);
+
+fn of(picture: &Picture) -> Its {
+    let artwork = match picture.work.has_files() {
         true => picture.revision + 1,
         false => 0,
-    }
+    };
+    (artwork, picture.world.land())
 }
 
-fn hash(what: String) -> u64 {
+fn hash(what: &(String, u64)) -> u64 {
     use std::hash::{Hash as _, Hasher as _};
     let mut h = std::hash::DefaultHasher::new();
     what.hash(&mut h);
@@ -322,6 +336,9 @@ impl Missing {
 /// not those of a month it borrows from: with one more, the nearest may be nearer.
 pub(crate) type Here = (usize, Option<usize>);
 
+/// The same, and which the world's own artwork and land in them are.
+pub(crate) type Laid = (Here, u64);
+
 pub(crate) fn here(months: &Months, at: usize) -> Here {
     let own = months.state(at) == State::Own && months.borrowed(at).is_none();
     (at, (!own).then(|| months.made()))
@@ -343,7 +360,7 @@ fn absent<'a>(has: &lyceum_annals::Months, at: usize, called: impl Fn(usize) -> 
 
 /// What there is to say of a month's files.
 #[derive(Clone, Debug)]
-pub(crate) struct Said {
+pub struct Said {
     pub words: String,
     /// What a person can do about it.
     pub act: Option<Act>,
@@ -367,7 +384,8 @@ pub(crate) fn lacks_land(now: &Now<'_>) -> bool {
 
 /// Why the month at `at`, which a person calls `month`, hasn't its own files here, and what can be
 /// done about it; nothing when it has.
-pub(crate) fn lack(months: &Months, at: usize, month: &str) -> Option<Said> {
+#[must_use]
+pub fn lack(months: &Months, at: usize, month: &str) -> Option<Said> {
     let (words, act) = match months.state(at) {
         State::Own => return None,
         State::Making { .. } if !months.is_wanted(at) => (
@@ -413,7 +431,8 @@ pub(crate) fn lack(months: &Months, at: usize, month: &str) -> Option<Said> {
 
 /// That files which the looks that the month at `at` borrows are in aren't here, and what can be
 /// done about it; nothing when they all are.
-pub(crate) fn lack_borrowed(months: &Months, at: usize, month: &str) -> Option<Said> {
+#[must_use]
+pub fn lack_borrowed(months: &Months, at: usize, month: &str) -> Option<Said> {
     let (words, act) = match months.borrowed(at)? {
         State::Needs { bytes } => (
             format!("What {month} borrows needs a {} download", size(bytes)),
@@ -463,7 +482,7 @@ fn lacks_pair(month: &str, portal: u32, cell: u32, local: Option<u32>) -> String
 
 /// What a person can have done for a month's own files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Act {
+pub enum Act {
     Make,
     Get,
     Stop,
@@ -473,6 +492,7 @@ pub(crate) enum Act {
 }
 
 impl Act {
+    #[must_use]
     pub const fn words(self) -> &'static str {
         match self {
             Self::Make => "Build",
@@ -483,7 +503,7 @@ impl Act {
         }
     }
 
-    pub fn does(self, now: &Now<'_>, at: usize) {
+    pub(crate) fn does(self, now: &Now<'_>, at: usize) {
         if let Some(months) = now.files.there() {
             // With the month before, it is known what this one did to them.
             self.on(&months, at, &with_last(now.at));

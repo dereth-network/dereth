@@ -9,7 +9,7 @@
 //! record's decoder and the world builder's encoders), `dereth-terrain` (the ground under a static
 //! placed on it), `dereth-scenery` (the world's scenery layer, its records
 //! and its growth, which the scenery brush paints), `dereth-landscape` (the world's grid of vertices the brushes, the map and the
-//! terrain edits work in), `dereth-artwork` (the records a pack brings, read, numbered and made), `dereth-gltf` (the scene a model of one's own is read from), `dereth-primitives` (ids and frames), `dereth-physics` (the collision a model's
+//! terrain edits work in), `dereth-land-edits` (the edits of landblocks, read and made), `dereth-artwork` (the records a pack brings, read, numbered and made), `dereth-gltf` (the scene a model of one's own is read from), `dereth-primitives` (ids and frames), `dereth-physics` (the collision a model's
 //! fit is checked against), `dereth-world-data` (a setup's bounds), `dereth-rules` (what a weenie's
 //! look is made from), `dereth-animation` (a setup's parts dressed in it), `dereth-scene` (the map picture
 //! drawn again from the world's land on publish), `png`, `toml_edit` (a source
@@ -66,10 +66,10 @@ pub mod begin;
 pub mod brush;
 pub mod follow;
 /// The records a pack brings, read, numbered and made: what the world's hosts make them with too.
-pub use dereth_artwork::{clothing, model_import, pictures, symbol};
+pub use dereth_artwork::{clothing, model_import, own, pictures, symbol};
 pub use dereth_builder::bsp;
 pub mod buildings;
-pub mod cells;
+pub use dereth_land_edits::cells;
 pub mod clothing_edit;
 pub mod compile;
 pub mod conflict;
@@ -104,6 +104,7 @@ pub mod loot;
 pub mod map;
 pub mod mirror;
 pub mod models;
+mod month_records;
 pub mod months;
 pub mod moves;
 pub mod names;
@@ -129,6 +130,7 @@ pub mod source;
 pub mod sql;
 pub mod sql_ids;
 pub mod stamp;
+pub mod standing;
 /// The stab lists, made by sight: the rule the land converter shares.
 pub use dereth_world_data::stab;
 pub mod start_points;

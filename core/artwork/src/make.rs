@@ -20,8 +20,7 @@ use crate::pictures;
 use crate::records::{Located, NewRecord, PixelFormat, RecordRef, Target};
 use crate::symbol::Kind;
 
-/// The version a new record is stamped with, as a patched record is marked.
-pub const NEW_RECORD_VERSION: u16 = 3;
+pub use dereth_land_edits::land::NEW_RECORD_VERSION;
 
 /// The files the records are made over, and what the names in them stand for.
 pub struct Over<'a> {

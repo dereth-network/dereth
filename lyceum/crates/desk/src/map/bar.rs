@@ -17,6 +17,7 @@ use super::places::Spot;
 use super::sight::World;
 use super::{Map, Scene};
 use crate::draw;
+use crate::panel::Now;
 use crate::stands::coordinates;
 
 /// How high a line over the picture is.
@@ -203,7 +204,7 @@ impl Map {
             Hand::Free | Hand::Pan(_) | Hand::Orbit => {}
         }
         if let Some(what) = self.fixed {
-            return format!("{} from the DAT files. {FIXED}", named(what));
+            return format!("{} from the DAT files. {}", named(what), fixed(scene.now));
         }
         if self.chosen.is_empty() {
             return "Click: select, Shift+Drag: select several, Drag: move the map, Wheel: zoom"
@@ -233,9 +234,20 @@ impl Map {
     }
 }
 
-/// Why nothing of the client's files is changed here, and where it can be.
-pub(super) const FIXED: &str =
-    "Not editable here. Buildings and land are changed in New Dereth, with Edit Land & Dungeons.";
+/// Where what is of the client's files can be changed, which isn't here.
+pub(super) fn fixed(now: &Now<'_>) -> &'static str {
+    let annals = &now.world.annals;
+    if now.edits_land() {
+        "Right-click to edit the land here."
+    } else if annals.own_land {
+        "Not editable here. Change land and buildings with Edit Land & Dungeons."
+    } else if annals.begun.is_some() {
+        "Not editable in this month. Change land and buildings in an update of your own."
+    } else {
+        "Not editable here. Change land and buildings in a world of your own, with Edit Land & \
+         Dungeons."
+    }
+}
 
 /// What something of the client's files is.
 const fn named(what: What) -> &'static str {

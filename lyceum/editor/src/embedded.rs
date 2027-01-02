@@ -713,6 +713,9 @@ impl EditorApp {
         for e in events {
             use dereth_client_runtime::platform::window::HostEvent as Lifecycle;
             match lifecycle(&e) {
+                Some(Lifecycle::CloseRequested) if self.session.unsaved() => {
+                    self.shell.closing = true;
+                }
                 Some(Lifecycle::CloseRequested) => return false,
                 Some(l) => {
                     if matches!(l, Lifecycle::Focused(false)) {

@@ -217,10 +217,16 @@ impl Atlas {
         for ((site, _), more) in sites.iter_mut().zip(more) {
             site.weight += more;
         }
+        let built = built(view, at);
+        let deep = built.iter().map(Site::block);
+        let deep = standing.deep.iter().copied().chain(deep).collect();
+        for site in built {
+            add(&mut sites, site);
+        }
         Self {
             passages: passages(ways, &standing),
             open: standing.open,
-            deep: standing.deep,
+            deep,
             ..Self::made(sites)
         }
     }
@@ -368,6 +374,37 @@ impl Atlas {
         let all = all.clone().filter(first).chain(all.filter(later));
         all.take(most).collect()
     }
+}
+
+/// The dungeons that the world's own updates have built by layer `at`, by the names they were given
+/// there, whether anything leads to them yet or not.
+fn built(view: &View<'_>, at: usize) -> Vec<Site> {
+    let mut all: BTreeMap<u16, String> = BTreeMap::new();
+    for l in (0..=at).flat_map(|layer| view.annals.landblocks(layer)) {
+        all.extend(l.dungeon.map(|name| (l.block, name)));
+    }
+    let site = |(block, name)| Site {
+        name,
+        cell: u32::from(block) << 16 | 0x100,
+        at: [0.0; 3],
+        weight: 1,
+        shared: false,
+    };
+    all.into_iter().map(site).collect()
+}
+
+/// Puts `built` among `sites`: what its rooms are called before all that leads there, unless that
+/// says the same.
+fn add(sites: &mut Vec<(Site, Vec<usize>)>, mut built: Site) {
+    let name = fold(&built.name);
+    let here = |s: &Site| s.is_inside() && s.block() == built.block();
+    if sites.iter().any(|(s, _)| here(s) && fold(&s.name) == name) {
+        return;
+    }
+    let most = sites.iter().filter(|(s, _)| here(s)).map(|s| s.0.weight);
+    built.weight += most.max().unwrap_or(0);
+    built.shared = sites.iter().any(|(s, _)| fold(&s.name) == name);
+    sites.push((built, Vec::new()));
 }
 
 /// The items of the kinds for which `is`, those only the draft has among them.

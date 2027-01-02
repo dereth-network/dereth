@@ -44,10 +44,38 @@ const FIRST_OWN_INDEX: u16 = 0x800;
 
 /// An item of the world below the layer: its kind, its row, and the files its fields came from.
 #[derive(Clone, Debug, PartialEq)]
-struct Below {
-    kind: String,
-    row: toml::Table,
-    from: BTreeSet<PathBuf>,
+pub(crate) struct Below {
+    pub kind: String,
+    pub row: toml::Table,
+    pub from: BTreeSet<PathBuf>,
+}
+
+/// A layer read by whoever knows the world below it, which needn't be a repository that folds from
+/// its files alone: one of the months of a world that starts from another
+/// ([`crate::standing`]).
+pub(crate) struct Layer {
+    /// Its id, and the folder of the world it is written in.
+    pub id: String,
+    pub world: PathBuf,
+    /// The pack its rows are written in, its name and folder.
+    pub pack: (String, PathBuf),
+    /// What its rows change, by item.
+    pub below: BTreeMap<String, Below>,
+    /// The file of the pack that writes each item.
+    pub files: BTreeMap<String, PathBuf>,
+    /// Every file any of it was read from, and its text.
+    pub read: BTreeMap<PathBuf, String>,
+    pub classes: Option<(u32, u32)>,
+}
+
+/// What a change of a thing comes to, done to the thing as another program has it by now.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Redone {
+    /// The text of its file of the mirror; `None` for one the pack says nothing of.
+    pub text: Option<String>,
+    /// The thing, when that program changed a field the change is of too, to something else: the
+    /// change stands in the text.
+    pub contested: Option<String>,
 }
 
 /// The layer of a repository being edited, as the pack's SQL.
@@ -77,6 +105,8 @@ pub struct Mirror {
     read: BTreeMap<PathBuf, String>,
     /// The classes the repository numbers its own weenies from (`[ids] classes`).
     pub classes: Option<(u32, u32)>,
+    /// Whether it is read again whenever another program saves some of it.
+    is_followed: bool,
 }
 
 /// What a session tells the mirror of a file: its text now, and what the disk had when the
@@ -86,6 +116,34 @@ pub trait Files {
     fn saved(&mut self, path: &Path) -> Option<Option<String>>;
 }
 
+/// The server's rows as `names` has them, and the kinds of them that are written as SQL.
+///
+/// # Errors
+/// A schema with no rows.
+pub(crate) fn rows_of(names: &Schema) -> Result<(RowSchema, Vec<String>), String> {
+    let none = "the server's schema has no rows";
+    let rows = names.rows.as_ref().ok_or(none)?;
+    let vocabulary = RowSchema::of_schema(&serde_json::json!({ "rows": rows }))?.ok_or(none)?;
+    let all = rows.as_object().into_iter().flatten();
+    let mut kinds: Vec<String> = all
+        .filter(|(_, k)| k.get("sql").is_some())
+        .map(|(n, _)| n.clone())
+        .collect();
+    if vocabulary.named(PLACEMENT).is_some() {
+        kinds.push(PLACEMENT.to_owned());
+    }
+    Ok((vocabulary, kinds))
+}
+
+/// The classes the world whose file is `world` numbers its own weenies from (`[ids] classes`).
+pub(crate) fn classes_of(world: &Path) -> Option<(u32, u32)> {
+    let text = std::fs::read_to_string(world).ok()?;
+    let table: toml::Table = toml::from_str(&text).ok()?;
+    let c = table.get("ids")?.get("classes")?.as_array()?;
+    let n = |i: usize| c.get(i)?.as_integer().and_then(|n| u32::try_from(n).ok());
+    Some((n(0)?, n(1)?))
+}
+
 impl Mirror {
     /// The mirror of `repo`'s layer `layer` (its last pack), the pack's SQL in `sql_dir`, with the
     /// server's `names` (its `rows` among them).
@@ -93,22 +151,7 @@ impl Mirror {
     /// # Errors
     /// A layer with no pack, a schema with no rows, or a world that doesn't fold.
     pub fn new(repo: &Repo, names: &Schema, layer: usize, sql_dir: &Path) -> Result<Self, String> {
-        let rows = names
-            .rows
-            .as_ref()
-            .ok_or("the server's schema has no rows")?;
-        let vocabulary = RowSchema::of_schema(&serde_json::json!({ "rows": rows }))?
-            .ok_or("the server's schema has no rows")?;
-        let mut kinds: Vec<String> = rows
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter(|(_, k)| k.get("sql").is_some())
-            .map(|(n, _)| n.clone())
-            .collect();
-        if vocabulary.named(PLACEMENT).is_some() {
-            kinds.push(PLACEMENT.to_owned());
-        }
+        let (vocabulary, kinds) = rows_of(names)?;
         let l = repo
             .layers
             .get(layer)
@@ -179,14 +222,7 @@ impl Mirror {
                 }
             }
         }
-        let classes = std::fs::read_to_string(&repo.path)
-            .ok()
-            .and_then(|t| toml::from_str::<toml::Table>(&t).ok())
-            .and_then(|t| {
-                let c = t.get("ids")?.get("classes")?.as_array()?;
-                let n = |i: usize| c.get(i)?.as_integer().and_then(|n| u32::try_from(n).ok());
-                Some((n(0)?, n(1)?))
-            });
+        let classes = classes_of(&repo.path);
         Ok(Self {
             names: names.clone(),
             vocabulary,
@@ -206,7 +242,55 @@ impl Mirror {
             files,
             read,
             classes,
+            is_followed: false,
         })
+    }
+
+    /// The mirror of `layer`, a patch, its pack's SQL in `sql_dir`, with the server's `names`.
+    ///
+    /// # Errors
+    /// A schema with no rows.
+    pub(crate) fn of_layer(layer: Layer, names: &Schema, sql_dir: &Path) -> Result<Self, String> {
+        let (vocabulary, kinds) = rows_of(names)?;
+        let (pack_name, pack) = layer.pack;
+        Ok(Self {
+            names: names.clone(),
+            vocabulary,
+            stamp: None,
+            kinds,
+            repo: layer.world,
+            layer: layer.id,
+            patch: true,
+            pack_name,
+            pack,
+            dir: sql_dir.join(MIRROR),
+            below: layer.below,
+            held: BTreeMap::new(),
+            files: layer.files,
+            read: layer.read,
+            classes: layer.classes,
+            is_followed: true,
+        })
+    }
+
+    /// The file of the mirror that holds `item`, whose row at the layer is `row`, and its text; it
+    /// holds it from now.
+    pub(crate) fn hold(
+        &mut self,
+        kind: &str,
+        item: &str,
+        row: &toml::Table,
+    ) -> Result<(PathBuf, String), String> {
+        let text = self.render(kind, row)?;
+        let path = self.file_of(kind, item);
+        let held = self.held.entry(path.clone()).or_default();
+        held.insert(item.to_owned());
+        Ok((path, text))
+    }
+
+    /// The items the layer's pack has rows of.
+    pub(crate) fn items_written(&self) -> Vec<String> {
+        self.files.keys().cloned().collect()
     }
 
     fn view(&self, kind: &str) -> Result<RowSql<'_>, String> {
@@ -285,7 +369,8 @@ impl Mirror {
         let world = repo.fold(&self.vocabulary, at)?;
         let mut out = Vec::new();
         self.held.clear();
-        for item in self.files.keys() {
+        let items: Vec<String> = self.files.keys().cloned().collect();
+        for item in &items {
             let Some(shown) = world.items.get(item) else {
                 continue;
             };
@@ -293,13 +378,7 @@ impl Mirror {
                 continue;
             }
             let row = shown.row(&self.vocabulary);
-            let text = self.render(&shown.kind, &row)?;
-            let path = self.file_of(&shown.kind, item);
-            self.held
-                .entry(path.clone())
-                .or_default()
-                .insert(item.clone());
-            out.push((path, text));
+            out.push(self.hold(&shown.kind, item, &row)?);
         }
         Ok(out)
     }
@@ -322,6 +401,89 @@ impl Mirror {
     pub fn below_text(&self, item: &str) -> Option<String> {
         let b = self.below.get(item)?;
         self.render(&b.kind, &b.row).ok()
+    }
+
+    /// The two texts of a file of the mirror, each that isn't there as the world below has the
+    /// thing the other one holds: `None` then is a thing that isn't there at all.
+    pub(crate) fn completed(
+        &self,
+        a: Option<&str>,
+        b: Option<&str>,
+    ) -> Result<(Option<String>, Option<String>), String> {
+        let below = |other: Option<&str>| -> Result<Option<String>, String> {
+            let of = self.items(other)?;
+            Ok(of.iter().find_map(|(item, ..)| self.below_text(item)))
+        };
+        let whole = |t: Option<&str>, other| match t {
+            Some(t) => Ok(Some(t.to_owned())),
+            None => below(other),
+        };
+        Ok((whole(a, b)?, whole(b, a)?))
+    }
+
+    /// What turned a file of the mirror from the text `from` into `to`, both [`Self::completed`],
+    /// done to the text `now` it has by now: field by field, so that what another program did to
+    /// the others stays. A thing that is gone by now stays gone.
+    ///
+    /// # Errors
+    /// A text that doesn't read back, and a thing that comes where there is another by now.
+    pub(crate) fn redone(
+        &self,
+        from: Option<&str>,
+        to: Option<&str>,
+        now: Option<&str>,
+    ) -> Result<Redone, String> {
+        let as_it_is = || Redone {
+            text: now.map(str::to_owned),
+            contested: None,
+        };
+        let one = |t: Option<&str>| Ok::<_, String>(self.items(t)?.pop());
+        let Some((item, kind, to)) = one(to)? else {
+            // Taken away, whatever became of it.
+            return Ok(Redone::default());
+        };
+        let below = self.below_read(&item)?;
+        let now_row = match one(now)? {
+            Some((_, _, row)) => Some(row),
+            None => below.clone(),
+        };
+        let from = one(from)?.map(|(_, _, row)| row);
+        let (Some(from), Some(now_row)) = (&from, &now_row) else {
+            return match from {
+                // It is gone by now.
+                Some(_) => Ok(as_it_is()),
+                None if now_row.is_some() => {
+                    Err(format!("{item} is something another program made by now"))
+                }
+                None => Ok(Redone {
+                    text: Some(self.render(&kind, &to)?),
+                    contested: None,
+                }),
+            };
+        };
+        // The time of writing is no change.
+        let (to, now_row) = (
+            self.times_kept(&kind, Some(from), &to),
+            self.times_kept(&kind, Some(from), now_row),
+        );
+        let v = &self.vocabulary;
+        let Some(change) = layer_rows::delta(v, &kind, Some(from), &to) else {
+            return Ok(as_it_is());
+        };
+        let row = layer_rows::over(v, &kind, Some(&now_row), &change);
+        let fields = |row| layer_rows::fields(v, &kind, row);
+        let (was, mine, theirs) = (fields(from), fields(&to), fields(&now_row));
+        let names: BTreeSet<&String> = was.keys().chain(mine.keys()).collect();
+        let mut names = names.into_iter();
+        let contested = names.any(|f| {
+            let (was, mine, theirs) = (was.get(f), mine.get(f), theirs.get(f));
+            mine != was && theirs != was && mine != theirs
+        });
+        let same = below.is_some_and(|b| layer_rows::delta(v, &kind, Some(&b), &row).is_none());
+        Ok(Redone {
+            text: (!same).then(|| self.render(&kind, &row)).transpose()?,
+            contested: contested.then_some(item),
+        })
     }
 
     /// The file of the layer's pack that writes item `item`'s row, when one does.
@@ -349,6 +511,11 @@ impl Mirror {
             .filter_map(|(_, _, r)| r.get("class")?.as_integer())
             .filter_map(|c| u32::try_from(c).ok())
             .collect()
+    }
+
+    /// Whether it is of a world that starts from a month of another ([`Self::of_layer`]).
+    pub(crate) fn is_begun(&self) -> bool {
+        self.is_followed
     }
 
     /// The weenie classes of the world below the layer.
@@ -642,10 +809,11 @@ impl Mirror {
                 None => self.read.get(p).cloned(),
             };
             if disk != expected {
-                return Err(format!(
-                    "{}: changed on the disk since the repository was opened; open it again",
-                    p.display()
-                ));
+                let then = match self.is_followed {
+                    true => "another program has just saved it. Try again in a moment.",
+                    false => "changed on the disk since the repository was opened; open it again",
+                };
+                return Err(format!("{}: {then}", p.display()));
             }
         }
         Ok(())

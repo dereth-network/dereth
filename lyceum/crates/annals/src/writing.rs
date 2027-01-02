@@ -59,8 +59,26 @@ pub(crate) fn told(m: &std::fs::Metadata) -> [u64; 2] {
     [m.len(), changed]
 }
 
-fn now(path: &Path) -> Option<[u64; 2]> {
+/// What tells the file at `path` as it is now from another; `None` when there is none.
+pub(crate) fn now(path: &Path) -> Option<[u64; 2]> {
+    if path.file_name().is_some_and(|n| n == save::LOCK) {
+        return std::fs::read_to_string(path).ok().map(|t| numbered(&t));
+    }
     std::fs::metadata(path).ok().map(|m| told(&m))
+}
+
+/// What tells a lockfile that says `text` from others. The numbers of landblocks' rooms are none of
+/// the annals', and the program that edits land gives one whenever it saves a new room.
+fn numbered(text: &str) -> [u64; 2] {
+    let mut now = DefaultHasher::new();
+    match text.parse::<toml::Table>() {
+        Ok(mut all) => {
+            all.remove(save::CELLS);
+            all.to_string().hash(&mut now);
+        }
+        Err(_) => text.hash(&mut now),
+    }
+    [now.finish(), 0]
 }
 
 impl Stood {
@@ -98,13 +116,27 @@ impl Annals {
         self.otherwise().is_none()
     }
 
+    /// What told the files `path` that packs bring besides their rows, when the world was read.
+    pub(crate) fn file_stood(&self, path: &str) -> Vec<(&Path, [u64; 2])> {
+        let all = self.stood.headers.iter();
+        all.filter(|(p, _)| p.ends_with(path))
+            .filter_map(|(p, now)| Some((p.as_path(), (*now)?)))
+            .collect()
+    }
+
+    /// What tells the files of rows in the packs `dirs` as they are now from others; `None` when they
+    /// can't be listed.
+    pub(crate) fn rows(&self, dirs: &[PathBuf]) -> Option<u64> {
+        let files = list(dirs).ok()?;
+        Some(stamp(&self.schema, &pack_names(dirs), &files))
+    }
+
     /// What tells the world's files as they are now from others, when they aren't those that were
     /// read any more. It looks at every one of them.
     #[must_use]
     pub fn otherwise(&self) -> Option<u64> {
         let rows = |(dirs, was): &(Vec<PathBuf>, u64)| {
-            let files = list(dirs).ok();
-            let now = files.map(|files| stamp(&self.schema, &pack_names(dirs), &files));
+            let now = self.rows(dirs);
             (now == Some(*was), now)
         };
         let headers = |(path, was): &(PathBuf, Option<[u64; 2]>)| {

@@ -26,8 +26,9 @@
 //! started and joined, for a program; `--progress` has a line of JSON say each step on the way
 //! ([`crate::steps`]).
 //!
-//! The textures, models and looks the world brings of its own are laid over the month's data files
-//! ([`super::own`]), so Dereth clients are sent them; a retail client isn't sent any data file.
+//! The textures, models, looks and land the world brings of its own are laid over the month's data
+//! files ([`super::own`]), so Dereth clients are sent them; a retail client is sent them over the last
+//! retail files alone, and no data file of another month.
 //! `--artwork` names a folder with packs of them that aren't saved yet, each in place of the world's
 //! own pack of that name ([`dereth_artwork::own`]).
 //!
@@ -260,7 +261,7 @@ fn host(
     let own = own::of(&o.world, o.artwork.as_deref())?;
     let own = if month.land.is_some() {
         if !own.is_empty(&month.id) {
-            println!("The world's own textures, models and looks are in the land that Lyceum built. Build it again after a change to them.");
+            println!("The world's own textures, models, looks and land are in the files that Lyceum built. Build it again after a change to them.");
         }
         Own::default()
     } else {

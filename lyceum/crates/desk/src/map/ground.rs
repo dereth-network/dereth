@@ -10,8 +10,11 @@ use lyceum_stage::{Changed as Others, Files, Stage};
 
 use super::changed::Changed;
 use crate::draw;
-use crate::files::{both_here, both_of, here, lack, lack_borrowed, with_last, Here, Of, Said};
+use crate::files::{
+    self, both_here, both_of, here, lack, lack_borrowed, with_last, Laid, Of, Said,
+};
 use crate::job::Slot;
+use crate::own_land;
 use crate::panel::Now;
 
 /// The land of the map.
@@ -21,17 +24,17 @@ pub(super) struct Ground {
     works: Option<usize>,
     at: usize,
     /// The files for a month, and what was here when they were asked for.
-    given: Slot<Here, Given>,
+    given: Slot<Laid, Given>,
     shown: Option<Arc<Month>>,
     /// The land a month changed, by whether it was known what it did, and whether its files and
     /// those of the month before are here to tell more.
-    changed: Slot<(usize, bool, bool), Changed>,
+    changed: Slot<(usize, bool, bool, u64), Changed>,
     /// Those that are marked: a month's, or none.
     marked: Option<usize>,
     /// How many rooms a dungeon says it has, and how many of them the files that are shown lack.
-    rooms: Slot<(u16, Here), (u32, u32)>,
+    rooms: Slot<(u16, Laid), (u32, u32)>,
     /// The same of a landblock of which it isn't known yet whether it is a dungeon.
-    may_be: Slot<(u16, Here), (u32, u32)>,
+    may_be: Slot<(u16, Laid), (u32, u32)>,
 }
 
 /// The files a month is shown with.
@@ -85,7 +88,7 @@ impl Ground {
         let last = last.filter(|at| before && months.state(*at) == State::Own);
         let at = last.unwrap_or(now.at);
         self.at = at;
-        let key = here(&months, at);
+        let key = (here(&months, at), now.files.lay(now));
         let (its, shown) = (Arc::clone(&months), self.shown.clone());
         self.given
             .want(now.jobs, &key, move || Given::of(&its, at, shown));
@@ -119,9 +122,16 @@ impl Ground {
         // The first month is where the files begin, and no change of any.
         let months = now.files.months(now).filter(|_| now.at > 0)?;
         let index = months.index();
-        let is_known = index.month(now.at).is_some();
-        let key = (now.at, is_known, both_here(&months, now.at));
-        self.changed.want(now.jobs, &key, move || {
+        let own = own_land::is_own(&now.world.annals, now.at);
+        let is_known = own || index.month(now.at).is_some();
+        let _ = now.files.lay(now);
+        let here = both_here(&months, now.at);
+        let key = (now.at, is_known, here, now.files.land());
+        let world = Arc::clone(&now.picture.world);
+        let new = self.changed.want(now.jobs, &key, move || {
+            if own {
+                return own_land::changed(&world.annals, &months, key.0).0;
+            }
             let Some(did) = index.month(key.0) else {
                 return Changed::default();
             };
@@ -129,6 +139,9 @@ impl Ground {
             let both = both.as_ref().map(|(b, n)| (&**b, &**n));
             Changed::of(did.of(File::Cell), both)
         });
+        if new {
+            self.marked = None;
+        }
         let known = self.changed.key().is_some_and(|k| k.0 == now.at && k.1);
         self.changed.get().filter(|_| known)
     }
@@ -158,7 +171,7 @@ impl Ground {
     pub fn is_dungeon(&mut self, now: &Now<'_>, stage: &Stage, block: u16) -> Option<bool> {
         let Some(month) = self.shown.clone() else {
             let there = now.files.there();
-            let waits = now.files.are_given() && there.is_none_or(|m| self.is_behind(&m));
+            let waits = now.files.are_given() && (there.is_none() || self.is_behind(now.files));
             return (!waits).then_some(false);
         };
         let key = (block, *self.given.key()?);
@@ -170,8 +183,11 @@ impl Ground {
     }
 
     /// Whether there is something to do before the land is what it is to be.
-    pub fn is_behind(&self, months: &Months) -> bool {
-        let key = here(months, self.at);
+    pub fn is_behind(&self, files: &files::Files) -> bool {
+        let Some(months) = files.there() else {
+            return false;
+        };
+        let key = (here(&months, self.at), files.laid());
         self.works.is_some() && !self.given.has(&key) && !self.given.is_broken(&key)
     }
 

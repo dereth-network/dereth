@@ -912,6 +912,7 @@ dependencies = [
  "dereth-builder",
  "dereth-dat",
  "dereth-gltf",
+ "dereth-land-edits",
  "dereth-pack",
  "dereth-primitives",
  "dereth-render-cpu",
@@ -995,6 +996,22 @@ dependencies = [
  "dereth-client-contract",
  "dereth-primitives",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "dereth-land-edits"
+version = "0.0.0"
+dependencies = [
+ "dereth-assets",
+ "dereth-dat",
+ "dereth-landscape",
+ "dereth-pack",
+ "dereth-primitives",
+ "dereth-scenery",
+ "dereth-terrain",
+ "dereth-world-data",
+ "serde",
+ "toml 1.1.6+spec-1.1.0",
 ]
 
 [[package]]

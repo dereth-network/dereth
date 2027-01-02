@@ -12,6 +12,8 @@
 //!   **Nothing is ever got from the network unless a person asked for that month**
 //!   ([`Months::get`]).
 //! - [`Month`] is one of them, to read, and to compare with another ([`Month::differs`]).
+//! - [`Laid`] is where one of them is on the disk, for a program that opens data files itself
+//!   ([`Months::overlay`]): the pair, and an overlay over it that makes it the month's.
 //! - [`Index`] says what each month changed, by the numbers of the records alone: small enough for
 //!   a world to bring with it, so that it is there before any file is.
 //!
@@ -21,7 +23,7 @@
 //! like this, where an overlay for each would take ten times that; what two months had differently
 //! is known from their lists alone; and a capture that was read isn't needed again, for that month
 //! or any other. It is one folder for all worlds, of which one program at a time adds to it and any
-//! number read it.
+//! number read it. Only a month whose files were asked for on the disk has an overlay there.
 //!
 //! **Captures** are data files of strangers. One is read only when it is, byte for byte, the file
 //! that the list of captures names; it is read as data and nothing else; and what this crate got
@@ -43,7 +45,7 @@
 //! the files of its month and of every later one, in memory only. What it borrows from another month
 //! is read from the files of that one ([`Months::borrowed`] says which of them have to be got).
 //!
-//! **Depends on** `dereth-artwork` for what a world brings of its own, `dereth-dat` for the data files, `dereth-restore` for the steps that make a month's
+//! **Depends on** `dereth-artwork` for what a world brings of its own, `dereth-land-edits` for the files its land is made over, `dereth-dat` for the data files, `dereth-restore` for the steps that make a month's
 //! files, `dereth-datfetch` for where captures are had from and how they are got, `dereth-pack` for
 //! which land a world is on and which files its months name, `dereth-assets` for what a landblock says of its rooms and where characters start, and `dereth-primitives`. **Used
 //! by** the desk, which shows a month on its own land and says what it changed in the files.
@@ -55,6 +57,7 @@ mod borrowed;
 mod brought;
 mod capture;
 mod index;
+mod laid;
 mod land;
 mod month;
 mod months;
@@ -68,6 +71,7 @@ mod store;
 pub use borrowed::Lender;
 pub use brought::Brought;
 pub use index::{Changes, Did, Index, Numbers};
+pub use laid::Laid;
 pub use land::{LandDid, Tally};
 pub use month::{Differ, Month};
 pub use months::{Months, Places, State, Whose};

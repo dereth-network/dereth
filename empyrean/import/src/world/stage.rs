@@ -210,7 +210,7 @@ impl Stage {
         if self.previous.is_some() {
             f.restore_unchanged_pair();
         }
-        super::own::restore_portals(&mut f, &self.own);
+        super::own::restore_files(&mut f, &self.own);
         let own = f.restores().pop().filter(|(id, _)| id == layer);
         // The files and the rows have nothing to do with each other.
         let (files, month) = std::thread::scope(|s| {
@@ -247,7 +247,7 @@ impl Stage {
         if self.previous.is_some() {
             f.restore_unchanged_pair();
         }
-        super::own::restore_portals(&mut f, &self.own);
+        super::own::restore_files(&mut f, &self.own);
         let recipes = f.restores();
         Ok((f, recipes))
     }

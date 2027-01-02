@@ -28,6 +28,7 @@
 
 mod block;
 mod book;
+mod built;
 mod card;
 mod color;
 mod files;
@@ -50,9 +51,11 @@ extern crate self as lyceum_stage;
 #[path = "../tests/toy.rs"]
 mod toy;
 
+pub use built::{buildings_at, Built};
 pub use card::PICTURE_FORMAT;
 pub use color::read_picture;
 pub use files::{Changed, Files};
+pub use land::Heights;
 pub use lens::{landblock, outdoors, world, Lens, Ray};
 pub use look::{Camera, Cut, KindLook, Look, Own, Paint, Place, Side, When, WhenLook};
 pub use pick::Hit;

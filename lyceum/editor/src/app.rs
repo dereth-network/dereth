@@ -32,6 +32,7 @@ use dereth_client_shell::gpu::Renderer;
 use dereth_client_shell::present::ClientPresentation;
 use dereth_input::host::HostEvent;
 use dereth_input::keys::MouseButton;
+use dereth_primitives::num::math;
 use dereth_primitives::{DataId, Frame, Position, Vec3};
 use lyceum_foundry::brush::Brush;
 use lyceum_foundry::compile::{Field, StaticOrigin};
@@ -197,6 +198,8 @@ pub use quests_tab::{QuestAction, QuestsTab};
 /// How far over the point clicked an AC2 kit's light stands in a room, in meters: where a lamp
 /// would hang, not on the floor.
 const AC2_LIGHT_LIFT: f32 = 3.0;
+/// How high over the ground the camera is at least, where the editor puts it to look at something.
+const OVER_GROUND: f32 = 6.0;
 
 /// The runtime's application with the editor's front end in it.
 pub type CoreApp = dereth_client_runtime::app::App<EditorShell>;
@@ -276,9 +279,20 @@ pub fn own_weenie(w: &Weenie, pack: bool, classes: Option<(u32, u32)>) -> bool {
     }
 }
 
+/// What the checks find in the world whose overlay is in `dir`. What a month it starts from
+/// (`begun`) has wrong is nobody's here, as long as the world leaves it as it is.
+fn faults_of(session: &Session, dir: &Path, begun: bool) -> Result<Vec<Fault>, String> {
+    let mut all = session.check(dir).map_err(|e| e.to_string())?;
+    if begun {
+        all.retain(|f| lyceum_foundry::validate::is_of_world(session.compiled(), &f.text));
+    }
+    Ok(all)
+}
+
 fn world_models(session: &Session) -> Vec<DataId> {
     let model = |id: &DataId| matches!(id.raw() >> 24, 0x01 | 0x02);
-    let mut all: BTreeSet<DataId> = session.base().portal.iter_ids().filter(model).collect();
+    let files = session.base().portal.iter_ids().filter(model);
+    let mut all: BTreeSet<DataId> = files.filter(|id| session.has_record(*id)).collect();
     if let Some(r) = session
         .compiled()
         .records
@@ -336,6 +350,22 @@ pub enum Selection {
         landblock: u16,
         cell: u16,
     },
+}
+
+impl Selection {
+    /// The selection once the world holds `spawns`, each with the file that places it: a spawn is
+    /// placed by another file once a pack's rows change it, or no longer do. `None` when it is gone.
+    fn among(self, spawns: &[(PathBuf, String)]) -> Option<Self> {
+        let Self::Spawn { file, guid } = &self else {
+            return Some(self);
+        };
+        let its = || spawns.iter().filter(|(_, g)| g == guid);
+        if its().any(|(f, _)| f == file) {
+            return Some(self);
+        }
+        let (file, guid) = its().next()?.clone();
+        Some(Self::Spawn { file, guid })
+    }
 }
 
 /// What a drag on the handles moves.
@@ -805,10 +835,15 @@ pub struct EditorApp {
     /// Whether it is asked which is kept of the files another program changed too
     /// ([`Self::which_is_kept_question`]).
     pub asks_which: bool,
+    /// The window was to close with something not saved: what is done with it is asked
+    /// ([`Self::close_question`]); once that is settled, it closes.
+    pub asks_close: bool,
+    leaves: bool,
     /// What Edit Content does in the place of the forms here.
     pub content: content::Content,
     /// That question's answers as they are drawn, by their texts' keys.
     pub which_rects: Vec<(&'static str, egui::Rect)>,
+    pub close_rects: Vec<(&'static str, egui::Rect)>,
     /// Every message the status bar has shown, the newest last, and the last one logged.
     pub log: Vec<String>,
     log_last: String,
@@ -934,6 +969,12 @@ pub struct EditorApp {
     playing: Option<embedded::Embedded>,
     /// A playtest asked for, waiting for the world to be ready for it.
     waiting_play: Option<play::WaitingPlay>,
+    /// The month played, of a world that starts from another's.
+    month_play: Option<month_play::MonthPlay>,
+    /// The folders with the game's data files that the command line named.
+    data_folders: Vec<PathBuf>,
+    /// The places other windows ask this one to show.
+    asked: Option<std::sync::mpsc::Receiver<lyceum_desk::Land>>,
     /// The panels' scale: where it is kept, and when its change stops being shown.
     ui_scale_file: Option<PathBuf>,
     ui_scale_note: u32,
@@ -1124,16 +1165,27 @@ impl EditorApp {
             .transpose()?;
         // A world repository is the world of its layers' packs over its land, edited at its
         // newest layer; any other world file is Lyceum's own.
-        let repo_world = lyceum_foundry::repo_world::is_repository(&args.world);
+        let out = crate::world_home::world_home(&args.world).join("build");
+        let begun = match lyceum_foundry::repo_world::is_repository(&args.world) {
+            true => lyceum_foundry::repo_world::begun_world(
+                &args.world,
+                (args.era.unwrap_or_default(), args.on.as_deref()),
+                &out,
+            )?,
+            false => None,
+        };
+        let repo_world = begun.is_none() && lyceum_foundry::repo_world::is_repository(&args.world);
         let mut starts_at = None;
-        let mut session = if repo_world {
+        let mut session = if let Some(begun) = begun {
+            let dats = world_dats(&cfg, begun.world.era);
+            Session::open_begun(begun, &dats, args.pack.as_deref())
+        } else if repo_world {
             let repo = lyceum_foundry::repo::Repo::open(&args.world)?;
             starts_at = lyceum_foundry::repo_world::start_landblock(&repo);
             let land = args
                 .on
                 .clone()
                 .or_else(|| crate::world_home::remembered_land(&args.world));
-            let out = crate::world_home::world_home(&args.world).join("build");
             lyceum_foundry::repo_world::check_lock(&repo, land.as_deref())?;
             let world = lyceum_foundry::repo_world::world_of(
                 &repo,
@@ -1167,6 +1219,7 @@ impl EditorApp {
             session.base().dir.clone(),
             session.base().era,
             session.world().imports.clone(),
+            session.is_begun(),
         );
         if let Some(w) = &args.weenies {
             let text = std::fs::read_to_string(w).map_err(|e| format!("{}: {e}", w.display()))?;
@@ -1265,7 +1318,7 @@ impl EditorApp {
             .unwrap_or_else(crate::thumbs::default_root);
         let schema = read_schema(args, &thumbs_root)?;
         session.set_schema(schema.clone());
-        let faults = session.check(&first).map_err(|e| e.to_string())?;
+        let faults = faults_of(&session, &first, crate::begun::is_begun(&args.world))?;
         // What each model is, gathered on a thread of its own; the server database in the
         // user's cache is read there too, when the command line named no SQL.
         let database = args
@@ -1280,6 +1333,31 @@ impl EditorApp {
         if let Some(d) = &database {
             tracing::info!("the model browser names models by {}", d.display());
         }
+        // What stands in a world that starts from a month of another is for its months to say.
+        let (database, months) = match dereth_pack::begun::from_of(
+            &std::fs::read_to_string(&args.world).unwrap_or_default(),
+        ) {
+            None => (database, None),
+            Some(_) => {
+                let pack = &session.packs()[session.target()];
+                let import = crate::live::program(args.empyrean.as_deref(), "empyrean-import");
+                let months =
+                    import
+                        .zip(schema.clone())
+                        .map(|(import, names)| crate::catalog::Months {
+                            world: args.world.clone(),
+                            kept: crate::world_home::kept(&args.world),
+                            import,
+                            names,
+                            pack: (pack.name.clone(), pack.dir.clone()),
+                        });
+                (None, months)
+            }
+        };
+        // A script's run reads them once: what it draws doesn't hang on when a file is saved.
+        let months = months.map(|m| crate::catalog::Reader::new(move || m.read()));
+        let follows = months.clone().filter(|_| !args.headless);
+        let follows = follows.map(|m| (m, content::rows_of(&args.world)));
         let terrain_colors = session
             .region()
             .map(|r| terrain_colors(&base_store, r))
@@ -1288,7 +1366,7 @@ impl EditorApp {
         let catalog = crate::catalog::Catalog::start(
             world_files,
             session.region().cloned(),
-            database,
+            (database, months),
             args.weenies.clone(),
             thumbs_root.clone(),
             terrain_colors.clone(),
@@ -1366,9 +1444,13 @@ impl EditorApp {
             ground_names: std::cell::OnceCell::new(),
             saved: None,
             asks_which: false,
+            asks_close: false,
+            leaves: false,
             content: content::Content::of(&args.world, cfg_settings.as_deref())
-                .keeping(args.keep.clone()),
+                .keeping(args.keep.clone())
+                .following(follows),
             which_rects: Vec::new(),
+            close_rects: Vec::new(),
             log: Vec::new(),
             log_last: String::new(),
             fetching: None,
@@ -1516,6 +1598,9 @@ impl EditorApp {
             live_read: 0,
             playing: None,
             waiting_play: None,
+            month_play: None,
+            data_folders: args.folders.clone(),
+            asked: None,
             ui_scale_file: cfg_settings.map(|d| d.join(UI_SCALE_FILE)),
             ui_scale_note: 0,
             export: None,
@@ -1570,10 +1655,15 @@ impl EditorApp {
                 app.core.window.set_outer_position(x, y);
             }
         }
-        if args.landblock.is_none() {
+        if let (Some(block), at @ Some(_)) = (args.landblock, args.at) {
+            app.show_land(&lyceum_desk::Land { block, at });
+        } else if args.landblock.is_none() {
             if let Some(left) = crate::place::read(&args.world) {
                 app.take_place(&left);
             }
+        }
+        if !headless && app.content.elsewhere {
+            app.asked = Some(crate::beside::asked(app.content.meets.clone()));
         }
         if args.live {
             app.set_live(true)?;
@@ -1615,6 +1705,37 @@ impl EditorApp {
         }
         if let Some(m) = Mode::named(&left.mode) {
             self.mode = m;
+        }
+    }
+
+    /// Goes to the ground at `land`, or into the dungeon that is there, as long as nobody plays in
+    /// the world's view.
+    pub fn show_land(&mut self, land: &lyceum_desk::Land) {
+        if self.playing.is_some() {
+            return;
+        }
+        if self.dungeon.is_some() {
+            self.leave_dungeon();
+        }
+        if self.walking {
+            let _ = self.set_walking(false);
+        }
+        if self.session.is_dungeon(land.block) && self.enter_dungeon(land.block).is_ok() {
+            return;
+        }
+        let middle = f64::from(lyceum_foundry::pick::BLOCK / 2.0);
+        #[allow(clippy::cast_possible_truncation)]
+        let [x, y] = land.at.unwrap_or([middle; 2]).map(|n| n as f32);
+        let ground = self.session.ground(land.block, x, y).unwrap_or_default();
+        self.go_outdoors(land.block, Vec3::new(x, y, ground), 60.0);
+    }
+
+    /// Goes where another window asked to be taken, in front of the others.
+    fn take_asked(&mut self) {
+        let asked = self.asked.as_ref().and_then(|a| a.try_iter().last());
+        if let Some(land) = asked {
+            self.show_land(&land);
+            self.core.window.bring_to_front();
         }
     }
 
@@ -1815,7 +1936,8 @@ impl EditorApp {
     /// # Errors
     /// The session's refusal, or a reload that failed.
     pub fn edit(&mut self, edit: &Edit) -> Result<lyceum_foundry::edit::Applied, String> {
-        let applied = self.session.act(edit).map_err(|e| e.to_string())?;
+        let applied = self.session.act(edit);
+        let applied = applied.map_err(|e| self.refused(e.to_string()))?;
         self.after(&applied.touched)?;
         Ok(applied)
     }
@@ -1826,8 +1948,8 @@ impl EditorApp {
             self.session.apply_into_last(op)
         } else {
             self.session.apply(op)
-        }
-        .map_err(|e| e.to_string())?;
+        };
+        let applied = applied.map_err(|e| self.refused(e.to_string()))?;
         self.after(&applied.touched)?;
         Ok(applied)
     }
@@ -1858,8 +1980,25 @@ impl EditorApp {
             .collect()
     }
 
+    /// What is selected stays so wherever it is written now, as far as it is still there.
+    pub(super) fn keep_selected(&mut self) {
+        let all: Vec<Selection> = self.selection.take().into_iter().collect();
+        let all: Vec<Selection> = all.into_iter().chain(self.also.drain(..)).collect();
+        let is_spawn = |s: &Selection| matches!(s, Selection::Spawn { .. });
+        let mut kept = if all.iter().any(is_spawn) {
+            let spawns = self.session.spawns();
+            let spawns: Vec<_> = spawns.into_iter().map(|s| (s.file, s.guid)).collect();
+            (all.into_iter().filter_map(|s| s.among(&spawns))).collect()
+        } else {
+            all
+        };
+        self.also = kept.split_off(kept.len().min(1));
+        self.selection = kept.pop();
+    }
+
     fn after(&mut self, touched: &Touched) -> Result<(), String> {
         self.stats.edits += 1;
+        self.keep_selected();
         self.rooms.clear();
         self.nearby.stale();
         self.live_dirty = true;
@@ -1896,6 +2035,10 @@ impl EditorApp {
     }
 
     fn save_alone(&mut self) -> Result<(), String> {
+        if self.session.rows_unsaved() {
+            // What a person types there isn't written over.
+            self.fix_first()?;
+        }
         let saved = self.session.save();
         self.asks_which = !self.session.changed_elsewhere().is_empty();
         if self.asks_which || saved.is_ok() {
@@ -1966,6 +2109,35 @@ impl EditorApp {
         });
         if shown.should_close() {
             out.push(UiAction::LeaveUnsaved);
+        }
+    }
+
+    /// The question before the window closes with something not saved.
+    fn close_question(&mut self, ctx: &egui::Context, out: &mut Vec<UiAction>) {
+        self.close_rects.clear();
+        if !self.asks_close {
+            return;
+        }
+        let t = self.text.table();
+        let shown = egui::Modal::new(egui::Id::new("close unsaved")).show(ctx, |ui| {
+            ui.strong(t.get("closing.title"));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                for (key, action) in [
+                    ("save", UiAction::SaveAndClose),
+                    ("lose", UiAction::CloseUnsaved),
+                    ("cancel", UiAction::KeepOpen),
+                ] {
+                    let r = ui.button(t.get(&format!("closing.{key}")));
+                    self.close_rects.push((key, r.rect));
+                    if r.clicked() {
+                        out.push(action);
+                    }
+                }
+            });
+        });
+        if shown.should_close() {
+            out.push(UiAction::KeepOpen);
         }
     }
 
@@ -2177,7 +2349,7 @@ impl EditorApp {
         };
         self.checks_due = false;
         self.stats.checks += 1;
-        self.faults = self.session.check(&dir).map_err(|e| e.to_string())?;
+        self.faults = faults_of(&self.session, &dir, self.content.begun)?;
         // A preview standing in a statics record past the compiled ones is not a static.
         let session = &self.session;
         self.faults.retain(|f| {
@@ -2211,6 +2383,14 @@ impl EditorApp {
 
     /// One frame: the editor's step, then the runtime's. False when the window closed.
     pub fn frame(&mut self) -> bool {
+        if self.leaves {
+            return false;
+        }
+        self.shell.unsaved = self.session.unsaved();
+        if std::mem::take(&mut self.shell.closing) {
+            self.asks_close = true;
+            self.core.window.bring_to_front();
+        }
         if self.playing.is_some() {
             self.live_frame();
             if self.playing.is_some() {
@@ -2460,9 +2640,12 @@ impl EditorApp {
         }
         // The creator's text, read again when they save it.
         self.text.refresh();
+        self.take_asked();
+        self.tell_month();
         if let Err(e) = self.take_catalog(false) {
             self.panels.message = e;
         }
+        self.take_rows();
         // The server's own spawns around the camera, as it goes.
         let shown = self.show_server_spawns_around();
         if !shown.is_empty() {
@@ -2764,8 +2947,10 @@ impl EditorApp {
             }
             UiAction::Live(on) => self.set_live(on),
             UiAction::FetchDatabase => self.fetch_database(),
+            UiAction::Play if self.content.begun => self.play_month(),
             UiAction::Play => self.play(&[], false).map(|_| ()),
             UiAction::StopPlay => {
+                self.stop_month();
                 self.stop_play();
                 Ok(())
             }
@@ -2897,6 +3082,20 @@ impl EditorApp {
                 self.save()
             }
             UiAction::TakeDisk => self.take_disk(),
+            UiAction::SaveAndClose => {
+                self.asks_close = false;
+                let saved = self.save();
+                self.leaves = saved.is_ok();
+                saved
+            }
+            UiAction::CloseUnsaved => {
+                self.leaves = true;
+                Ok(())
+            }
+            UiAction::KeepOpen => {
+                self.asks_close = false;
+                Ok(())
+            }
             UiAction::LeaveUnsaved => {
                 self.asks_which = false;
                 Ok(())
@@ -3482,6 +3681,32 @@ impl EditorApp {
         }
     }
 
+    /// The camera `distance` meters back from `at` (landblock meters of `lb`) along its heading,
+    /// outdoors.
+    fn go_outdoors(&mut self, lb: u16, at: Vec3, distance: f32) {
+        // No room is looked for the camera in first any more.
+        self.dungeon_block = None;
+        self.in_dungeon = false;
+        self.rooms.clear();
+        let yaw = self.camera.yaw.to_degrees();
+        self.look_at(lb, at, distance, yaw, -30.0);
+        // Over a hill that is between, looking down at it all the same.
+        let Some((lb, x, y)) = self.work_block() else {
+            return;
+        };
+        let Some(ground) = self.session.ground(lb, x, y) else {
+            return;
+        };
+        let lowest = pick::block_origin(lb).z + ground + OVER_GROUND;
+        let rise = lowest - self.camera.position.z;
+        if rise > 0.0 {
+            let down = 30f32.to_radians();
+            let (out, up) = (distance * math::cosf(down), distance * math::sinf(down));
+            self.camera.position.z = lowest;
+            self.camera.pitch = -math::atan2f(up + rise, out);
+        }
+    }
+
     /// Put the camera `distance` meters from `at` (landblock meters of `lb`), looking at it along
     /// `yaw` and `pitch` (degrees).
     pub fn look_at(&mut self, lb: u16, at: Vec3, distance: f32, yaw: f32, pitch: f32) {
@@ -3513,12 +3738,7 @@ impl EditorApp {
                     .map(|(c, _)| c)
             });
         let Some(cell) = cell else {
-            // Outdoors: no room is looked for the camera in first any more.
-            self.dungeon_block = None;
-            self.in_dungeon = false;
-            self.rooms.clear();
-            let yaw = self.camera.yaw.to_degrees();
-            self.look_at(lb, at, distance, yaw, -30.0);
+            self.go_outdoors(lb, at, distance);
             return;
         };
         self.dungeon_block = Some(lb);
@@ -5157,6 +5377,21 @@ impl EditorApp {
         }
     }
 
+    /// Gathers once more what is known of the models and who stands in the world, now that its rows
+    /// read.
+    pub(super) fn gather_again(&mut self) {
+        let world = self.session.world().imports.clone();
+        let base = self.session.base();
+        self.catalog = Some(crate::catalog::Catalog::start(
+            (base.dir.clone(), base.era, world, self.session.is_begun()),
+            self.session.region().cloned(),
+            (None, self.content.reader()),
+            self.server_sql.clone(),
+            self.thumbs_root.clone(),
+            self.terrain_colors.clone(),
+        ));
+    }
+
     /// Take in what the gathering found once it has finished: the server's weenies, so its
     /// spawns are drawn, and every model's name and category.
     fn take_catalog(&mut self, wait: bool) -> Result<(), String> {
@@ -5173,12 +5408,24 @@ impl EditorApp {
         if let Some(p) = &ready.problem {
             tracing::warn!("the model browser: {p}");
         }
-        let learned = !ready.server.weenies.is_empty();
+        let learned = !ready.server.weenies.is_empty() || ready.standing.is_some();
+        if let Some(read) = ready.standing {
+            self.hear_mistakes(&read);
+            if let Ok(standing) = read.stands {
+                self.session
+                    .open_standing(*standing)
+                    .map_err(|e| e.to_string())?;
+                self.after_repository();
+            }
+            self.follow_rows();
+        }
         if self.server_sql.is_none() {
             self.server_sql.clone_from(&ready.database);
         }
         if learned {
-            self.session.learn_server_beside(ready.server);
+            if !ready.server.weenies.is_empty() {
+                self.session.learn_server_beside(ready.server);
+            }
             self.dungeon_list.listed = None;
             // The flying camera's world is built again, without the doors now known.
             self.collider = None;
@@ -6255,6 +6502,10 @@ enum UiAction {
     SaveMine,
     TakeDisk,
     LeaveUnsaved,
+    /// The window closed with what isn't saved saved first, or lost; or left open.
+    SaveAndClose,
+    CloseUnsaved,
+    KeepOpen,
     KeepDungeon,
     /// The selected statics and spawns copied beside themselves.
     Duplicate,
@@ -6420,6 +6671,9 @@ pub use stamps::StampMode;
 
 #[path = "history_tab.rs"]
 mod history_tab;
+
+#[path = "month_play.rs"]
+pub mod month_play;
 
 #[path = "goto.rs"]
 pub mod goto;
@@ -6590,5 +6844,31 @@ mod tests {
             BTreeSet::from([0x0101, 0x0102, 0x0104]),
             "a repository opened over nothing drawn draws every landblock its rows place in"
         );
+    }
+
+    /// A month's spawn stays selected once it is moved, which writes it in a file of its own, and
+    /// once that is taken back.
+    #[test]
+    fn a_spawn_stays_selected_wherever_it_is_written_now_and_not_once_it_is_gone() {
+        let spawn = |file: &str, guid: &str| Selection::Spawn {
+            file: file.into(),
+            guid: guid.into(),
+        };
+        let world = |all: &[(&str, &str)]| -> Vec<(PathBuf, String)> {
+            let of = |(f, g): &(&str, &str)| (PathBuf::from(f), (*g).to_owned());
+            all.iter().map(of).collect()
+        };
+        let month = world(&[("A9B4.sql", "0x7A9B4050"), ("A9B4.sql", "0x7A9B4051")]);
+        let moved = world(&[("spawn.sql", "0x7A9B4050"), ("A9B4.sql", "0x7A9B4051")]);
+        let (was, is) = (
+            spawn("A9B4.sql", "0x7A9B4050"),
+            spawn("spawn.sql", "0x7A9B4050"),
+        );
+        assert_eq!(was.clone().among(&month), Some(was.clone()));
+        assert_eq!(was.clone().among(&moved), Some(is.clone()));
+        assert_eq!(is.among(&month), Some(was.clone()));
+        assert_eq!(was.among(&moved[1..]), None);
+        let ground = Selection::Vertex { gx: 1, gy: 2 };
+        assert_eq!(ground.clone().among(&[]), Some(ground));
     }
 }

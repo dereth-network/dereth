@@ -15,11 +15,11 @@ use lyceum_foundry::repo_world::world_of;
 
 use crate::common::{Fixture, HOME};
 
-fn pair() -> PathBuf {
+pub fn pair() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cpu/world/row_sql_pair")
 }
 
-fn schema_text() -> String {
+pub fn schema_text() -> String {
     std::fs::read_to_string(pair().join("schema.json")).unwrap()
 }
 

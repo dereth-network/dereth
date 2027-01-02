@@ -3,6 +3,8 @@
 //! its own, every clothing table and every table of sounds or effects is brought into the other
 //! month and read back.
 
+mod land;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use dereth_artwork::borrow::{make, pin, symbols, Borrow, Found, LeftOut, Target, What};

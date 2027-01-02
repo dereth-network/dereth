@@ -317,7 +317,9 @@ impl EditorApp {
         self.delete_dungeon_question(ui.ctx(), &mut pass.actions);
         self.delete_weenie_question(ui.ctx(), &mut pass.actions);
         self.which_is_kept_question(ui.ctx(), &mut pass.actions);
+        self.close_question(ui.ctx(), &mut pass.actions);
         self.changed_notice(ui.ctx(), &mut pass.actions);
+        self.mistake_notice(ui.ctx());
         self.creator_dialog(ui.ctx(), &mut pass.actions);
         pass
     }
@@ -396,7 +398,7 @@ impl EditorApp {
                         out.push(UiAction::OpenTab(Tab::History));
                     }
                     ui.separator();
-                    if self.server_sql.is_none() {
+                    if self.server_sql.is_none() && !self.content.begun {
                         let fetching = self.fetching.is_some();
                         let r = tip(
                             tool_button(ui, Icon::Download, false, !fetching),
@@ -411,7 +413,8 @@ impl EditorApp {
                         }
                     }
                     let (up, starting) = self.live_state();
-                    if self.playing.is_some() || self.waiting_play.is_some() {
+                    let begun = self.content.begun;
+                    if self.plays_month() || self.playing.is_some() || self.waiting_play.is_some() {
                         let stop = tip(tool_button(ui, Icon::Stop, true, true), t.get("top.stop"));
                         self.play_button = Some(stop.rect);
                         if stop.clicked() {
@@ -419,29 +422,39 @@ impl EditorApp {
                         }
                     } else {
                         let play = tip(
-                            tool_button(ui, Icon::Play, false, up),
-                            t.get("top.play_tip"),
+                            tool_button(ui, Icon::Play, false, up || begun),
+                            t.get(if begun {
+                                "begun.play_tip"
+                            } else {
+                                "top.play_tip"
+                            }),
                         );
                         self.play_button = Some(play.rect);
                         if play.clicked() {
                             out.push(UiAction::Play);
                         }
-                        self.play_menu(ui, out);
+                        if !begun {
+                            self.play_menu(ui, out);
+                        }
                     }
-                    let live = tip(
-                        tool_button(ui, Icon::Live, up || starting, true),
-                        t.get(if starting {
-                            "top.live_starting"
-                        } else {
-                            "top.live_tip"
-                        }),
-                    );
-                    if live.clicked() {
-                        out.push(UiAction::Live(!(up || starting)));
+                    if !begun {
+                        let live = tip(
+                            tool_button(ui, Icon::Live, up || starting, true),
+                            t.get(if starting {
+                                "top.live_starting"
+                            } else {
+                                "top.live_tip"
+                            }),
+                        );
+                        if live.clicked() {
+                            out.push(UiAction::Live(!(up || starting)));
+                        }
                     }
                     self.settings_menu(ui, out);
                     ui.separator();
-                    self.world_data_menu(ui, out);
+                    if !self.content.begun {
+                        self.world_data_menu(ui, out);
+                    }
                     if self.content.elsewhere {
                         self.content_button(ui, out, None);
                     }
@@ -551,7 +564,7 @@ impl EditorApp {
                 out.push(UiAction::TopDown);
             }
             ui.checkbox(&mut self.panels.show_hints, t.get("views.hints"));
-            if self.content.elsewhere {
+            if self.content.elsewhere && !self.content.begun {
                 let mut shown = self.content.shown;
                 if ui
                     .checkbox(&mut shown, t.get("content.show_tools"))
@@ -1326,7 +1339,11 @@ impl EditorApp {
         }
         // The height brushes and a heightmap import both move the ground.
         ui.checkbox(&mut self.panels.follow, t.get("brush.follow"))
-            .on_hover_text(t.get("brush.follow_tip"));
+            .on_hover_text(t.get(if self.content.begun {
+                "begun.follow_tip"
+            } else {
+                "brush.follow_tip"
+            }));
         self.stamps_panel(ui, out);
         self.heightmap_panel(ui, out);
         let _ = step_brush;

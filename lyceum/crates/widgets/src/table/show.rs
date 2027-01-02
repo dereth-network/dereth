@@ -1309,6 +1309,8 @@ impl Table<'_> {
                 .horizontal_align(align)
                 .event_filter(all_keys())
         });
+        // A cell is open only until what is in it is taken.
+        text::types(ui.ctx(), keys);
         // What the field read is read: no shortcut of the program sees it as well.
         if focused {
             ui.input_mut(|i| {

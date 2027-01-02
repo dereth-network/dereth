@@ -202,6 +202,41 @@ fn new_patch_adds_a_patch_with_a_pack_after_the_last_layer() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A row of what stands somewhere says the cell it stands in, whatever it changes: the server
+/// reads no row of one that doesn't.
+#[test]
+fn a_row_of_what_stands_somewhere_says_its_cell() {
+    let schema = RowSchema::of_schema(&serde_json::json!({
+        "rows": {
+            "placement": {
+                "file": "landblock/{cell >> 16:04X}.toml",
+                "item": "spawn {guid:#010X}",
+                "key": ["guid"],
+                "fields": {
+                    "guid": "hex", "class": "int", "cell": "hex",
+                    "at": { "list": "float", "len": 3 },
+                },
+            },
+        },
+    }))
+    .unwrap()
+    .unwrap();
+    let at = |z: f64| -> toml::Table {
+        toml::from_str(&format!(
+            "guid = 0x7A9B404B\nclass = 509\ncell = 0xA9B40012\nat = [1.0, 2.0, {z:?}]\n"
+        ))
+        .unwrap()
+    };
+    let raised = delta(&schema, "placement", Some(&at(94.0)), &at(124.0)).unwrap();
+    let wanted: toml::Table =
+        toml::from_str("guid = 0x7A9B404B\ncell = 0xA9B40012\nat = [1.0, 2.0, 124.0]\n").unwrap();
+    assert_eq!(raised, wanted);
+    assert_eq!(
+        delta(&schema, "placement", Some(&at(94.0)), &at(94.0)),
+        None
+    );
+}
+
 /// A new file of rows written at once is what writing them one after another makes, each new
 /// row's key first and a landblock four hexadecimal digits wide, as the server writes it.
 #[test]

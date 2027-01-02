@@ -1826,7 +1826,7 @@ const DERETH_SIZE = "About 200 MB to download, and 1 GB on the disk";
 
 // What a new world can start from: a month of Dereth, New Dereth, nothing, or Lyceum's sample.
 const starts = () => [
-  ["month", "A Month of Dereth", "The game as it was that month. Change its creatures, items and quests."],
+  ["month", "A Month of Dereth", "The game as it was that month. Change its creatures, items, quests, land and dungeons."],
   ...(ui.snap.new_dereth ? [["newdereth", "New Dereth", "All of it. Change its land and dungeons too."]] : []),
   ["empty", "Empty World", "The game's own land, with only what you put there."],
   ["sample", "Sample World", "May 2014 with nine new pieces of armor, to see how your own are made."],

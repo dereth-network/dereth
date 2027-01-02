@@ -3662,3 +3662,179 @@ fn a_building_an_import_takes_away_drops_from_the_players_own_files() {
     );
     compile::build(&world, &dats, None, false).unwrap();
 }
+
+/// What a world that starts from an early month is offered and takes, over the files of launch and
+/// of 2003, as the captures have them (`DERETH_TEST_DAT_CAPTURES_DIR`).
+mod months {
+    use std::path::{Path, PathBuf};
+
+    use dereth_dat::testing::{dat_captures_or_fail, ScratchDir};
+    use dereth_dat::{decompose, DatFile, ModernDat};
+    use dereth_primitives::DataId;
+    use lyceum_foundry::buildings::Catalog;
+    use lyceum_foundry::dats::DatSet;
+    use lyceum_foundry::edit::Session;
+    use lyceum_foundry::repo_world::begun_world;
+    use lyceum_foundry::source::Furnished;
+
+    use crate::pretod::{dir as base, files as base_files, ERA};
+
+    /// The cottage most often placed: of the time there were houses.
+    const COTTAGE: DataId = DataId(0x0100_2228);
+    /// Open ground west of Holtburg.
+    const FIELD: u16 = 0xA8B4;
+
+    /// The first capture of `from` or later that has both of its files.
+    fn capture(from: &str) -> [PathBuf; 2] {
+        let all = dat_captures_or_fail();
+        let of = |day: &str, file: &str| {
+            let mut all = all.iter();
+            all.find(|(d, f, _)| d == day && f == file)
+                .map(|(_, _, path)| path.clone())
+        };
+        let days = all
+            .iter()
+            .map(|(day, _, _)| day)
+            .filter(|d| d.as_str() >= from);
+        days.filter_map(|d| Some([of(d, "portal.dat")?, of(d, "cell.dat")?]))
+            .next()
+            .unwrap_or_else(|| panic!("no capture of {from} or later has both files"))
+    }
+
+    /// The overlay that makes the February 2005 files those of `capture`, in `to`.
+    fn overlay(capture: &[PathBuf; 2], to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        let base = base_files();
+        let both = [
+            (ModernDat::Portal, &base.portal),
+            (ModernDat::Cell, &base.cell),
+        ];
+        for ((target, base), file) in both.into_iter().zip(capture) {
+            let month = DatFile::open(file).unwrap();
+            let diff = decompose::diff(base, &month).unwrap();
+            let path = to.join(dereth_dat::overlay::container_name(target));
+            let (cell, how) = (target == ModernDat::Cell, decompose::Iterations::Revision);
+            let name = target.file_name();
+            decompose::write(base, &month, &diff, &path, name, "a month", cell, how).unwrap();
+        }
+    }
+
+    /// A world that starts from a month whose files are those of the capture of `from`, and what its
+    /// files and the overlay over them are.
+    fn world(tag: &str, from: &str) -> (ScratchDir, Session, DatSet) {
+        let dir = ScratchDir::new(tag).unwrap();
+        let put = |path: &str, text: &str| {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        put(
+            "other/world.toml",
+            "key = \"other\"\npacks = [\"base\"]\nlineage = [\"2000-01-month\"]\n[base]\ndate = \"1999-11-02\"\n",
+        );
+        put("other/base/pack.toml", "name = \"base\"\nversion = \"1\"\n");
+        put(
+            "other/patches/2000-01-month/patch.toml",
+            "id = \"2000-01-month\"\ntitle = \"Month\"\ndate = \"2000-01-19\"\nafter = \"\"\npacks = []\n",
+        );
+        put(
+            "mine/patches/2000-02-one/patch.toml",
+            "id = \"2000-02-one\"\ntitle = \"One\"\ndate = \"2000-02-01\"\nafter = \"2000-01-month\"\npacks = []\n",
+        );
+        let file = put(
+            "mine/world.toml",
+            "format_version = 1\nkey = \"mine\"\ngame = \"ac1\"\nlineage = [\"2000-02-one\"]\n[from]\nkey = \"other\"\nmonth = \"2000-01-month\"\nworld = \"../other/world.toml\"\n",
+        );
+        let month = dir.path().join("month");
+        overlay(&capture(from), &month);
+        let begun = begun_world(&file, (ERA, Some(&month)), &dir.path().join("out")).unwrap();
+        let s = Session::open_begun(begun.unwrap(), &base(), None).unwrap();
+        let files = s.base().with_imports(&[month]).unwrap();
+        (dir, s, files)
+    }
+
+    fn drop_on_the_field(s: &Session, model: DataId) -> Result<lyceum_foundry::edit::Op, String> {
+        let dropped = s.drop_building(model, 0, &Furnished::Template, FIELD, 84.0, 84.0, 0.0);
+        dropped.map(|(op, _)| op).map_err(|e| e.to_string())
+    }
+
+    /// At launch there are no houses: a cottage is neither offered nor taken, also where the player's
+    /// own files have it, and a building of which the month lacks only a part is not taken either.
+    /// Every building the month has can be dropped.
+    #[test]
+    fn a_world_from_launch_is_offered_no_cottage_and_takes_none() {
+        let (_dir, mut s, month) = world("month-launch", "1999-10-09");
+        assert!(base_files().has_portal(COTTAGE) && !s.has_record(COTTAGE));
+        let offered = Catalog::read(&month, None, &|_| None);
+        assert!(offered.len() > 50, "{} buildings", offered.len());
+        assert!(offered.get(COTTAGE).is_none());
+        let lacking: Vec<DataId> = (offered.gallery().into_iter())
+            .map(|e| e.model)
+            .filter(|m| !s.has_record(*m))
+            .collect();
+        assert!(lacking.is_empty(), "{lacking:?}");
+
+        // What a script may ask for: a building of the player's own files.
+        let none = "this month has no model 0x01002228";
+        let all = Catalog::default().with_files(Catalog::read(base_files(), None, &|_| None));
+        s.learn_buildings(all.clone());
+        assert_eq!(drop_on_the_field(&s, COTTAGE).unwrap_err(), none);
+        let theirs = all.gallery().into_iter().filter(|e| e.from_files);
+        let parted: Vec<DataId> = theirs
+            .map(|e| e.model)
+            .filter(|m| s.has_record(*m))
+            .collect();
+        let mut refused = 0;
+        for model in &parted {
+            let Ok(op) = drop_on_the_field(&s, *model) else {
+                continue;
+            };
+            if let Err(e) = s.apply(&op) {
+                let why = e.to_string();
+                refused += usize::from(why.ends_with(", which is part of it"));
+                assert!(
+                    s.statics(FIELD).is_none_or(|i| i.buildings.is_empty()),
+                    "{why}"
+                );
+            } else {
+                s.undo().unwrap();
+            }
+        }
+        assert!(refused > 0, "of {} buildings", parted.len());
+
+        s.learn_buildings(offered);
+        let (mut taken, mut wrong) = (0, Vec::new());
+        for e in s
+            .buildings()
+            .unwrap()
+            .gallery()
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>()
+        {
+            let Ok(op) = drop_on_the_field(&s, e.model) else {
+                continue;
+            };
+            match s.apply(&op) {
+                Ok(_) => {
+                    taken += 1;
+                    s.undo().unwrap();
+                }
+                Err(why) => wrong.push(format!("{}: {why}", e.model)),
+            }
+        }
+        assert!(wrong.is_empty() && taken > 50, "{taken} taken, {wrong:?}");
+    }
+
+    /// In 2003 there are houses: the cottage is offered, and taken.
+    #[test]
+    fn a_world_from_2003_is_offered_a_cottage_and_takes_it() {
+        let (_dir, mut s, month) = world("month-2003", "2003-06");
+        s.learn_buildings(Catalog::read(&month, None, &|_| None));
+        assert!(s.has_record(COTTAGE) && s.buildings().unwrap().get(COTTAGE).is_some());
+        let op = drop_on_the_field(&s, COTTAGE).unwrap();
+        s.apply(&op).unwrap();
+        assert_eq!(s.statics(FIELD).unwrap().buildings[0].id, COTTAGE);
+    }
+}

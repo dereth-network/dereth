@@ -158,14 +158,19 @@ impl<D: Dialect> Lock<D> {
         out
     }
 
-    /// Write the lockfile at `path` in `store` when its text differs from what is there, and
-    /// there is a lockfile already or an id to keep. Answers whether it was written.
+    /// Write the lockfile at `path` in `store` when it says something else than what is there, and
+    /// there is a lockfile already or an id to keep: which program numbered it is no reason.
+    /// Answers whether it was written.
     ///
     /// # Errors
     /// A lockfile that will not write.
     pub fn save(&self, store: &dyn SourceStore, path: &Path) -> Result<bool, Error> {
         let text = self.render();
-        if store.read_to_string(path).ok().as_deref() == Some(text.as_str())
+        let says = |text: &str| {
+            let lines = text.lines().filter(|l| !l.starts_with('#'));
+            lines.map(str::to_owned).collect::<Vec<_>>()
+        };
+        if (store.read_to_string(path)).is_ok_and(|there| says(&there) == says(&text))
             || !(store.is_file(path) || !self.is_empty())
         {
             return Ok(false);

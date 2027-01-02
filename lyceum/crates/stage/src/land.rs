@@ -144,14 +144,7 @@ impl Default for Land {
 impl Land {
     /// The whole land of `files`, read on this thread's pool.
     pub fn read(files: &dyn Files, region: &Region, colors: &Colors) -> Self {
-        let grid = region.land_defs.land_grid();
-        let steps = grid.vertices_per_cell;
-        let form = if (2..=FINEST).contains(&steps) {
-            let road = grid.road_width;
-            Form { steps, road }
-        } else {
-            Form::default()
-        };
+        let (form, steps) = form(region);
         let mut words = vec![0; BLOCKS * BLOCKS * form.words()];
         words
             .par_chunks_mut(form.words())
@@ -168,6 +161,22 @@ impl Land {
             heights: height_table(region),
             grounds: grounds(files, region, colors),
         }
+    }
+
+    /// The land of the landblocks `blocks` of `files` alone, without its colors; nothing for files
+    /// that describe no land.
+    fn some(files: &dyn Files, blocks: &[u16]) -> Option<Self> {
+        let region = region(files)?;
+        let (form, steps) = form(&region);
+        let mut out = Self {
+            form,
+            steps,
+            words: vec![0; BLOCKS * BLOCKS * form.words()],
+            heights: height_table(&region),
+            grounds: [NO_GROUND; GROUNDS + 1],
+        };
+        out.read_again(files, blocks);
+        Some(out)
     }
 
     /// Read `blocks` of `files` in place of what they were.
@@ -366,6 +375,39 @@ fn drawn<const N: usize, T: Copy + Default + Send>(
             .enumerate()
             .for_each(|(y, row)| average(&half[2 * y * side..], row, side));
         (half, side) = (next, side / 2);
+    }
+}
+
+/// How the land `region` describes is laid out, and into how many steps its files cut a cell's side.
+fn form(region: &Region) -> (Form, usize) {
+    let grid = region.land_defs.land_grid();
+    let steps = grid.vertices_per_cell;
+    let form = if (2..=FINEST).contains(&steps) {
+        let road = grid.road_width;
+        Form { steps, road }
+    } else {
+        Form::default()
+    };
+    (form, steps)
+}
+
+/// How high the ground of some landblocks is, without a view of them.
+#[derive(Clone, Debug)]
+pub struct Heights(Land);
+
+impl Heights {
+    /// Those of the landblocks `blocks` in `files`; nothing for files that describe no land. It
+    /// reads each of them.
+    #[must_use]
+    pub fn of(files: &dyn Files, blocks: &[u16]) -> Option<Self> {
+        Land::some(files, blocks).map(Self)
+    }
+
+    /// How high the ground is at `(x, y)` of the landblock `block`, in its own meters; nothing where
+    /// none was read.
+    #[must_use]
+    pub fn at(&self, block: u16, x: f32, y: f32) -> Option<f32> {
+        self.0.has(block).then(|| self.0.ground(block, x, y).0)
     }
 }
 

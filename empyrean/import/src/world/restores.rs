@@ -235,26 +235,28 @@ pub(super) fn said(mut built: Restored, more: Vec<String>) -> Restored {
     built
 }
 
-/// The portal file of the month of `layer` as its `restore` makes it from `dats` and the captures in
-/// `captures`, built in the folder `scratch`. Nothing the world brings is in it.
+/// The portal file of the month of `layer`, and its cell file where `land`, as its `restore` makes
+/// them from `dats` and the captures in `captures`, built in the folder `scratch`. Nothing the world
+/// brings is in them.
 ///
 /// # Errors
 /// A file it is made from that isn't there, and a restore that is wrong.
-pub(super) fn portal(
+pub(super) fn files(
     layer: &str,
     restore: &Restore,
     dats: &Dats,
     captures: Option<&Path>,
     scratch: &Scratch,
-) -> Result<DatFile, String> {
-    let base = restore
-        .files
-        .get("portal")
-        .and_then(|p| dats.path("portal", p.base))
-        .ok_or_else(|| format!("{layer}: its portal file isn't among the data files given"))?;
+    land: bool,
+) -> Result<[Option<DatFile>; 2], String> {
+    let wanted = [
+        (ModernDat::Portal, "portal", true),
+        (ModernDat::Cell, "cell", land),
+    ];
     // The others aren't needed for it, nor what they are made from.
     let mut restore = restore.clone();
-    restore.files.retain(|name, _| name == "portal");
+    (restore.files).retain(|name, _| wanted.iter().any(|(_, n, get)| *get && n == name));
+    let bases = restore.files.clone();
     let built = build(
         &[(layer.to_owned(), restore)],
         &Catalogue::built_in(),
@@ -270,15 +272,23 @@ pub(super) fn portal(
         }
         None => return Err(format!("{layer}: its data files can't be built")),
     };
-    let file = DatFile::open(base).map_err(|e| format!("{}: {e}", base.display()))?;
-    let over = OverlayDir::new(&dir)
-        .map_err(|e| e.to_string())?
-        .layer_over(ModernDat::Portal, &file, None)
-        .map_err(|e| e.to_string())?;
-    Ok(match over {
-        Some(l) => file.layered(std::sync::Arc::new(l)),
-        None => file,
-    })
+    let dir = OverlayDir::new(&dir).map_err(|e| e.to_string())?;
+    let open = |(which, name, get): (ModernDat, &str, bool)| -> Result<_, String> {
+        if !get {
+            return Ok(None);
+        }
+        let base = (bases.get(name))
+            .and_then(|f| dats.path(name, f.base))
+            .ok_or_else(|| format!("{layer}: its {name} file isn't among the data files given"))?;
+        let file = DatFile::open(base).map_err(|e| format!("{}: {e}", base.display()))?;
+        let over = dir.layer_over(which, &file, None);
+        Ok(Some(match over.map_err(|e| e.to_string())? {
+            Some(l) => file.layered(std::sync::Arc::new(l)),
+            None => file,
+        }))
+    };
+    let [portal, cell] = wanted.map(open);
+    Ok([portal?, cell?])
 }
 
 /// Build `restore` into the overlay folder `dir`, of the world `key`.

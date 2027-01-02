@@ -1,7 +1,7 @@
 //! The data files of a month: a base pair, and over it which version the month had of every record
 //! it had otherwise, or that it hadn't.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -10,10 +10,10 @@ use dereth_assets::creation_rows::CREATION_TABLE;
 use dereth_assets::tables::{CharGen, StarterArea};
 use dereth_assets::{Decode as _, LandblockInfo};
 use dereth_dat::decompose::WorldRecords as _;
-use dereth_dat::folder::MemoryFile;
+use dereth_dat::folder::{MemoryFile, MemoryFolder};
 use dereth_dat::overlay::{
-    encode_tombstones, fingerprint, is_reserved, ContainerManifest, Layer, Tombstone, MANIFEST,
-    TOMBSTONES,
+    encode_tombstones, fingerprint, is_reserved, ContainerManifest, Layer, OverlayWriter,
+    Tombstone, MANIFEST, TOMBSTONES,
 };
 use dereth_dat::{DatError, DatFile, DatWriter, RetailDatStore};
 use dereth_pack::error::Error;
@@ -171,14 +171,14 @@ impl Month {
         records.insert(id.raw(), bytes.into());
         self.with(Arc::new(Brought {
             records,
+            cell: self.brought.cell.clone(),
             ..Brought::default()
         }))
     }
 
     /// The world's own record `id` of `file`.
     fn own(&self, file: File, id: DataId) -> Option<&Arc<[u8]>> {
-        let own = (file == File::Portal).then_some(&self.brought.records)?;
-        own.get(&id.raw())
+        self.brought.of_file(file)?.get(&id.raw())
     }
 
     /// The record `id` of `file`; nothing when the month hadn't it, or it doesn't read.
@@ -192,6 +192,11 @@ impl Month {
             None if is_reserved(id) => None,
             None => self.files[file as usize].as_ref()?.read(id).ok(),
         }
+    }
+
+    /// The record `id` of `file` as the month's pair has it, whatever the month had.
+    pub(crate) fn of_the_pair(&self, file: File, id: DataId) -> Option<Vec<u8>> {
+        self.files[file as usize].as_ref()?.read(id).ok()
     }
 
     /// Whether the month had the record `id` of `file`.
@@ -224,8 +229,7 @@ impl Month {
     /// The same, with how many bytes each has: what tells records of one sort from each other
     /// before any is read.
     pub fn sizes(&self, file: File) -> impl Iterator<Item = (DataId, u32)> + '_ {
-        let own = (file == File::Portal).then_some(&self.brought.records);
-        let own = own.into_iter().flatten();
+        let own = self.brought.of_file(file).into_iter().flatten();
         // LINT-OK: a record is far smaller than 4 GB.
         #[allow(clippy::cast_possible_truncation)]
         let mut own = own.map(|(id, b)| (DataId(*id), b.len() as u32)).peekable();
@@ -300,14 +304,15 @@ impl Month {
             }
         });
         // What the world brings to either is read: no list says it.
-        let own = [self, other].map(|m| m.brought.records.keys().map(|id| DataId(*id)));
-        let own: BTreeSet<DataId> = own.into_iter().flatten().collect();
-        let portal = if own.is_empty() {
-            portal
-        } else {
-            let mut all: BTreeSet<DataId> = portal.into_iter().collect();
+        let with_own = |file: File, all: Vec<DataId>| {
+            let own = [self, other].map(|m| m.brought.of_file(file).into_iter().flatten());
+            let own: BTreeSet<DataId> = own.into_iter().flatten().map(|o| DataId(*o.0)).collect();
+            if own.is_empty() {
+                return all;
+            }
+            let mut all: BTreeSet<DataId> = all.into_iter().collect();
             for id in own {
-                if self.read(File::Portal, id) == other.read(File::Portal, id) {
+                if self.read(file, id) == other.read(file, id) {
                     all.remove(&id);
                 } else {
                     all.insert(id);
@@ -315,6 +320,7 @@ impl Month {
             }
             all.into_iter().collect()
         };
+        let (portal, cell) = (with_own(File::Portal, portal), with_own(File::Cell, cell));
         Some(Differ {
             portal,
             cell,
@@ -323,7 +329,7 @@ impl Month {
     }
 
     /// The month's models, pictures and tables as the client's own code reads data files, with the
-    /// pair's land and words. What the month had otherwise is read for it at once and kept in
+    /// pair's land and words: what the world changes of the land isn't in it. What the month had otherwise is read for it at once and kept in
     /// memory, some megabytes: it takes a moment, so it is for a thread that nobody waits for.
     ///
     /// # Errors
@@ -386,6 +392,52 @@ impl Month {
         let file = DatFile::from_storage(path, Box::new(kept)).map_err(words)?;
         let layer = Layer::over(base, file, None).map_err(|e| e.to_string())?;
         Ok(base.layered(Arc::new(layer)))
+    }
+
+    /// Whether the month had anything of `file` otherwise than its pair.
+    pub(crate) fn is_otherwise(&self, file: File) -> bool {
+        !self.others[file as usize].0.is_empty()
+    }
+
+    /// What the month had otherwise in `file` than its pair, as the bytes of an overlay over that
+    /// file that says it is of the world `key`, with the records `also` and without what else the
+    /// world brings.
+    ///
+    /// # Errors
+    /// A record that doesn't read, in words.
+    pub(crate) fn overlay(
+        &self,
+        file: File,
+        key: &str,
+        also: &BTreeMap<u32, Arc<[u8]>>,
+    ) -> Result<Vec<u8>, String> {
+        let base = self.pair.file(file)?.base();
+        let called = base.path().file_name().unwrap_or_default();
+        let (called, name) = (called.to_string_lossy(), "overlay.dat");
+        // In memory first: a file is written in very many small pieces.
+        let folder = MemoryFolder::new(Path::new("a month"));
+        let w = OverlayWriter::open_or_create_in(&folder, name, &base, &called, key, 0);
+        let mut w = w.map_err(|e| e.to_string())?;
+        for (id, spot) in &self.others[file as usize].0 {
+            let id = DataId(*id);
+            let words = |e: DatError| format!("{id}: {e}");
+            let Some(spot) = spot else {
+                w.tombstone(id, 0, 0).map_err(words)?;
+                continue;
+            };
+            let records = self.records.as_ref().ok_or("a record is missing")?;
+            let bytes = records.read(*spot).map_err(|e| format!("{id}: {e}"))?;
+            w.put(id, &bytes, 1, 0, 0).map_err(words)?;
+        }
+        for (id, bytes) in also {
+            let id = DataId(*id);
+            let put = w.put(id, bytes, 1, 0, 0);
+            put.map_err(|e| format!("{id}: {e}"))?;
+        }
+        w.flush(0).map_err(|e| e.to_string())?;
+        drop(w);
+        let file = folder.file(name).ok_or("the overlay is missing")?;
+        Ok(file.bytes())
     }
 
     /// Where the files have characters start: each area by its name, with its spots.

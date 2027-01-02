@@ -26,10 +26,9 @@
 
 use dereth_assets::region::{parts_mask_at, ROADS_ACROSS_CELLS};
 use dereth_assets::world::{CellLandblock, DenseLand, MAX_DENSE_STEPS};
-use dereth_landscape::WorldGrid;
 use dereth_primitives::land_grid::{on_road, LandGrid};
 
-use crate::compile::Field;
+pub use dereth_land_edits::grid::{set, vertex, world_grid, GROUND_BITS, GROUND_MAX};
 
 /// The road half-width of a world with `steps` vertex steps a land cell: the files' 5 meters, but
 /// never more than half a step, so a road vertex's road stays within the squares around it.
@@ -45,35 +44,6 @@ pub fn road_width(steps: usize) -> f32 {
 pub fn grid_of_steps(steps: usize) -> LandGrid {
     LandGrid::with_steps(steps, road_width(steps))
 }
-
-/// The world grid of land grid `land`: 255 landblocks a side, as every world has.
-#[must_use]
-pub const fn world_grid(land: LandGrid) -> WorldGrid {
-    WorldGrid {
-        land,
-        ..WorldGrid::DEFAULT
-    }
-}
-
-/// Vertex `(x, y)` of landblock `lb`'s grid: its height index and its terrain word, or `None` off
-/// the block.
-#[must_use]
-pub fn vertex(lb: &CellLandblock, x: usize, y: usize) -> Option<(u8, u16)> {
-    let side = 8 * lb.vertex_steps() + 1;
-    if x >= side || y >= side {
-        return None;
-    }
-    let i = x * side + y;
-    Some((*lb.grid_height().get(i)?, *lb.grid_terrain().get(i)?))
-}
-
-/// A terrain word's ground: its type (bits 2-6) and its variant (bits 7-10, which a retail land
-/// leaves clear). A terrain value is the two together, the type plus 32 times the variant, so
-/// setting a type alone clears the variant.
-pub const GROUND_BITS: u16 = 0x07FC;
-
-/// The highest terrain value: type 31, variant 15.
-pub const GROUND_MAX: u16 = 0x1FF;
 
 /// A terrain value's type, without its variant.
 #[must_use]
@@ -175,34 +145,6 @@ pub fn grounds<T: Copy>(
 pub fn fine(lb: &CellLandblock, x: usize, y: usize) -> Option<u8> {
     let d = lb.dense.as_ref()?;
     d.fine.get(x * d.side() + y).copied()
-}
-
-/// Set one field of vertex `(x, y)` of landblock `lb`'s grid. A height set on a finer grid stands
-/// at its table entry: the vertex's fine height is cleared. A vertex at a land cell corner is set
-/// in the corner arrays too, which the readers that work per land cell read.
-pub fn set(lb: &mut CellLandblock, x: usize, y: usize, field: Field, value: u16) {
-    let steps = lb.vertex_steps();
-    let side = 8 * steps + 1;
-    if x >= side || y >= side {
-        return;
-    }
-    let apply = |height: &mut u8, word: &mut u16| match field {
-        Field::Height => *height = u8::try_from(value).unwrap_or(u8::MAX),
-        Field::Road => *word = (*word & !0x0003) | (value & 0x3),
-        Field::Terrain => *word = (*word & !GROUND_BITS) | ((value & GROUND_MAX) << 2),
-        Field::Scene => *word = (*word & !0xF800) | ((value & 0x1F) << 11),
-    };
-    if let Some(d) = lb.dense.as_mut() {
-        let i = x * side + y;
-        apply(&mut d.height[i], &mut d.terrain[i]);
-        if field == Field::Height {
-            d.fine[i] = 0;
-        }
-    }
-    if x.is_multiple_of(steps) && y.is_multiple_of(steps) {
-        let i = (x / steps) * 9 + y / steps;
-        apply(&mut lb.height[i], &mut lb.terrain[i]);
-    }
 }
 
 /// Landblock `lb` (of the files, at one vertex a land cell corner) on a grid of `steps` vertex
@@ -347,6 +289,7 @@ pub fn refined_region(bytes: &[u8], steps: usize) -> Option<Vec<u8>> {
 mod tests {
     //! Behaviour: none (tooling: a world's land refined onto a finer grid)
     use super::*;
+    use crate::compile::Field;
 
     fn block() -> CellLandblock {
         let mut lb = CellLandblock {

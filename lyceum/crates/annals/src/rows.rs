@@ -75,8 +75,9 @@ fn keys<'a>(schema: &'a Schema, kind: &str) -> &'a [String] {
 }
 
 /// The row a layer writes for the world at it to hold `wanted`, over `below` (the item in the
-/// world below; `None`, an item new in the layer): the item's key, the fields that differ, and in
-/// `remove_fields` those below that `wanted` lacks. `None` when it would change nothing.
+/// world below; `None`, an item new in the layer): the item's key, the cell it stands in
+/// ([`Kind::cell`](crate::schema::Kind::cell)), the fields that differ, and in `remove_fields` those
+/// below that `wanted` lacks. `None` when it would change nothing.
 #[must_use]
 pub fn delta(
     schema: &Schema,
@@ -100,9 +101,10 @@ pub fn delta(
     if set.is_empty() && unset.is_empty() && below.is_some() {
         return None;
     }
-    for k in keys {
+    let cell = schema.named(kind).and_then(|k| k.cell());
+    for k in keys.iter().map(String::as_str).chain(cell) {
         if let Some(v) = want.get(k) {
-            set.insert(k.clone(), v.clone());
+            set.insert(k.to_owned(), v.clone());
         }
     }
     // The key first, as a row is written.

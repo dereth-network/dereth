@@ -1,5 +1,7 @@
 //! Behaviour: none (tooling: source version checks and explicit upgrades over temporary worlds)
 
+use std::collections::BTreeSet;
+
 use crate::common::Fixture;
 use lyceum_foundry::{format, source, world::World};
 
@@ -144,4 +146,26 @@ game='another'
         .unwrap_err()
         .to_string();
     assert!(e.contains("this pack is for \"another\""), "{e}");
+}
+
+#[test]
+fn the_world_builder_and_a_hosted_month_know_the_same_kinds_of_rows_in_a_records_file() {
+    let f = Fixture::new("format-kinds");
+    f.write("pack/pack.toml", "name = \"pack\"\nversion = \"1\"\n");
+    // Who reads a row of a kind there is none of says which kinds there are.
+    f.write("pack/records/all.toml", "[[no-such-kind]]\n");
+    let pack = f.path().join("pack");
+    let built = source::read_pack(&pack).unwrap_err().to_string();
+    let files = dereth_artwork::own::PackFiles::read(&pack).unwrap();
+    let hosted = files.records("pack").unwrap_err().to_string();
+    let kinds = |said: &str| -> BTreeSet<String> {
+        let (_, all) = said.split_once("expected one of ").expect(said);
+        let names = all.split('`').skip(1).step_by(2);
+        names.map(str::to_owned).collect()
+    };
+    let (built, hosted) = (kinds(&built), kinds(&hosted));
+    assert_eq!(built, hosted);
+    for kind in dereth_assets::table_rows::SERVED {
+        assert!(built.contains(kind), "{kind} is a server's, and not here");
+    }
 }

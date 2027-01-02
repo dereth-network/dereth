@@ -8,8 +8,9 @@ use std::sync::Arc;
 
 use egui::Ui;
 use lyceum_annals::tell::{called, number};
-use lyceum_annals::{Fault, Read};
+use lyceum_annals::{Fault, ItemId, Read};
 use lyceum_widgets::list::{Entry, List, ListState};
+use lyceum_widgets::menu;
 use lyceum_widgets::theme::{self, Look, Mark, PAD};
 use lyceum_widgets::tick::tick;
 use rayon::prelude::*;
@@ -20,16 +21,22 @@ use crate::art::Sort;
 use crate::bring::Flaw;
 use crate::doer::Picture;
 use crate::draw;
+use crate::hangs::Hang;
 use crate::job::Slot;
 use crate::panel::{Now, Wish};
+use crate::verbs::{self, PUT_ON_GROUND};
 
 /// The kind that is no fault of a thing's.
 const ARTWORK: &str = "artwork";
 
+/// The kind of what an update of the world's own changed the ground under.
+const GROUND: &str = "ground";
+
 /// The kinds of wrong in the order they are shown, by [`lyceum_annals::faults::Wrong::word`]: the
 /// surest first.
-const KINDS: [(&str, &str); 9] = [
+const KINDS: [(&str, &str); 10] = [
     (ARTWORK, "Artwork"),
+    (GROUND, "Above or below ground"),
     ("missing", "Missing reference"),
     ("no-model", "No model"),
     ("unfinished", "Unfinished"),
@@ -40,8 +47,9 @@ const KINDS: [(&str, &str); 9] = [
     ("ungiven", "Unused"),
 ];
 
-/// What a list is of: the month, the picture, and what is wrong with the artwork.
-type Key = (usize, u64, Option<Arc<Vec<Flaw>>>);
+/// What a list is of: the month, the picture, what is wrong with the artwork, and what doesn't stand
+/// on the ground any more.
+type Key = (usize, u64, Option<Arc<Vec<Flaw>>>, Option<Arc<Vec<Hang>>>);
 
 /// The page of them.
 #[derive(Debug, Default)]
@@ -67,6 +75,8 @@ pub(crate) struct Wrongs {
 enum Of {
     Thing(Fault),
     Artwork(Option<Looked>),
+    /// A placement the ground was changed under.
+    Ground(ItemId),
 }
 
 /// Something wrong in the month.
@@ -86,6 +96,11 @@ impl Wrongs {
         self.of = None;
     }
 
+    /// Shows nothing but what doesn't stand on the ground any more.
+    pub fn off_the_ground(&mut self) {
+        self.kind = KINDS.iter().position(|k| k.0 == GROUND);
+    }
+
     pub fn show(&mut self, ui: &mut Ui, now: &Now<'_>) {
         let picture = now.picture;
         let of = *self.of.get_or_insert(picture.revision);
@@ -99,13 +114,17 @@ impl Wrongs {
         }
         if let (true, Some(all)) = (same && self.all.has(&of), self.all.get()) {
             let (picture, all, at) = (Arc::clone(picture), Arc::clone(all), now.at);
-            let artwork = now.files.wrong(now);
-            self.here
-                .want(now.jobs, &(at, of, artwork.clone()), move || {
+            let (artwork, hangs) = (now.files.wrong(now), now.hangs.get(now));
+            self.here.want(
+                now.jobs,
+                &(at, of, artwork.clone(), hangs.clone()),
+                move || {
                     let mut out = artwork.map_or_else(Vec::new, |a| of_artwork(&picture, &a));
+                    out.extend(hangs.iter().flat_map(|h| off_the_ground(&picture, h, at)));
                     out.extend(rows(&picture, &all, at));
                     out
-                });
+                },
+            );
         }
         let look = Look::of(ui);
         let (head, rest) = draw::cut(ui.max_rect(), 106.0);
@@ -188,16 +207,49 @@ impl Wrongs {
         // One kind of them can be mended together: as a list, whose rules are for all of it.
         let things = || {
             let all = self.shown.iter().map(|i| &rows[*i]);
-            all.filter(|r| matches!(r.of, Of::Thing(_)))
+            all.filter(|r| matches!(r.of, Of::Thing(_) | Of::Ground(_)))
         };
-        if things().count() > 1 {
-            let r = draw::link(&mut top, "Show in List");
-            let r = r.on_hover_text("Compare them, or edit many at once");
-            if r.clicked() {
-                let title = self.kind.map_or("Possible Problems", |k| KINDS[k].1);
-                now.wish(Wish::Beside(Page::of(among(now, title, things()))));
+        let off: Vec<ItemId> = self
+            .shown
+            .iter()
+            .filter_map(|i| rows[*i].ground())
+            .collect();
+        top.horizontal(|ui| {
+            if things().count() > 1 {
+                let r = draw::link(ui, "Show in List");
+                let r = r.on_hover_text("Compare them, or edit many at once");
+                if r.clicked() {
+                    let title = self.kind.map_or("Possible Problems", |k| KINDS[k].1);
+                    now.wish(Wish::Beside(Page::of(among(now, title, things()))));
+                }
             }
-        }
+            if !off.is_empty() {
+                let words = match off.len() {
+                    1 => "1 placement is above or below the changed ground".to_owned(),
+                    n => format!(
+                        "{} placements are above or below the changed ground",
+                        number(n)
+                    ),
+                };
+                draw::weak(ui, words);
+                let (words, hint) = match off.len() {
+                    1 => (
+                        PUT_ON_GROUND,
+                        "Moves it up or down to where the ground is now",
+                    ),
+                    _ => (
+                        "Put All on the Ground",
+                        "Moves them up or down to where the ground is now. To choose some, use \
+                         Show in List or the map.",
+                    ),
+                };
+                if draw::link(ui, words).on_hover_text(hint).clicked() {
+                    now.hangs.put(now, &off);
+                    // What is mended goes from the list.
+                    self.of = None;
+                }
+            }
+        });
         let mut below = draw::area(ui, rest);
         let answer = List::new("wrong", self.shown.len())
             .two_lines()
@@ -217,11 +269,30 @@ impl Wrongs {
         let pressed = answer.response.clicked() || answer.opened.is_some();
         match self.shown.get(self.list.cursor()).map(|i| &rows[*i].of) {
             Some(Of::Thing(fault)) if went || pressed => now.wish(Wish::Choose(fault.item)),
+            Some(Of::Ground(item)) if went || pressed => now.wish(Wish::Choose(*item)),
             // That is a page, which only a press opens.
             Some(Of::Artwork(Some(look))) if pressed => {
                 now.wish(Wish::Beside(Page::Look(look.clone())));
             }
             _ => {}
+        }
+        let on = match self.shown.get(self.list.cursor()).map(|i| &rows[*i].of) {
+            Some(Of::Thing(fault)) => Some(fault.item),
+            Some(Of::Ground(item)) => Some(*item),
+            _ => None,
+        };
+        if let Some(item) = on {
+            menu::on(&answer.response, |ui| verbs::menu(ui, now, &[item]));
+        }
+    }
+}
+
+impl Row {
+    /// The placement it is about, when the ground was changed under that.
+    const fn ground(&self) -> Option<ItemId> {
+        match self.of {
+            Of::Ground(item) => Some(item),
+            _ => None,
         }
     }
 }
@@ -232,13 +303,18 @@ fn among<'a>(now: &Now<'_>, title: &str, rows: impl Iterator<Item = &'a Row>) ->
     let (mut items, mut fields) = (Vec::new(), BTreeSet::new());
     let mut had = BTreeSet::new();
     for r in rows {
-        let Of::Thing(fault) = &r.of else {
-            continue;
+        let (item, field) = match &r.of {
+            Of::Thing(fault) => (fault.item, fault.field.map(|f| view.name(f))),
+            Of::Ground(item) => {
+                let stands = view.annals.schema.stands(view.kind_of(*item));
+                (*item, stands.map(|s| s[1]))
+            }
+            Of::Artwork(_) => continue,
         };
-        if had.insert(fault.item) {
-            items.push(fault.item);
+        if had.insert(item) {
+            items.push(item);
         }
-        fields.extend(fault.field.map(|f| view.name(f).to_owned()));
+        fields.extend(field.map(str::to_owned));
     }
     Among {
         title: title.to_owned(),
@@ -272,6 +348,29 @@ fn of_artwork(picture: &Picture, all: &[Flaw]) -> Vec<Row> {
     all.iter().map(row).collect()
 }
 
+/// What `all` say doesn't stand on the ground any more in the month at `at`, the farthest off first.
+fn off_the_ground(picture: &Picture, all: &[Hang], at: usize) -> Vec<Row> {
+    let view = picture.view();
+    let kind = KINDS.iter().position(|k| k.0 == GROUND).unwrap_or(0);
+    let mut all: Vec<&Hang> = all.iter().collect();
+    all.sort_by(|a, b| b.by.abs().total_cmp(&a.by.abs()));
+    let row = |h: &&Hang| {
+        let way = if h.by > 0.0 { "above" } else { "below" };
+        let by = match h.since == at {
+            true => "this update".to_owned(),
+            false => picture.world.months[h.since].name.clone(),
+        };
+        Row {
+            of: Of::Ground(h.item),
+            kind,
+            known: false,
+            title: called(&view, &picture.words, h.item, at),
+            said: format!("{:.1} m {way} the ground, changed by {by}", h.by.abs()),
+        }
+    };
+    all.iter().map(row).collect()
+}
+
 /// Those of `all` that are so in the month at `at`, the surest first, and of one kind those of one
 /// field and thing together.
 fn rows(picture: &Picture, all: &[Fault], at: usize) -> Vec<Row> {
@@ -295,7 +394,7 @@ fn rows(picture: &Picture, all: &[Fault], at: usize) -> Vec<Row> {
     out.sort_by(|a, b| {
         let field = |r: &Row| match &r.of {
             Of::Thing(fault) => fault.field,
-            Of::Artwork(_) => None,
+            Of::Artwork(_) | Of::Ground(_) => None,
         };
         let key = |r: &Row| (r.kind, field(r));
         (key(a).cmp(&key(b))).then_with(|| (&a.title, &a.said).cmp(&(&b.title, &b.said)))

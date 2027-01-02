@@ -15,9 +15,12 @@
 use std::path::{Path, PathBuf};
 
 use dereth_dat::ModernDat;
+use dereth_pack::lineage::Lineage;
+use dereth_pack::store::DiskStore;
+use lyceum_annals::new_pack;
 use sha2::{Digest, Sha256};
 
-use crate::repo::Repo;
+use crate::repo::{Repo, Repository};
 use crate::world::{EraId, World};
 
 /// The land overlay's files, each with the `[land]` key that pins it.
@@ -507,6 +510,159 @@ pub fn world_of(
         land_steps: None,
         starts_at: None,
     })
+}
+
+/// A world that begins at a month of another, as the world builder has it.
+#[derive(Clone, Debug)]
+pub struct Begun {
+    pub world: World,
+    /// The last of its packs, when it isn't in the world yet: its newest update has none.
+    pub new_pack: Option<NewPack>,
+    /// The update what is changed goes in: the newest, by its id.
+    pub update: String,
+}
+
+/// A pack an update of a world is to get, once something is to be kept in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewPack {
+    /// Its folder.
+    pub dir: PathBuf,
+    /// What its `pack.toml` says.
+    pub header: String,
+    /// The file of the update that lists its packs.
+    pub patch: PathBuf,
+}
+
+impl NewPack {
+    /// Puts the pack in its world, with nothing in it but what it says of itself, and answers the
+    /// files written. What another program put there meanwhile, the same pack, stays.
+    ///
+    /// # Errors
+    /// An update's file that doesn't read, or a file that can't be written.
+    pub fn write(&self) -> Result<Vec<PathBuf>, String> {
+        let failed = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+        let mut written = Vec::new();
+        let header = self.dir.join("pack.toml");
+        if !header.is_file() {
+            std::fs::create_dir_all(&self.dir).map_err(|e| failed(&self.dir, e))?;
+            std::fs::write(&header, &self.header).map_err(|e| failed(&header, e))?;
+            written.push(header);
+        }
+        let text = std::fs::read_to_string(&self.patch).map_err(|e| failed(&self.patch, e))?;
+        let mut doc: toml_edit::DocumentMut = text
+            .parse()
+            .map_err(|e| format!("{}: {e}", self.patch.display()))?;
+        new_pack::list(&mut doc, &self.patch, &named(&self.dir))?;
+        let now = doc.to_string();
+        if now != text {
+            std::fs::write(&self.patch, now).map_err(|e| failed(&self.patch, e))?;
+            written.push(self.patch.clone());
+        }
+        Ok(written)
+    }
+}
+
+/// The name of the folder `p`.
+fn named(p: &Path) -> String {
+    (p.file_name().unwrap_or_default().to_string_lossy()).into_owned()
+}
+
+/// The world builder's world of `world_toml`, a world that begins at a month of another
+/// ([`dereth_pack::begun`]): the packs of its own updates, in order, over the files of that month,
+/// its build going to `out`. `month` is the folder of an overlay that makes the files of the client
+/// of `era` those of the month; `None` where they are as they came. The months themselves bring no land and no
+/// records, only rows, so none of their packs is among the world's. `None` for a world that
+/// begins in no other.
+///
+/// Where the newest of its updates has no pack, the last of the world's is one it is to get
+/// ([`NewPack`]), called and described as Edit Content does it.
+///
+/// # Errors
+/// A world that doesn't read, one with no update of its own yet, or two packs of one name.
+pub fn begun_world(
+    world_toml: &Path,
+    (era, month): (EraId, Option<&Path>),
+    out: &Path,
+) -> Result<Option<Begun>, String> {
+    let lineage = Lineage::read_world_file::<Repository>(&DiskStore, world_toml)
+        .map_err(|e| e.to_string())?;
+    if lineage.begun.is_none() {
+        return Ok(None);
+    }
+    let table = |path: &Path| -> Result<toml::Table, String> {
+        let said = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+        let text = std::fs::read_to_string(path).map_err(|e| said(&e))?;
+        toml::from_str(&text).map_err(|e| said(&e))
+    };
+    let top = table(world_toml)?;
+    let home = world_toml.parent().unwrap_or(Path::new("."));
+    let own = || lineage.layers.iter().filter(|l| l.world == home);
+    let Some(newest) = own().next_back() else {
+        return Err(format!(
+            "{} has no update of its own yet",
+            world_toml.display()
+        ));
+    };
+    let mut world = World {
+        path: world_toml.to_path_buf(),
+        key: (top.get("key").and_then(toml::Value::as_str))
+            .unwrap_or_default()
+            .to_owned(),
+        era,
+        packs: Vec::new(),
+        imports: month.map(Path::to_path_buf).into_iter().collect(),
+        out: out.to_path_buf(),
+        ids: std::collections::BTreeMap::new(),
+        overrides: Vec::new(),
+        base: None,
+        lineage: Vec::new(),
+        land_steps: None,
+        starts_at: None,
+    };
+    let new_pack = newest.packs.is_empty().then(|| {
+        let taken = |n: &str| (lineage.layers.iter().flat_map(|l| &l.packs)).any(|p| named(p) == n);
+        let name = new_pack::name(&newest.id, "", &taken);
+        // The license is that of the world it all began with.
+        let base = lineage.layers.first().and_then(|l| l.packs.first());
+        let base = base.and_then(|p| table(&p.join("pack.toml")).ok());
+        let author = top.get("authors").and_then(toml::Value::as_array);
+        let author = author.and_then(|a| a.last()?.as_str());
+        let title = newest.patch.as_ref().map(|p| p.title.as_str());
+        let title = title.filter(|t| !t.is_empty()).unwrap_or(&newest.id);
+        NewPack {
+            header: new_pack::header(&name, &base.unwrap_or_default(), author, title).to_string(),
+            dir: newest.dir.join(dereth_pack::lineage::PACKS).join(name),
+            patch: newest.dir.join("patch.toml"),
+        }
+    });
+    for l in own() {
+        world.overrides.extend(l.overrides.iter().cloned());
+        let new = new_pack
+            .iter()
+            .map(|n| &n.dir)
+            .filter(|_| l.id == newest.id);
+        for p in l.packs.iter().chain(new) {
+            let before: Vec<String> = world.packs.iter().map(|p| named(p)).collect();
+            if before.contains(&named(p)) {
+                return Err(format!("two packs are named {} (in {})", named(p), l.id));
+            }
+            let later = before
+                .into_iter()
+                .map(|over| dereth_pack::conflict::Override {
+                    pack: named(p),
+                    over,
+                    items: None,
+                    at: crate::error::Loc::new(world_toml, 1),
+                });
+            world.overrides.extend(later);
+            world.packs.push(p.clone());
+        }
+    }
+    Ok(Some(Begun {
+        world,
+        new_pack,
+        update: newest.id.clone(),
+    }))
 }
 
 /// World repository `world_toml` opened to edit as the editor opens it: its world at its newest

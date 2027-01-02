@@ -4,7 +4,7 @@
 //! **Depends on** the Foundry's editing logic (`lyceum-foundry`: the edit session, its operations,
 //! undo, saves, brushes and picks), what a weenie's look is chosen from and its pictures
 //! (`lyceum-looks`), the workspace a world's months are changed in (`lyceum-desk`),
-//! its window (`lyceum-window`), what a world says of itself (`lyceum-annals`) and how a server it
+//! its window (`lyceum-window`) and controls (`lyceum-widgets`), a month's data files (`lyceum-dats`), what a world says of itself (`lyceum-annals`) and how a server it
 //! starts is talked with (`lyceum-play`), the free camera the world builders share (`dereth-builder`),
 //! the client's crates for everything it shows (the runtime's
 //! world and physics, `dereth-client-runtime`; the overlay and the projection's parameters,
@@ -54,6 +54,7 @@
 //! | `thumbs` | the model browser's pictures, drawn off screen and cached (with a device) |
 
 pub mod args;
+pub mod begun;
 pub mod beside;
 pub mod browser_state;
 pub mod camera;
@@ -62,11 +63,13 @@ pub mod character_extras;
 pub mod characters;
 pub mod database;
 pub mod docks;
+pub mod follow;
 pub mod gizmo;
 pub mod gui;
 pub use lyceum_play::kits;
 pub mod live;
 pub mod look;
+pub mod mistake;
 pub mod months;
 pub mod place;
 pub mod programs;

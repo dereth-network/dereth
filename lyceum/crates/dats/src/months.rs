@@ -25,6 +25,7 @@ use crate::borrowed::{self, Lender, Spot};
 use crate::brought::Brought;
 use crate::capture::{self, Had};
 use crate::index::{Changes, Index};
+use crate::laid::{self, Laid, Lent};
 use crate::month::{self, Month};
 use crate::net::Https;
 use crate::own::{self, Own};
@@ -122,6 +123,8 @@ struct Shared {
     places: Places,
     /// The land of the world's own, which all its months are on.
     own: Option<Own>,
+    /// The folder of each month's layer.
+    layers: Vec<PathBuf>,
     makes: Vec<Result<Makes, String>>,
     /// What each month's files are kept as ([`kept_as`]).
     names: Vec<String>,
@@ -134,7 +137,7 @@ struct Shared {
     sets: HashMap<String, u32>,
     wake: Box<dyn Fn() + Send + Sync>,
     now: Mutex<Now>,
-    /// Told when a thread has nothing more to do.
+    /// Told when something is made, and when a thread has nothing more to do.
     rests: Condvar,
     closing: AtomicBool,
     /// Stops the download that is running.
@@ -321,6 +324,7 @@ impl Months {
         let out = Self(Arc::new(Shared {
             places,
             own,
+            layers: layers.to_vec(),
             names: makes.iter().map(|m| kept_as(m, &images)).collect(),
             makes,
             images,
@@ -398,6 +402,36 @@ impl Months {
         let own = self.0.is_own(&self.0.hold(), at);
         let month = if own { self.0.open(at)? } else { None };
         Ok(month.map(|m| self.0.over(at, Whose::Own, m).0))
+    }
+
+    /// Where the month's own files at `at` are on the disk, for a program that opens data files
+    /// itself and makes what the world brings of its own. They have what the world borrows from
+    /// other months, as far as the files of those are here ([`Self::borrowed`]), and nothing else
+    /// that it brings. What they are made from has to be here; they are made of that now unless
+    /// they are made already, and the first time an overlay of them is written. That takes a while,
+    /// so it is for a thread that nobody waits for.
+    ///
+    /// # Errors
+    /// How it is with the month when its files can't be had as it is: most of all
+    /// [`State::Needs`], for nothing is got that nobody asked for ([`Self::get`]).
+    pub fn overlay(&self, at: usize) -> Result<Laid, State> {
+        let shared = &self.0;
+        // One that was damaged is only found out when it is opened, and is made again then.
+        for _ in 0..2 {
+            shared.make_now(at)?;
+            let Some(month) = shared.open(at).map_err(State::Failed)? else {
+                continue;
+            };
+            let path = shared.layers[at].file_name().unwrap_or_default();
+            let (called, made) = (path.to_string_lossy(), &*shared.names[at]);
+            let stops = || shared.closes();
+            let store = &shared.places.store;
+            let lent = shared.lent_records(at, &month);
+            let overlay = laid::overlay(store, (&called, made), &month, &lent, &stops);
+            let overlay = overlay.map_err(|why| State::Failed(disk::plainly(&why, store)))?;
+            return Ok(Laid::over(month.pair(), overlay));
+        }
+        Err(State::Failed("its files are missing".to_owned()))
     }
 
     /// Has the months from now on have what the world brings of its own, as `brings` says it for
@@ -848,6 +882,22 @@ impl Shared {
         ids.filter(|id| self.captures.contains_key(id)).collect()
     }
 
+    /// The records the month at `at`, whose own files are `month`, borrows from others.
+    fn lent_records(&self, at: usize, month: &Arc<Month>) -> Lent {
+        let brings = Arc::clone(&self.hold().brings);
+        let Some(update) = brings.updates().nth(at) else {
+            return Lent::default();
+        };
+        if brings.borrows(update).next().is_none() {
+            return Lent::default();
+        }
+        let (_, brought) = self.over(at, Whose::Own, Arc::clone(month));
+        Lent {
+            to: self.places.base.clone(),
+            records: brought.of_these(&brings.borrowed_ids(update)),
+        }
+    }
+
     fn borrowed(&self, now: &Now, at: usize) -> Option<State> {
         let mut gone = self.lent(now, at);
         gone.retain(|(_, spot)| spot.is_none());
@@ -1056,6 +1106,30 @@ impl Shared {
         (0..self.makes.len()).find(learns).map(Job::Learn)
     }
 
+    /// Makes the files of the month at `at` before any other, of what is here, and waits for them.
+    fn make_now(self: &Arc<Self>, at: usize) -> Result<(), State> {
+        {
+            let mut now = self.hold();
+            if !now.wanted.contains(&at) {
+                now.wanted.insert(0, at);
+            }
+        }
+        self.start_making();
+        let mut now = self.hold();
+        loop {
+            match self.state(&now, at) {
+                State::Own => return Ok(()),
+                State::Making { .. } if now.makes => {
+                    now = (self.rests.wait(now)).unwrap_or_else(PoisonError::into_inner);
+                }
+                State::Making { .. } => {
+                    return Err(State::Failed("it wasn't made".to_owned()));
+                }
+                other => return Err(other),
+            }
+        }
+    }
+
     fn start_making(self: &Arc<Self>) {
         let mut now = self.hold();
         if now.makes || self.job(&now).is_none() {
@@ -1099,6 +1173,8 @@ impl Shared {
                     self.start_getting();
                 }
             }
+            // Whoever waits for one month waits for no more than that.
+            self.rests.notify_all();
             (self.wake)();
         }
         (self.wake)();

@@ -3,6 +3,7 @@
 
 mod brought;
 mod got;
+mod laid;
 mod made;
 mod own;
 mod toy;

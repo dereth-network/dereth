@@ -180,6 +180,30 @@ fn a_change_of_a_month_programs_write_is_kept_in_a_pack_of_its_own_that_wins() {
     saved(&s, &b, &w);
 }
 
+/// Whatever a change of a thing that stands somewhere changes, its row says the cell it stands in:
+/// the server reads no row of one that doesn't. The cell alone is no change, and goes with the last.
+#[test]
+fn a_change_of_what_stands_somewhere_says_its_cell() {
+    let (s, _) = months();
+    s.put(
+        "base/spots.toml",
+        "[[spot]]\nguid = 7\ncell = 0xA9B40012\nclass = 1\n",
+    );
+    let a = open(&s);
+    let mut w = Work::by("someone");
+    w.act_on(&a, act(B, set("spot 0x0007", "class", 3)))
+        .unwrap();
+    let spots = format!("patches/{B}/packs/thaw-edits/landblock/A9B4.toml");
+    let rows: toml::Table = toml::from_str(&files(&s, &a, &w)[&spots]).unwrap();
+    let row = rows["spot"][0].as_table().unwrap();
+    assert_eq!(row["cell"].as_integer(), Some(0xA9B4_0012), "{row}");
+    assert_eq!(row["class"].as_integer(), Some(3));
+    saved(&s, &a, &w);
+    w.act_on(&a, act(B, set("spot 0x0007", "class", 1)))
+        .unwrap();
+    assert_eq!(files(&s, &a, &w), BTreeMap::new());
+}
+
 #[test]
 fn a_change_of_the_base_has_a_pack_beside_it() {
     let (s, a) = months();

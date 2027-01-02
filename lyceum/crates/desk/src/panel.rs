@@ -15,11 +15,12 @@ use lyceum_widgets::{theme, Look};
 
 use crate::cast;
 use crate::census::Census;
-use crate::desk::Shared;
+use crate::desk::{Land, Shared};
 use crate::doer::{Order, Picture, Saved, Wrote};
 use crate::draw;
 use crate::files::Files;
 use crate::hands::Hands;
+use crate::hangs::Hangs;
 use crate::icons::{choose, Icons};
 use crate::job::Jobs;
 use crate::judged::Judged;
@@ -56,6 +57,8 @@ pub struct Now<'a> {
     pub(crate) things: &'a Things,
     /// The data files of the months.
     pub(crate) files: &'a Files,
+    /// What doesn't stand on the ground any more since that was changed.
+    pub(crate) hangs: &'a Hangs,
     /// The game's icons, made of them.
     pub(crate) icons: &'a RefCell<Icons>,
     /// What things look like in the world, drawn from them.
@@ -81,6 +84,8 @@ pub struct Now<'a> {
     pub(crate) taken: Option<Landed>,
     /// What there is to see of the game; nothing where months can't be played.
     pub(crate) play: Option<&'a Glance>,
+    /// Whether there is a program to edit land with.
+    pub(crate) lands: bool,
     /// What the person said of what comes along into it.
     pub(crate) along: Option<&'a Choice>,
     /// Whether something the person asked for isn't done yet.
@@ -105,8 +110,14 @@ pub enum Wish {
     Map(Among),
     /// Show these landblocks on the map.
     Land(Vec<u16>),
+    /// Show the rooms of this landblock on the map.
+    Rooms(u16),
+    /// Show what of the month doesn't stand on the ground any more.
+    OffGround,
     /// Show this point of the world on the map, marked with what it is called.
     Spot(Point, String),
+    /// Edit the land there, in the program that does.
+    EditLand(Land),
     /// Show on the map where characters start.
     Starts,
     /// Have the pointer put down one of this class on the map.
@@ -223,6 +234,13 @@ impl<'a> Now<'a> {
     #[must_use]
     pub fn is_others(&self) -> bool {
         self.world.annals.layers[self.at].others
+    }
+
+    /// Whether the land of the month that is worked in can be changed: it is one of the world's own
+    /// updates over another's month.
+    #[must_use]
+    pub(crate) fn edits_land(&self) -> bool {
+        self.lands && self.world.annals.begun.is_some() && !self.is_others()
     }
 
     /// Of a month that is only looked at, whose it is and where a change goes: the last month of

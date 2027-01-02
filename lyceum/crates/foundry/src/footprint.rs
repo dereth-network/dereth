@@ -35,6 +35,37 @@ const MAX_CELLS: usize = 64;
 /// A plane whose normal leans less than this from level is a wall.
 const WALL: f32 = 0.5;
 
+/// How far the rooms of a building reach on the map, in its landblock's meters. Nothing is over one
+/// without rooms.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Extent {
+    low: [f32; 2],
+    high: [f32; 2],
+}
+
+impl Default for Extent {
+    fn default() -> Self {
+        Self {
+            low: [f32::MAX; 2],
+            high: [f32::MIN; 2],
+        }
+    }
+}
+
+impl Extent {
+    /// Make it reach `p` too.
+    pub(crate) fn add(&mut self, p: Vec3) {
+        self.low = [self.low[0].min(p.x), self.low[1].min(p.y)];
+        self.high = [self.high[0].max(p.x), self.high[1].max(p.y)];
+    }
+
+    /// Whether `p` is over it, or as near as `margin`.
+    pub(crate) fn reaches(&self, p: Vec3, margin: f32) -> bool {
+        let over = |v: f32, k: usize| v >= self.low[k] - margin && v <= self.high[k] + margin;
+        over(p.x, 0) && over(p.y, 1)
+    }
+}
+
 /// One cell of a building, as a footprint.
 #[derive(Clone, Debug)]
 struct CellShape {

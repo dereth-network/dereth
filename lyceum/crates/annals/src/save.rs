@@ -18,6 +18,7 @@ use crate::brought::{self, Numbers, RECORDS};
 use crate::compile::{Does, NONE};
 use crate::draft::{Question, Spot, View};
 use crate::edit::Win;
+use crate::new_pack;
 use crate::rows::{fields, file_of, is_plain_name, row_of, Rows};
 use crate::run::{By, Event, Read, State};
 use crate::store::{layer_place, names_item, ItemId, Pack, Row, RowId, ValueId};
@@ -41,6 +42,8 @@ type Says = (BTreeMap<String, toml::Value>, BTreeSet<String>);
 
 /// The world's lockfile, and what one that is new begins with.
 pub(crate) const LOCK: &str = "world.lock";
+/// The table in it of the numbers that new rooms of the land have.
+pub(crate) const CELLS: &str = "cell";
 const LOCK_SAYS: &str = "# The numbers of this world's own records. Keep it with world.toml: what \
                          names a record names it by its number.\n";
 
@@ -284,20 +287,7 @@ impl View<'_> {
             let text = now(&path)?.ok_or_else(|| at("file not found".to_owned()))?;
             let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| at(format!("{e}")))?;
             for pack in packs.get(&n).into_iter().flatten() {
-                let list = doc
-                    .entry("packs")
-                    .or_insert(toml_edit::value(toml_edit::Array::new()))
-                    .as_array_mut()
-                    .ok_or_else(|| at("packs isn't a list".to_owned()))?;
-                // Laid out as the list is: a line of its own where the others have one.
-                let line = list.iter().last().map(|v| v.decor().clone()).filter(|d| {
-                    let before = d.prefix().and_then(toml_edit::RawString::as_str);
-                    before.is_some_and(|t| t.contains('\n'))
-                });
-                list.push(pack.name.as_str());
-                if let (Some(d), Some(v)) = (line, list.iter_mut().last()) {
-                    *v.decor_mut() = d;
-                }
+                new_pack::list(&mut doc, &path, &pack.name)?;
             }
             for (w, items) in wins.get(&n).into_iter().flatten() {
                 let (pack, over) = (&self.pack(w.pack).name, &self.pack(w.over).name);

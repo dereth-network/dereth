@@ -34,6 +34,19 @@ pub struct Kind {
     pub described: serde_json::Value,
 }
 
+impl Kind {
+    /// The field beside its keys that every row of it says, whatever else the row changes: the cell
+    /// its file is named by. The server checks a moved thing against what stands in its landblock,
+    /// which its number doesn't always tell.
+    #[must_use]
+    pub fn cell(&self) -> Option<&str> {
+        match self.land.as_ref()? {
+            Land::Cell(f) => Some(f),
+            Land::Block(_) => None,
+        }
+    }
+}
+
 /// How a row says the landblock it stands in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Land {

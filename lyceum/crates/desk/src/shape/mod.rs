@@ -204,6 +204,10 @@ impl Shapes {
             self.asked = None;
             self.pane.is_away();
         }
+        if self.paged.as_ref().is_some_and(|p| p.0 + 1 == self.frame) {
+            // The page has no picture any more, so the form shows its own in the next frame.
+            jobs.waker().wake();
+        }
         let mut wanted = std::mem::take(&mut self.wanted);
         let page = self.paged.as_ref().filter(|p| p.0 == self.frame);
         let given = page.and_then(|p| p.1.as_ref());
@@ -504,6 +508,7 @@ impl Now<'_> {
 mod tests {
     //! Behaviour: none (tooling: who has the one picture of what is looked at)
     use super::*;
+    use lyceum_window::{App, Frame, Gpu, Offscreen};
 
     #[test]
     fn a_page_has_the_picture_from_the_first_and_not_only_once_its_files_are_there() {
@@ -521,5 +526,44 @@ mod tests {
         assert!(!frame(false) && frame(true));
         // The form is drawn before the page in some frames, and after it in others.
         assert!(frame(false) && !frame(false));
+    }
+
+    /// A page that has the picture as long as it is `paged`, and whether the form had it last.
+    struct Paged {
+        jobs: Jobs,
+        shapes: Shapes,
+        paged: bool,
+        in_the_form: bool,
+    }
+
+    impl App for Paged {
+        fn ui(&mut self, ui: &mut egui::Ui, _: &mut Frame<'_>) {
+            self.shapes.begin(ui.ctx(), false);
+            self.in_the_form = !self.shapes.is_on_page();
+            if self.paged {
+                let rect = ui.max_rect();
+                self.shapes.on_page(ui, rect, (1, None), None, "it");
+            }
+            self.shapes.end(&self.jobs);
+        }
+    }
+
+    #[test]
+    fn the_form_has_the_picture_again_without_anybody_moving_the_pointer() {
+        let gpu = Gpu::imaginary().unwrap();
+        let mut w = Offscreen::new(&gpu, [100, 100], 1.0, |setup| {
+            Ok(Paged {
+                jobs: Jobs::new(setup.waker),
+                shapes: Shapes::default(),
+                paged: true,
+                in_the_form: false,
+            })
+        })
+        .unwrap();
+        w.wake().wake();
+        assert!(!w.app().in_the_form);
+        w.app_mut().paged = false;
+        w.wake();
+        assert!(w.app().in_the_form);
     }
 }

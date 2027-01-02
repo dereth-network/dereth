@@ -160,7 +160,7 @@ fn an_update_of_ones_own_changes_no_data_files_and_says_so_at_once() {
     files.libraries.clear();
     let mut w = begun_on(&s, ("v1.0.0", "v1.0.0"), Some(files));
     at(&mut w, 2, &Page::Month);
-    assert!(w.has("No DAT file changes this month"), "{:?}", w.names());
+    assert!(w.has("No land changes in this update"), "{:?}", w.names());
     assert!(!says(&w, "aren't known"));
     // Of a month of the other world that isn't known then.
     at(&mut w, FORGED, &Page::Month);

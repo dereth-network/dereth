@@ -60,7 +60,8 @@ impl Trial {
             let ours = all.filter(|f| ours.contains(&f.file));
             ours.map(|f| f.why).collect()
         };
-        let before = &self.picture.own().own;
+        let laid = self.picture.own();
+        let before = &laid.own;
         let mut own = before.clone();
         let bad = wrong(&own.put_over(update, (pack, dir), files));
         if let Some(why) = bad.into_iter().next() {

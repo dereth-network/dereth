@@ -18,7 +18,9 @@
 //! it and is sent only what is served over the land; a land built again with other content is
 //! another world, sent to a client that holds the land before. A world whose overlay folder holds its own places document sends it whole to a client
 //! that names its maps by it, so a client the world patches names the world's towns and
-//! landmarks; a world without one, and a client that does not ask, are sent none.
+//! landmarks; a world without one, and a client that does not ask, are sent none. The retail client's
+//! own cell file is told to drop each landblock a world changes, and asks for its records as it
+//! comes to them, those of a new dungeon too.
 //! Fixture: the retail dats (`DERETH_TEST_DAT_DIR`), the February 2005 dats
 //! (`DERETH_TEST_PRETOD_DAT_DIR`), an overlay written in a scratch folder, and a world's own files made in memory.
 
@@ -30,7 +32,7 @@ use dereth_dat::{DatFile, ModernDat, RetailDatStore};
 use dereth_primitives::{DataId, NetQueue};
 use dereth_protocol::admin::{
     DddBeginDdd, DddData, DddInterrogation, DddInterrogationResponse, DddOverlayManifest,
-    MostlyConsecutiveIntSet, OverlayBase, TaggedIterationList,
+    DddRequestData, MostlyConsecutiveIntSet, OverlayBase, TaggedIterationList,
 };
 use empyrean_dat::{DatManager, RealDats};
 use empyrean_entity::enums::AccessLevel;
@@ -1691,4 +1693,220 @@ fn a_tiny_record_of_a_worlds_own_files_is_stored_and_not_sent_again_at_the_next_
         "sent again"
     );
     assert_eq!(reads().as_deref(), Some(&tiny[..]));
+}
+
+/// A retail client's own portal and cell files over `base`, as it keeps them: a revision that names
+/// nothing to download is its own once what it purges is gone, each purged id of the cell file
+/// taking its whole landblock, and a record it lacks is asked for.
+struct RetailFiles<'a> {
+    base: &'a RetailDatStore,
+    /// The revisions it has of each past its base's: the portal file's and the cell file's.
+    revisions: [std::collections::BTreeSet<u32>; 2],
+    dropped: std::collections::BTreeSet<u16>,
+    cells: std::collections::BTreeMap<u32, Vec<u8>>,
+}
+
+impl<'a> RetailFiles<'a> {
+    fn new(base: &'a RetailDatStore) -> Self {
+        Self {
+            base,
+            revisions: Default::default(),
+            dropped: Default::default(),
+            cells: Default::default(),
+        }
+    }
+
+    fn read(&self, id: u32) -> Option<Vec<u8>> {
+        match self.cells.get(&id) {
+            Some(own) => Some(own.clone()),
+            None if self.dropped.contains(&landblock(id)) => None,
+            None => self.base.cell().base().read(DataId(id)).ok(),
+        }
+    }
+
+    /// One login to a world on `dats` that updates a client's own files, in which it comes to the
+    /// landblocks `at`. Answers the landblocks it was told to drop.
+    fn plays(&mut self, dats: &Arc<DatManager>, at: &[u16]) -> std::collections::BTreeSet<u16> {
+        let mut config = empyrean_common::master_configuration::MasterConfiguration::default();
+        config.ddd.enable_dat_patching = true;
+        let mut ts = TestServer::with_config(Arc::clone(dats), config, |w| {
+            let d = Arc::clone(&w.dats);
+            crate::support::ddd_start::initialize(&mut w.ddd_manager, &d);
+        });
+        ts.auth()
+            .create_account(
+                "acct",
+                "pw",
+                AccessLevel::Player,
+                std::net::Ipv4Addr::LOCALHOST.into(),
+            )
+            .expect("created");
+        let id = ts.connect("acct", "pw");
+        assert!(
+            ts.run_until(1.0, |ts| !ts.received::<DddInterrogation>(id).is_empty()),
+            "interrogation"
+        );
+        let mut answer = response(self.base, false);
+        for (list, more) in answer.iters_with_keys.iter_mut().zip(&self.revisions) {
+            let more = more.iter().map(|r| i32::try_from(*r).expect("a revision"));
+            list.iterations.iterations += i32::try_from(more.len()).expect("a count");
+            list.iterations.ints.extend(more);
+        }
+        ts.send_message(id, NetQueue::ClientCache, &answer);
+        ts.run_until(2.0, |_| false);
+        let booted = ts.received_raw(id).iter().any(|m| m.opcode == 0xF7DC);
+        assert!(!booted, "booted");
+
+        let mut dropped = std::collections::BTreeSet::new();
+        for r in (ts.received::<DddBeginDdd>(id).iter()).flat_map(|b| &b.revisions) {
+            assert!(r.ids_to_download.is_empty(), "{r:?}");
+            self.revisions[usize::from(r.dat_file_id == 2)].insert(r.iteration);
+            if r.dat_file_id == 2 {
+                dropped.extend(r.ids_to_purge.iter().map(|id| landblock(*id)));
+            }
+        }
+        self.cells
+            .retain(|id, _| !dropped.contains(&landblock(*id)));
+        self.dropped.extend(&dropped);
+
+        // In the world, it asks for a landblock, which brings what stands there, and its rooms.
+        let session = ts.world.sessions.iter().next().expect("its session").0;
+        empyrean_world::sessions::set_state(
+            &mut ts.world,
+            session,
+            empyrean_net::SessionState::WorldConnected,
+        );
+        let character = empyrean_entity::ObjectGuid::new(0x5000_0001);
+        (ts.world.sessions.get_mut(session).expect("its session")).set_player(Some(character));
+        for block in at {
+            let whole = u32::from(*block) << 16 | 0xFFFF;
+            let served: Vec<u32> = (dats.cell_dat().all_files().into_iter())
+                .filter(|id| landblock(*id) == *block)
+                .collect();
+            for (kind, ids) in [
+                (1, vec![whole]),
+                (
+                    3,
+                    (served.iter().copied())
+                        .filter(|id| id & 0xFFFF < 0xFFFE)
+                        .collect(),
+                ),
+            ] {
+                let lacks: Vec<u32> = ids
+                    .into_iter()
+                    .filter(|id| self.read(*id).is_none())
+                    .collect();
+                for resource_id in &lacks {
+                    let ask = DddRequestData {
+                        resource_type: kind,
+                        resource_id: *resource_id,
+                    };
+                    ts.send_message(id, NetQueue::ClientCache, &ask);
+                }
+                let came = |ts: &TestServer, id: ClientId| {
+                    let all = ts.received::<DddData>(id);
+                    lacks
+                        .iter()
+                        .all(|l| all.iter().any(|d| d.resource_id == *l))
+                };
+                // The server sends a client a thousand records a minute.
+                assert!(ts.run_until(200.0, |ts| came(ts, id)), "{block:04X}");
+                for d in ts.received::<DddData>(id) {
+                    let bytes = match d.compressed {
+                        0 => d.data,
+                        _ => dereth_dat::inflate::decompress_ddd_record(&d.data).expect("inflates"),
+                    };
+                    self.cells.insert(d.resource_id, bytes);
+                }
+            }
+        }
+        dropped
+    }
+}
+
+/// The landblock of a record of the cell file.
+fn landblock(id: u32) -> u16 {
+    u16::try_from(id >> 16).expect("16 bits")
+}
+
+/// The retail client keeps a world's changed land in its own files: it is told to drop each
+/// landblock that has a change, if only to what stands there, and is given what the world serves of
+/// it as it comes there, a new dungeon's rooms and the landblock's other records among it. A later
+/// publish that takes the changes back has it read the game's own land again.
+#[test]
+fn a_retail_client_is_given_changed_land_and_a_new_dungeon_as_it_comes_to_them() {
+    let scratch = dereth_dat::testing::ScratchDir::new("server-overlay-land").expect("scratch");
+    let base_dir = dereth_dat::testing::dat_dir();
+    let base = RetailDatStore::open_dir(&base_dir).expect("the retail dats");
+    let cell = base.cell().base();
+    let read = |id: u32| cell.read(DataId(id)).expect("a record of the game's");
+    // What stands in Holtburg, a hill beside it, and another dungeon's rooms in the sea.
+    let (town, hill, far) = (0xA9B4, 0xA8B4, 0xC6A9);
+    let has = |block: u16, low: u32| cell.contains(DataId(u32::from(block) << 16 | low));
+    let sea = (1..u16::MAX).find(|b| has(*b, 0xFFFF) && !has(*b, 0xFFFE));
+    let sea = sea.expect("a landblock with nothing in it");
+    let mut ground = read(0xA8B4_FFFF);
+    *ground.last_mut().expect("its heights") ^= 1;
+    let mut stands = read(0xA9B4_FFFE);
+    *stands.last_mut().expect("what stands there") ^= 1;
+    let at = |low: u32| DataId(u32::from(sea) << 16 | low);
+    let land = [
+        (DataId(0xA8B4_FFFF), ground),
+        (DataId(0xA9B4_FFFE), stands),
+        (at(0xFFFE), read(0x0198_FFFE)),
+        (at(0x0100), read(0x0198_0100)),
+        (at(0x0101), read(0x0198_0101)),
+    ];
+    let names = ["client_portal.dat", "client_cell_1.dat"];
+    let build = |to: &str, land: &[(DataId, Vec<u8>)]| {
+        let none: Build<'_> = (&[], &[]);
+        built(&base, names, &scratch.path().join(to), none, (land, &[]))
+    };
+    let bases = [
+        (ModernDat::Portal, base.portal().base()),
+        (ModernDat::Cell, cell.clone()),
+    ];
+    let publish = |to: &str, last: Option<&OverlayDir>, fresh: &OverlayDir| {
+        let out = OverlayDir::new(&scratch.path().join(to)).expect("a folder");
+        dereth_dat::revise::revise_folder(&bases, last, fresh, &out, WORLD).expect("revised");
+        out
+    };
+    let first = publish("publish-1", None, &build("build-1", &land));
+    let second = publish("publish-2", Some(&first), &build("build-2", &[]));
+    let world = |dir: &OverlayDir| {
+        overlaid(
+            &base_dir,
+            dir.path(),
+            dereth_primitives::ContainerEra::Modern,
+        )
+    };
+
+    let mut client = RetailFiles::new(&base);
+    let reads_as = |client: &RetailFiles<'_>, served: &OverlayDir| {
+        let served = through(&base, served.path());
+        for block in [town, hill, sea, far] {
+            let whole = u32::from(block) << 16;
+            for id in (0x0100..0x0400)
+                .chain([0xFFFE, 0xFFFF])
+                .map(|low| whole | low)
+            {
+                let theirs = served.cell().read(DataId(id)).ok();
+                assert_eq!(client.read(id), theirs, "{id:08X}");
+            }
+        }
+    };
+    let changed = std::collections::BTreeSet::from([sea, hill, town]);
+    let everywhere = [town, hill, sea, far];
+    assert_eq!(client.plays(&world(&first), &everywhere), changed);
+    reads_as(&client, &first);
+    assert!(client.read(at(0x0101).raw()).is_some(), "the new dungeon");
+    let again = client.plays(&world(&first), &[]);
+    assert!(again.is_empty(), "the next login drops nothing");
+
+    assert_eq!(client.plays(&world(&second), &everywhere), changed);
+    reads_as(&client, &second);
+    assert!(
+        client.read(at(0x0101).raw()).is_none(),
+        "the dungeon is gone"
+    );
 }

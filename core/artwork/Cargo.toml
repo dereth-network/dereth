@@ -17,6 +17,9 @@ retail-dats = []
 dereth-builder.workspace = true
 # A world's files as its sources write them: symbols, the lockfile, errors with their place.
 dereth-pack.workspace = true
+# What a world changes of its land, which its updates bring as they bring records; and how a pack's
+# rows name things.
+dereth-land-edits.workspace = true
 dereth-dat.workspace = true
 dereth-primitives.workspace = true
 # Every record's decoder, and the encoders of the records a pack makes.

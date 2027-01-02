@@ -455,6 +455,8 @@ pub fn opening(s: &Scratch) -> Opening {
         shared: None,
         play: None,
         asked: None,
+        lands: None,
+        watches: std::time::Duration::from_millis(5),
     }
 }
 

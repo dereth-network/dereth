@@ -905,7 +905,8 @@ impl Annals {
 
 /// What a person calls each of `layers`: by its month, and the base `Launch`. In a world on a land
 /// of its own, which had no such day, that is `Base`, and patches of one month go by their titles.
-fn called(layers: &[LayerDef], own_land: bool) -> Vec<String> {
+#[must_use]
+pub fn called(layers: &[LayerDef], own_land: bool) -> Vec<String> {
     let month = |l: &LayerDef| {
         let date = l.patch.as_ref().map(|p| p.date.as_str());
         crate::words::dated(date.unwrap_or_default())

@@ -13,6 +13,8 @@ refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 ## Unreleased
 
 - Edit Content: change the creatures, items and quests of any month of Dereth, and play it.
+- Change the land and dungeons of a world made from a month of Dereth.
+- Edit Land & Dungeons now asks before it closes with unsaved changes.
 - New Dereth worlds open at a starting town, not over open sea.
 - New Dereth worlds can have loot tables of their own.
 - Fixed a world's second patch not being able to change land its first patch changed.

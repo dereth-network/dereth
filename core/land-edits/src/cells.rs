@@ -21,7 +21,7 @@
 //! with it: each cell's frame and each of its statics get the same move, about the building's
 //! origin. Portals, the doorways and the cells' ids stay as they are.
 //!
-//! Every cell made or moved gets its stab list again ([`crate::stab`]) and its seen-outside flag.
+//! Every cell made or moved gets its stab list again ([`dereth_world_data::stab`]) and its seen-outside flag.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -30,10 +30,11 @@ use dereth_assets::Environment;
 use dereth_primitives::frame::{combine, globaltolocalvec, l2g, localtoglobal, V3};
 use dereth_primitives::{DataId, Frame, Quat, Vec3};
 
-use crate::compile::quat_of;
-use crate::error::Error;
-use crate::source::{AddCell, Link, Located, MoveBuilding, ReplaceCell};
-use crate::stab;
+use crate::grid::quat_of;
+use crate::named::Located;
+use crate::rows::{AddCell, Link, MoveBuilding, RemoveCell, ReplaceCell};
+use dereth_pack::error::Error;
+use dereth_world_data::stab;
 
 /// The first indoor cell's index.
 pub const FIRST_CELL: u16 = 0x0100;
@@ -454,7 +455,7 @@ pub struct Changes<'a> {
     pub numbers: &'a [u16],
     pub moves: &'a [&'a Located<MoveBuilding>],
     pub replaces: &'a [&'a Located<ReplaceCell>],
-    pub taken: &'a [u16],
+    pub taken: &'a [&'a Located<RemoveCell>],
     pub drops: &'a [crate::drops::Dropped],
 }
 
@@ -561,6 +562,8 @@ pub fn place(
         taken,
         drops,
     } = *changes;
+    let take_rows = taken;
+    let taken: Vec<u16> = take_rows.iter().map(|t| t.item.cell).collect();
     let mut out = Placed::default();
     let mut all: BTreeMap<u16, EnvCell> = base.clone();
     // The cells made (whose lists are made) and moved (whose lists stay: everything they see
@@ -709,11 +712,12 @@ pub fn place(
     }
     // The cells taken away: closed, every way into them shut, and every cell that saw them
     // seeing again.
-    for n in taken {
+    for (row, n) in take_rows.iter().zip(&taken) {
         let Some(old) = all.get(n).cloned() else {
-            return Err(Error::Refused(format!(
-                "landblock {lb:04X} has no cell {n:04X} to take away"
-            )));
+            return Err(Error::source(
+                &row.at,
+                format!("landblock {lb:04X} has no cell {n:04X} to take away"),
+            ));
         };
         shut_ways_into(*n, &mut all, &mut changed, info);
         all.insert(

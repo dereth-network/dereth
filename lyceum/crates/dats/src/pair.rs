@@ -92,6 +92,15 @@ impl Pair {
         }
     }
 
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    /// The folder of the land that is laid over it, when that is a world's own.
+    pub fn land(&self) -> Option<&Path> {
+        self.land.as_deref()
+    }
+
     /// Its files.
     ///
     /// # Errors

@@ -27,35 +27,59 @@ program when you play a world.
 A release has the editor, the `lyceum` command, and Empyrean and its import tool beside them. The
 Dereth Network launcher can download it for you and manage your worlds (its Lyceum page).
 
-Start the editor with no world to get its start screen: recent worlds, open a world, a new world
-from the sample, and the client folder worlds are drawn over. Or name a world:
+Lyceum has two windows, and a world may be open in both at once. Each shows what the other saves
+within a few seconds:
+
+- **[Edit Land & Dungeons](#edit-land--dungeons)** changes the ground, scenery, buildings and dungeons.
+- **[Edit Content](#edit-content)** changes creatures, items, quests and where they are, month by month.
+
+| Your world | Opens in |
+|---|---|
+| starts from a month of Dereth, such as May 2014 | both |
+| is on New Dereth's land | both |
+| has Dereth's own months | Edit Content; its land can't be changed |
+| is made of packs, as the sample is | Edit Land & Dungeons |
+
+The launcher has a button for each. From a terminal:
 
 ```text
-lyceum-editor <world.toml> [--dats <client folder>] [--classic-dats <folder>] [--landblock <XXYY>]
+lyceum-editor <world.toml> [--dats <client folder>]... [--classic-dats <folder>] [--landblock <XXYY>]
+lyceum-editor --months <world folder>
 cargo run -p lyceum-editor -- lyceum/sample/world.toml --dats <your client folder>
 ```
 
-A world of months, as the official one is, opens at any of them in a workspace of its own, which
-needs no client folder: every month's things in lists and forms, what each month did, and your
-changes, to be sent for review as one file or written into the world. The start screen opens such
-a world there; one on a land of its own, as New Dereth is, it opens as any other, with **Months**
-beside its name. Its folder opens at its months too:
+The first opens Edit Land & Dungeons and the second Edit Content. A world that starts from a month
+may need `--dats` more than once: its land is made from the last client's files and that month's own.
+Started with no world, the editor shows its start screen, with your recent worlds and the sample.
 
-```text
-lyceum-editor --months <world folder>
-```
+### Change the land of a world that starts from a month
 
-The first time takes up to a minute; from then on it takes a second. Your changes are kept in the
-editor's settings folder (`changes/<world>`), not in the world. [A world of
-months](#a-world-of-months) tells how to work in it.
+1. In the launcher, make the world: Lyceum, **New World**, **A Month of Dereth**.
+2. Press **Edit Land & Dungeons**. Or, in Edit Content, right-click a place on the map and choose
+   **Edit Land Here**.
+3. Change [the ground](#the-ground), [scenery](#placing-scenery), [buildings](#buildings) and
+   [dungeons](#dungeons).
+4. Press Play to walk there. It saves first.
+5. Everyone who stands on ground you move goes with it, while **Things follow the ground** is on. If
+   somebody was left behind, open **Possible Problems** in Edit Content, choose **Above or below
+   ground**, and press **Put All on the Ground**.
+6. To play it with others, press **Host This** in the launcher.
+
+Your changes are in your world's own update, which comes after the month you started from: a world
+from May 2014 has them in its **First Update**, in June 2014. May 2014 itself stays as it was, so host
+First Update to see them.
+
+Dereth clients can play such a world from any month. The retail client can only when the world starts
+from May 2014.
+
+### Files and settings
 
 A world built on Infiltration's files is drawn from `portal.dat` and `cell.dat`, beside the
 client's files or in the folder `--classic-dats` names.
 
-To play a world, Play and Live need its world database. Download it once with the button at the
-top (you can keep editing meanwhile). It goes into Empyrean's per-user cache, and an existing one
-is reused. Development builds use the server programs built beside the editor, or the folder
-`--empyrean` names.
+Play needs a world database. In a world that starts from a month, Lyceum downloads it itself. In
+others, download it once with the button at the top; you can keep editing meanwhile. Development builds
+use the server programs built beside the editor, or the folder `--empyrean` names.
 
 The editor keeps its settings in its own folder (`Dereth/lyceum` beside the client's). It reopens
 where you left off: the window, the panel layout (`lyceum-layout.json`), and each world's camera,
@@ -64,7 +88,7 @@ landblock. To change the words it shows, put a `lyceum-text.toml` with just the 
 its settings folder; `lyceum-editor --write-text` writes every line to start from, and
 `--overwrite` replaces an existing file.
 
-## The editor
+## Edit Land & Dungeons
 
 The world view takes the left three quarters of the window. On the right are the Tool, Map,
 Nearby, Hierarchy, Dungeons, Quests and Loot tabs, and below them Inspector, Definition (the selected weenie)
@@ -75,7 +99,12 @@ The top bar has Select, Place, Spawn and Terrain; Undo and Redo; Play, Live and 
 and the flying speed. The camera keeps two speeds, 10 m/s indoors and 100 m/s outdoors, each as you
 last set it with the buttons or the wheel. Settings picks the playtest's interface, walking or
 flying, the key hints and the UI scale. The status bar shows the landblock and position, the
-Collision, Local Axes and View switches, and the unsaved edits or when you last saved.
+Collision, Local Axes and View switches, and the unsaved edits or when you last saved. Closing with
+unsaved changes asks whether to save them.
+
+In a world that starts from a month, creatures, items, quests and loot are changed in Edit Content, so
+their tabs and the sections on them below don't apply. On New Dereth's land it is the same until you
+turn on **Show Content Tools** in Settings.
 
 The selection's handles move it along its own right, forward and up, or along east, north and up
 with Local Axes off (L). H puts the selection at the point under the pointer, and C (or Move to
@@ -86,6 +115,24 @@ With Collision on, the camera slides along the ground, walls and objects, as a w
 slides along a wall, stops in corners, and passes through doors. Low along the ground it steps over
 small lips and up stairs, as a character does, and stays at the height it stepped to. Ctrl+D (or
 Duplicate) copies the selection beside itself.
+
+### The ground
+
+Press Terrain at the top (the mountains, or 3), choose a brush in the Tool tab, and drag over the
+ground with the left button:
+
+| Brush | What it does |
+|---|---|
+| **Raise**, **Lower** | moves the ground up or down, by **Steps** each time |
+| **Flatten** | levels it |
+| **Smooth** | evens out bumps |
+| **Terrain** | paints grass, sand and so on; **Fill** covers all joined ground of one kind |
+| **Scenery** | chooses what grows there |
+| **Road** | **Add Road** or **Remove Road**; **Line** lays one between two clicks |
+
+**Radius** sets how wide the brush is. With **Things follow the ground** on, statics and spawns you
+added move with it, and in a world that starts from a month everyone who stands there. Buildings stay
+where they are, with their doors and signs.
 
 ### Weenies
 
@@ -278,7 +325,11 @@ A dungeon of AC2's pieces is reached by portal, as any dungeon is.
 
 ### Play and Live
 
-Start Live, then Play to take control of a character at the edit camera, in the editor's own window.
+**In a world that starts from a month**, Play saves, builds your update, and opens the game in a
+window of its own where the camera is. The button becomes Stop. There is no Live: press Play again to
+see later changes.
+
+**In other worlds,** start Live, then Play to take control of a character at the edit camera, in the editor's own window.
 F8 goes back to editing at the same camera while the character stays connected; Escape still opens
 the game's menus. Play resumes the character, and stopping Live ends the session.
 
@@ -326,9 +377,8 @@ your computer isn't in the new world, whose folder you can give to others as it 
 `world-origins.toml` in `%LOCALAPPDATA%\Dereth` (`~/Library/Application Support/Dereth` on macOS,
 `~/.local/share/dereth` on Linux). Someone who gets the world opens it from Dereth Network, which uses the
 Dereth in their Library, or adds `world = "<path of the other world.toml>"` under `[from]`. The folder holds
-only the new world's own updates, a first one to work in among them. The content editor
-(`lyceum-editor --months`) shows every month and changes only the new world's own;
-`empyrean-import world host` runs any of them. When the other world's folder gets
+only the new world's own updates, a first one to work in among them. Edit Content shows every month and
+changes only the new world's own; `empyrean-import world host` runs any of them. When the other world's folder gets
 another name, open the new world from Dereth Network once, which finds it. Another release of it still
 opens, and the editor says so.
 
@@ -336,15 +386,9 @@ opens, and the editor says so.
 Old Yalaini Plate, which comes with Lyceum: nine pieces of armor with models, icons and dyes of their
 own, in an update after May 2014 of Dereth, whose `world.toml` is the one to name.
 
-Such a world's own updates can bring textures, models and looks: `records/` and `art/` in a pack of
-an update, as [PACKS.md](PACKS.md) describes them. They are in the month of that update and in every
-later one, over that month's data files, and a later update's stands in place of an earlier one's.
-`empyrean-import world host` and Play in the content editor send them to Dereth clients; retail
-clients aren't sent them. Each new one needs an id in `world.lock`: `empyrean-import world number
---world <world.toml>` gives them, with `--dats` and `--captures` where a palette set is another in a
-new color. A row that names a record its month's files don't have is refused with its file and line.
-`edits/` isn't used in such a world, and `empyrean-import world release` refuses one with records of
-its own for now.
+Give others its folder: it holds what you changed and none of the game's own land.
+`empyrean-import world release` refuses a world with land, textures, models or looks of its own for now.
+To write those by hand, see [PACKS.md](PACKS.md#in-a-world-that-starts-from-a-month).
 
 **A finer land.** A landblock is always 192 m of eight 24 m land cells; a world's land spacing cuts
 each cell side into 1, 2 or 3 steps, so the world keeps its size and gains detail. A world set
@@ -381,13 +425,14 @@ keeping comments and content. It validates every pack first and saves each origi
 `*.toml.before-upgrade` (and `world.lock.before-upgrade`). Assigned ids don't change. A source in
 a newer format needs a newer Lyceum.
 
-## A world of months
+## Edit Content
 
-A world of months is a base and a line of dated patches. You work **in** one month, chosen on the
+Edit Content opens a world of months. A world of months is a base and a line of dated patches. You work **in** one month, chosen on the
 line at the top; everything you see is the world as it stood then, and everything you change is
 changed from then on. `lyceum-editor --months <world folder>` opens one: a clone of the official
 world, or any folder with a `world.toml` that has a `lineage`. The first time it reads every month,
-which takes a minute or so; from then on about a second.
+which takes a minute or so; from then on about a second. What you change is kept in the editor's
+settings folder (`changes/<world>`) until you write it into the world or send it for review.
 
 - **Search.** The box takes a name, an ID, or a search: `Weapon skill = Axe, Sword`,
   `is:added kind:spell`, `Level >= 100 not drudge`. The `?` beside it shows what can be searched for.
@@ -566,7 +611,7 @@ and 2 for a usage or input error.
   month's possible problems, and writes all of it for a server to be made from.
   **`change`** adds changes to a change set from a text or from files people share, checks what they
   do, makes the file to send, reviews one and merges one into the world
-  ([A world of months](#a-world-of-months)). What `change answer --work` writes is the change file with
+  ([Edit Content](#edit-content)). What `change answer --work` writes is the change file with
   your decisions in it, and beside it the file as it was sent (`<file>.world-change.zip`): keep the two
   together. Without the second, the first counts as sent, and decisions it claims about its own changes
   are reported but not applied.

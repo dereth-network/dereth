@@ -28,11 +28,12 @@ use crate::art::Sort;
 use crate::away::Away;
 use crate::census::Counted;
 use crate::center::Center;
-use crate::desk::{At, Opening, Reveals, Shared};
+use crate::desk::{At, Land, Lands, Opening, Reveals, Shared};
 use crate::doer::{Doer, Kept, News, Order, Picture, Wrote};
 use crate::draw;
 use crate::files::Files;
 use crate::hands::{Hands, Part};
+use crate::hangs::{Hangs, Stood};
 use crate::icons::choose::Choose;
 use crate::icons::{Icons, ICON};
 use crate::job::{Jobs, Slot};
@@ -60,6 +61,7 @@ use crate::status::{became, Said};
 use crate::taste::Taste;
 use crate::trip::Choice;
 use crate::verbs::Verb;
+use crate::watch::Watch;
 use crate::whereabouts::Whereabouts;
 use crate::world::World;
 
@@ -166,6 +168,7 @@ pub struct Room {
     nav: Nav,
     form: Form,
     files: Files,
+    hangs: Hangs,
     icons: RefCell<Icons>,
     shapes: RefCell<Shapes>,
     sight: RefCell<Sight>,
@@ -211,6 +214,11 @@ pub struct Room {
     returns: u64,
     changed: Slot<u64, Option<u64>>,
     later: Option<u64>,
+    /// Whether the program that edits land saved, what the world's packs were found to be when it
+    /// was read again for that, and whether that didn't work.
+    watch: Option<Watch>,
+    grown: Option<u64>,
+    unread: bool,
     question: Option<Question>,
     /// What was said of the changes not being kept.
     unkept: Vec<String>,
@@ -219,6 +227,7 @@ pub struct Room {
     /// There are pieces of work that are over.
     olds: bool,
     reveal: Option<Reveals>,
+    lands: Option<Lands>,
     /// The way to the game, where months can be played, and what there is to see of it.
     outing: Option<Outing>,
     glance: Option<Glance>,
@@ -244,7 +253,7 @@ impl Room {
     pub(crate) fn new(
         world: &Arc<World>,
         mut yours: Kept,
-        (opening, player): (&Opening, Option<&Rc<Player>>),
+        (opening, player, stood): (&Opening, Option<&Rc<Player>>, &Stood),
         waker: &Waker,
         ctx: &egui::Context,
     ) -> Result<Self, String> {
@@ -284,6 +293,7 @@ impl Room {
             opening.files.clone(),
             Arc::clone(&opening.others),
             opening.gets.clone(),
+            world.land(),
         );
         let (doer, picture) =
             Doer::start(world, yours, files.shared(), opening.tries, waker.clone())?;
@@ -308,6 +318,7 @@ impl Room {
             nav: Nav::default(),
             form: Form::default(),
             files,
+            hangs: Hangs::new(stood),
             icons: RefCell::default(),
             shapes: RefCell::new(Shapes::new(Arc::clone(&opening.dresser))),
             sight: RefCell::new(Sight::new(left.stood)),
@@ -338,11 +349,15 @@ impl Room {
             returns: 0,
             changed: Slot::default(),
             later: None,
+            watch: Watch::of(world, opening.watches, waker),
+            grown: None,
+            unread: false,
             question: None,
             unkept: Vec::new(),
             closes: false,
             olds: opening.folder.as_deref().is_some_and(shelf::has_olds),
             reveal: opening.reveal.clone(),
+            lands: opening.lands.clone(),
             outing: player.map(|p| Outing::new(Rc::clone(p), along)),
             glance: None,
             folder: opening.folder.clone(),
@@ -390,6 +405,18 @@ impl Room {
         let works = doer || asks || self.jobs.busy() || files.is_busy();
         let looks = self.icons.borrow().is_busy(files) || self.shapes.borrow().is_busy(files);
         !works && !looks && !self.sight.borrow().is_busy(files)
+    }
+
+    /// Whether the program that edits land added to the world's own packs since they were read.
+    #[must_use]
+    pub fn is_outgrown(&self) -> bool {
+        self.watch.as_ref().and_then(Watch::grown).is_some()
+    }
+
+    /// What tells the land of the world's own updates as it was last seen to be saved.
+    #[must_use]
+    pub fn land(&self) -> u64 {
+        self.world.land()
     }
 
     /// How far the month is that the person plays; nothing where months can't be played.
@@ -499,7 +526,7 @@ impl Room {
     /// Nothing came of it, and why: the room stays as it is.
     pub(crate) fn stays(&mut self, why: &str) {
         self.got_nothing();
-        self.later = None;
+        (self.later, self.unread) = (None, true);
         self.toasts.warn(draw::capital(why));
     }
 
@@ -689,6 +716,18 @@ impl Room {
         }
     }
 
+    /// Has the program that edits land show `land`, and says so while that takes a moment.
+    fn edit_land(&mut self, land: &Land) {
+        match self.lands.as_ref().map(|open| open(land)) {
+            None | Some(Ok(true)) => {}
+            Some(Ok(false)) => self.toasts.say("Opening Edit Land & Dungeons…"),
+            Some(Err(why)) => {
+                let why = format!("Couldn't open Edit Land & Dungeons: {why}");
+                self.toasts.warn(why);
+            }
+        }
+    }
+
     fn order(&mut self, order: Order, loud: bool) {
         self.makes |= matches!(&order, Order::Do(act) if matches!(act.what, What::Make { .. }));
         self.judged.ask(&order);
@@ -728,10 +767,22 @@ impl Room {
                     self.sight.get_mut().go_to(Go::Land(blocks));
                     self.open_map();
                 }
+                Wish::OffGround => {
+                    self.open(&Page::Wrong);
+                    if let Leaf::Wrong(page) = self.center.leaf() {
+                        page.off_the_ground();
+                    }
+                }
+                Wish::Rooms(block) => {
+                    self.sight.get_mut().go_to(Go::Rooms(block));
+                    self.open_map();
+                }
                 Wish::Spot(point, name) => {
                     self.sight.get_mut().go_to(Go::Spot(point, name));
                     self.open_map();
                 }
+                Wish::EditLand(_) if second => {}
+                Wish::EditLand(land) => self.edit_land(&land),
                 Wish::Starts => {
                     self.sight.get_mut().go_to(Go::Starts);
                     self.open_map();
@@ -891,6 +942,7 @@ impl Room {
             let look = move || shelf::landed(&folder, &world.annals);
             self.landed.want(&self.jobs, &(), look);
         }
+        self.take_in_what_grew(&ctx);
         let changed = self.is_changed(&ctx);
         let taken = self.taken();
         let annals = &self.world.annals;
@@ -930,6 +982,7 @@ impl Room {
             taste: &self.taste,
             things: &self.things,
             files: &self.files,
+            hangs: &self.hangs,
             icons: &self.icons,
             shapes: &self.shapes,
             sight: &self.sight,
@@ -944,10 +997,12 @@ impl Room {
             landed: self.landed.get(),
             taken,
             play: self.glance.as_ref(),
+            lands: self.lands.is_some(),
             along: self.outing.as_ref().map(|o| &o.choice),
             waits: self.doer.waits(),
             wishes: RefCell::default(),
         };
+        now.hangs.look(&now);
         // What is about one thing or place is all of the world that is shown.
         let then = now.as_shown();
         let mut middle = draw::area(ui, middle);
@@ -1284,6 +1339,7 @@ impl Room {
             taste: &self.taste,
             things: &self.things,
             files: &self.files,
+            hangs: &self.hangs,
             icons: &self.icons,
             shapes: &self.shapes,
             sight: &self.sight,
@@ -1298,6 +1354,7 @@ impl Room {
             landed: self.landed.get(),
             taken: self.taken(),
             play: self.glance.as_ref(),
+            lands: self.lands.is_some(),
             along: self.outing.as_ref().map(|o| &o.choice),
             waits: self.doer.waits(),
             wishes: RefCell::default(),
@@ -1404,7 +1461,25 @@ impl Room {
         self.changed.want(&self.jobs, &self.returns, look);
         let now = self.changed.get().copied().flatten();
         // What is being written here is no other program's.
-        now.is_some() && now != self.later && !self.doer.waits()
+        let other = now.is_some() && now != self.later && !self.doer.waits();
+        // It is read again already.
+        other && (self.grown.is_none() || self.unread)
+    }
+
+    /// Reads the world again when the program that edits land changed the rows of one of its updates,
+    /// or added a pack or artwork: what was changed here stays. While the person types something or holds it, that
+    /// waits.
+    fn take_in_what_grew(&mut self, ctx: &egui::Context) {
+        let Some(grown) = self.watch.as_ref().and_then(Watch::grown) else {
+            return;
+        };
+        let types = self.form.is_typing() || lyceum_widgets::is_typed(ctx);
+        let holds = types || ctx.input(|i| i.pointer.any_down());
+        let waits = holds || self.doer.waits() || self.turn.is_some() || self.getting.is_some();
+        if self.question.is_none() && !waits && self.grown != Some(grown) {
+            (self.grown, self.unread) = (Some(grown), false);
+            self.turn = Some(Turn::Read);
+        }
     }
 
     /// That another program wrote into the world. What was changed here stays: it is looked at anew in

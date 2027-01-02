@@ -203,6 +203,9 @@ pub struct Step {
     pub detail: String,
     /// The name given to the point this step reaches, a checkpoint, when one was.
     pub checkpoint: Option<String>,
+    /// Whether another program wrote in files it names since it was taken: their texts are then
+    /// not what taking it back leaves ([`History::steps_mut`]).
+    pub outdated: bool,
 }
 
 /// The steps a session can take back (undo) and do again (redo).
@@ -250,6 +253,13 @@ impl History {
     /// Only the first `len` steps taken back can be done again.
     pub fn truncate_redo(&mut self, len: usize) {
         self.redo.truncate(len);
+    }
+
+    /// Every step either side, to be changed: another program wrote in files they name, and what
+    /// such a step did is to be done to what the files hold by then, not with the texts it has of
+    /// them ([`Step::outdated`]).
+    pub fn steps_mut(&mut self) -> impl Iterator<Item = &mut Step> + '_ {
+        self.undo.iter_mut().chain(&mut self.redo)
     }
 
     /// Whether a step either side changed `path`.

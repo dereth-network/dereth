@@ -93,6 +93,30 @@ pub struct Report {
 /// world's own.
 pub type Under<'a> = Option<&'a crate::compile::Records>;
 
+/// Whether the finding `line` of these checks is about something the world `c` itself makes or
+/// changes, and not the land it is built over: its record, or any of the landblock it is in. A line
+/// that names no record is the world's.
+#[must_use]
+pub fn is_of_world(c: &Compiled, line: &str) -> bool {
+    let id = line.strip_prefix("0x").and_then(|l| l.get(..8));
+    let Some(id) = id.and_then(|id| u32::from_str_radix(id, 16).ok()) else {
+        return true;
+    };
+    // The line doesn't say which file its record is in.
+    let (first, last) = (id & 0xFFFF_0000, id | 0xFFFF);
+    c.records.iter().any(|(file, own)| {
+        let ids = match file {
+            ModernDat::Cell => first..=last,
+            _ => id..=id,
+        };
+        let under = c.imported.get(file);
+        own.range(ids).any(|(id, r)| {
+            let was = under.and_then(|u| u.get(id));
+            was.is_none_or(|u| u.bytes != r.bytes)
+        })
+    })
+}
+
 /// How many static lights the client keeps for the room a player stands in, at its default
 /// detail: those standing in the room and in the rooms it sees, the nearest first.
 pub const LIGHT_POOL: usize = 40;

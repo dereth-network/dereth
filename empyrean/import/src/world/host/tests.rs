@@ -939,16 +939,21 @@ fn a_months_record_says_which_systems_it_has() {
 /// A world in the folder `own` that begins at the first month of the world whose file is `from`, with
 /// an update of its own.
 fn begun(own: &Path, from: &str) {
-    let patch = own.join("patches/2000-01-mine");
+    begun_at(own, from, FIRST, "2000-01");
+}
+
+/// The same, which begins at the month `at` and whose update is in the month `in_month`.
+fn begun_at(own: &Path, from: &str, at: &str, in_month: &str) {
+    let patch = own.join(format!("patches/{in_month}-mine"));
     fs::create_dir_all(patch.join("packs/fixes")).unwrap();
     fs::write(
         own.join("world.toml"),
-        format!("format_version = 1\nkey = \"own\"\ntitle = \"My Realm\"\ngame = \"ac1\"\nlineage = [\"2000-01-mine\"]\n[ids]\nclasses = [3000000, 3999999]\n[from]\nworld = \"{from}\"\nkey = \"other\"\nmonth = \"{FIRST}\"\n"),
+        format!("format_version = 1\nkey = \"own\"\ntitle = \"My Realm\"\ngame = \"ac1\"\nlineage = [\"{in_month}-mine\"]\n[ids]\nclasses = [3000000, 3999999]\n[from]\nworld = \"{from}\"\nkey = \"other\"\nmonth = \"{at}\"\n"),
     )
     .unwrap();
     fs::write(
         patch.join("patch.toml"),
-        format!("id = \"2000-01-mine\"\ntitle = \"Mine\"\ndate = \"2000-01-01\"\nafter = \"{FIRST}\"\nstatus = \"written\"\npacks = [\"fixes\"]\n"),
+        format!("id = \"{in_month}-mine\"\ntitle = \"Mine\"\ndate = \"{in_month}-01\"\nafter = \"{at}\"\nstatus = \"written\"\npacks = [\"fixes\"]\n"),
     )
     .unwrap();
     let pack = "name = \"fixes\"\nversion = \"1\"\n";
@@ -991,6 +996,71 @@ fn a_world_that_begins_at_a_month_of_another_is_hosted_under_its_own_name() {
     f.options.out = f.dir.0.join("hosted-first");
     f.host(FIRST).unwrap();
     assert_eq!(f.config().server.world_name, format!("My Realm: {FIRST}"));
+}
+
+/// The land of block `lb`, flat, as the older files have it.
+fn flat(lb: u32) -> (u32, Vec<u8>) {
+    let id = lb << 16 | 0xFFFF;
+    let mut out = vec![0; 252];
+    out[..4].copy_from_slice(&id.to_le_bytes());
+    out[170..251].fill(10);
+    (id, out)
+}
+
+/// The hill is at the edge of its landblock, so that the one to the north has a part of it. The
+/// older files don't say a version of any record.
+#[test]
+fn a_world_s_own_land_is_served_over_a_restored_month_and_over_base_files_as_they_are() {
+    use dereth_assets::world::CellLandblock;
+    use dereth_assets::Decode as _;
+    use dereth_dat::testing::classic_container;
+
+    let mut f = Fixture::new("land-edits");
+    let other = f.dir.0.join("world");
+    let text = fs::read_to_string(other.join("world.toml")).unwrap();
+    fs::write(other.join("world.toml"), format!("key = \"other\"\n{text}")).unwrap();
+    let pair = f.dir.0.join("dats/pair");
+    let portal = [(ICON, b"plain".to_vec()), (SETUP, b"plain".to_vec())];
+    let cell = [flat(0x0101), flat(0x0102), (ROOM, b"plain".to_vec())];
+    fs::write(
+        pair.join("portal.dat"),
+        classic_container(0x400, 5, &portal),
+    )
+    .unwrap();
+    fs::write(pair.join("cell.dat"), classic_container(0x100, 4, &cell)).unwrap();
+
+    for month in [FIRST, PLAIN] {
+        let own = f.dir.0.join(format!("own-{month}"));
+        begun(&own, "../world/world.toml");
+        for file in ["world.toml", "patches/2000-01-mine/patch.toml"] {
+            let text = fs::read_to_string(own.join(file)).unwrap();
+            fs::write(own.join(file), text.replace(FIRST, month)).unwrap();
+        }
+        let edits = own.join("patches/2000-01-mine/packs/fixes/edits/landblocks");
+        fs::create_dir_all(&edits).unwrap();
+        let hill = "[[vertex]]\nat = [2, 8]\nheight = 50\n";
+        fs::write(edits.join("0101.toml"), hill).unwrap();
+        f.options.world = own.join("world.toml");
+        f.options.out = f.dir.0.join(format!("hosted-{month}"));
+        let height = |lb: u32, y: usize| {
+            let base = DatFile::open(&pair.join("cell.dat")).unwrap();
+            let overlay = OverlayDir::new(&f.out(&f.config().dat_overlay.path)).unwrap();
+            let over = overlay
+                .layer_over(ModernDat::Cell, &base, Some(&f.record().world_key))
+                .unwrap()?;
+            let id = DataId(lb << 16 | 0xFFFF);
+            let bytes = over.record(id).map(|_| over.read(id).unwrap())?;
+            let land = CellLandblock::decode_payload_for(EraId::Infiltration, id, &bytes);
+            Some(land.unwrap().height[2 * 9 + y])
+        };
+        // The month it begins at keeps its land.
+        f.host(month).unwrap();
+        assert_eq!((height(0x0101, 8), height(0x0102, 0)), (None, None));
+        f.host("2000-01-mine").unwrap();
+        assert_eq!(height(0x0101, 8), Some(50), "{month}");
+        assert_eq!(height(0x0102, 0), Some(50), "{month}");
+        assert_eq!(height(0x0101, 7), Some(10));
+    }
 }
 
 /// A land for the world of `f` in the folder `at`, made by the recipe that world gives or by
@@ -1696,6 +1766,27 @@ impl Fixture {
         fs::write(lock_at, lock).unwrap();
     }
 
+    /// Has the month [`OTHER_PAIR`] be played on the last retail files, which hold `cells`.
+    fn last_files(&self, cells: &[(u32, Vec<u8>)]) {
+        let last = Catalogue::built_in();
+        let last = &last.set(END_OF_RETAIL).unwrap().iterations;
+        let (portal, cell) = (last.portal.unwrap(), last.cell.unwrap());
+        let patch = self.dir.0.join("world/patches").join(OTHER_PAIR);
+        let patch = patch.join("patch.toml");
+        let text = fs::read_to_string(&patch).unwrap();
+        let text = text
+            .replace(
+                "portal_iteration = 9",
+                &format!("portal_iteration = {portal}"),
+            )
+            .replace("cell_iteration = 8", &format!("cell_iteration = {cell}"));
+        fs::write(&patch, text).unwrap();
+        let pair = self.dir.0.join("dats/last");
+        let records = [(SETUP, b"plain".to_vec()), (ICON, b"plain".to_vec())];
+        dat_of(&pair, "portal.dat", PORTAL_DATFILE, portal, &records);
+        dat_of(&pair, "cell.dat", CELL_DATFILE, cell, cells);
+    }
+
     /// What the folder serves for the portal record `id`, and the revision it is in.
     fn sent(&self, id: u32) -> Option<(Vec<u8>, u32)> {
         let base = DatFile::open(&self.dir.0.join("dats/pair/portal.dat")).unwrap();
@@ -1763,24 +1854,7 @@ fn a_changed_record_alone_is_sent_to_a_player_who_was_here() {
 #[test]
 fn the_retail_client_is_sent_a_world_s_artwork_over_the_last_files_alone() {
     let mut f = Fixture::new("own-retail");
-    let last = Catalogue::built_in();
-    let last = &last.set(END_OF_RETAIL).unwrap().iterations;
-    let (portal, cell) = (last.portal.unwrap(), last.cell.unwrap());
-    let patch = f.dir.0.join("world/patches").join(OTHER_PAIR);
-    let patch = patch.join("patch.toml");
-    let text = fs::read_to_string(&patch).unwrap();
-    let text = text
-        .replace(
-            "portal_iteration = 9",
-            &format!("portal_iteration = {portal}"),
-        )
-        .replace("cell_iteration = 8", &format!("cell_iteration = {cell}"));
-    fs::write(&patch, text).unwrap();
-    let pair = f.dir.0.join("dats/last");
-    let records = [(SETUP, b"plain".to_vec()), (ICON, b"plain".to_vec())];
-    dat_of(&pair, "portal.dat", PORTAL_DATFILE, portal, &records);
-    let records = [(ROOM, b"plain".to_vec())];
-    dat_of(&pair, "cell.dat", CELL_DATFILE, cell, &records);
+    f.last_files(&[(ROOM, b"plain".to_vec())]);
     let sent = |f: &Fixture| f.config().ddd.enable_dat_patching;
     let readme = |f: &Fixture| fs::read_to_string(f.out(README)).unwrap();
 
@@ -1918,6 +1992,32 @@ fn a_world_s_check_looks_among_what_it_brings_and_says_what_has_no_id() {
     }
 }
 
+/// Which number a room gets depends on how many the landblock has already.
+#[test]
+fn numbering_a_room_needs_the_data_files() {
+    let f = Fixture::new("own-rooms");
+    let own = f.dir.0.join("own");
+    let other = f.dir.0.join("world/world.toml");
+    let text = fs::read_to_string(&other).unwrap();
+    fs::write(&other, format!("key = \"other\"\n{text}")).unwrap();
+    begun(&own, "../world/world.toml");
+    let edits = own.join("patches/2000-01-mine/packs/fixes/edits/landblocks");
+    fs::create_dir_all(&edits).unwrap();
+    let room = "[[cell]]\nname = \"nook\"\nenvironment = 0x0D000001\nsurfaces = []\nat = [1.0, 1.0, 1.0]\nportals = []\n";
+    fs::write(edits.join("0101.toml"), room).unwrap();
+    let args = [
+        "--world".to_owned(),
+        own.join("world.toml").display().to_string(),
+    ];
+    let number = || crate::world::own::run_number(&args).map(|_| own.join("world.lock").exists());
+    let said = number().unwrap_err();
+    assert!(said.contains("needs the data files (--dats"), "{said}");
+    let lock = "[cell]\n\"fixes:nook@0101\" = 0x01010100\n";
+    fs::write(own.join("world.lock"), lock).unwrap();
+    assert_eq!(number(), Ok(true), "it has one");
+    assert_eq!(fs::read_to_string(own.join("world.lock")).unwrap(), lock);
+}
+
 #[test]
 fn numbering_a_world_gives_ids_to_what_has_none_and_keeps_the_rest() {
     let f = Fixture::new("own-number");
@@ -2003,6 +2103,62 @@ fn a_world_s_folder_is_all_that_somebody_else_needs_to_host_it_with_its_artwork(
     assert_eq!(all.map(|id| f.sent(id).unwrap().0), was);
 }
 
+/// A landblock of level ground, as the cell file holds it.
+fn level(landblock: u32) -> Vec<u8> {
+    let mut b = [landblock | 0xFFFF, 0].map(u32::to_le_bytes).concat();
+    b.resize(8 + 81 * 2, 0);
+    b.resize(b.len() + 81, 7);
+    b.push(0);
+    b
+}
+
+/// The land a world changes is in its folder as what it changes, never as the game's own land, and
+/// is made anew of the files of whoever hosts it: over the last files, for the retail client too.
+#[test]
+fn a_world_s_folder_is_all_that_somebody_else_needs_to_host_it_with_its_land() {
+    const HILL: u32 = 0xA9B4_FFFF;
+    const FAR: u32 = 0xA9C0_FFFF;
+    let mut f = Fixture::new("land-given");
+    f.last_files(&[(HILL, level(HILL)), (FAR, level(FAR))]);
+    let other = f.dir.0.join("world/world.toml");
+    let text = fs::read_to_string(&other).unwrap();
+    fs::write(&other, format!("key = \"other\"\n{text}")).unwrap();
+    let author = f.dir.0.join("author/my-realm");
+    begun_at(&author, "../../world/world.toml", OTHER_PAIR, "2000-03");
+    let edits = author.join("patches/2000-03-mine/packs/fixes/edits/landblocks");
+    fs::create_dir_all(&edits).unwrap();
+    let hill = "[[vertex]]\nat = [3, 4]\nheight = 90\n";
+    fs::write(edits.join("A9B4.toml"), hill).unwrap();
+    f.options.world = author.join("world.toml");
+    let served = |f: &Fixture, id: u32| {
+        let base = DatFile::open(&f.dir.0.join("dats/last/cell.dat")).unwrap();
+        let overlay = OverlayDir::new(&f.out(&f.config().dat_overlay.path)).unwrap();
+        let key = f.record().world_key;
+        let over = overlay.layer_over(ModernDat::Cell, &base, Some(&key));
+        over.unwrap().unwrap().read(DataId(id)).ok()
+    };
+    f.host("2000-03-mine").unwrap();
+    let mut raised = level(HILL);
+    raised[8 + 81 * 2 + 3 * 9 + 4] = 90;
+    assert_eq!(served(&f, HILL), Some(raised.clone()));
+    assert_eq!(served(&f, FAR), None, "the land it leaves alone");
+    assert!(f.config().ddd.enable_dat_patching, "the retail client's");
+
+    let theirs = f.dir.0.join("theirs/a/b/my-realm");
+    copy_all(&author, &theirs);
+    fs::remove_dir_all(&author).unwrap();
+    let holds = |file: &Path| fs::read(file).unwrap().windows(30).any(|w| w == [7; 30]);
+    assert!(holds(&f.dir.0.join("dats/last/cell.dat")));
+    assert!(!files_in(&theirs).iter().any(|f| holds(f)));
+    f.options.world = theirs.join("world.toml");
+    f.options.out = f.dir.0.join("hosted-there");
+    let text = fs::read_to_string(&f.options.world).unwrap();
+    let text = text.replace("../../world/world.toml", "../../../../world/world.toml");
+    fs::write(&f.options.world, text).unwrap();
+    f.host("2000-03-mine").unwrap();
+    assert_eq!(served(&f, HILL), Some(raised));
+}
+
 /// Every file in the folder `dir`, and in those in it.
 fn files_in(dir: &Path) -> Vec<PathBuf> {
     let all = fs::read_dir(dir).unwrap().map(|e| e.unwrap().path());
@@ -2033,7 +2189,7 @@ fn a_release_that_would_lose_what_the_world_brings_is_refused() {
     args[5] = out.to_str().unwrap().to_owned();
     let said = crate::world::release::run(&args).unwrap_err();
     assert!(
-        said.contains("textures, models or looks of its own"),
+        said.contains("textures, models, looks or land of its own"),
         "{said}"
     );
     assert!(said.contains("publish the world's folder"), "{said}");

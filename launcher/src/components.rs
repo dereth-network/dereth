@@ -638,7 +638,7 @@ pub fn views(shared: &Shared) -> Vec<View> {
                             .map(|f| f.version()),
                         months: l.months,
                         content: l.content,
-                        land: !l.months,
+                        land: !l.months || l.begins.is_some(),
                         made_from: l.made_from.clone(),
                         begins: l.begins.clone(),
                         starts: l.starts.clone(),
@@ -2542,11 +2542,18 @@ fn editor_args(
     args
 }
 
-/// The editor's arguments for a world of months, opened at them, with the folders of the game's data
-/// files its map is drawn from. The Library's own folder is one: what is downloaded to play a month
-/// stays there, where a month that is hosted finds it.
-fn months_args(world: &Path, dats: &[Option<PathBuf>], library: &Path) -> Vec<std::ffi::OsString> {
-    let mut args = vec!["--months".into(), world.as_os_str().to_owned()];
+/// The editor's arguments for a world of months, to edit what `edit` says of it, with the folders of
+/// the game's data files its months are made from. The Library's own folder is one: what is downloaded
+/// to play a month stays there, where a month that is hosted finds it.
+fn months_args(
+    world: &Path,
+    edit: Edit,
+    dats: &[Option<PathBuf>],
+    library: &Path,
+) -> Vec<std::ffi::OsString> {
+    let months = (edit == Edit::Content).then(|| "--months".into());
+    let mut args: Vec<std::ffi::OsString> = months.into_iter().collect();
+    args.push(world.as_os_str().to_owned());
     let library = library.to_owned();
     for folder in dats.iter().flatten().chain([&library]) {
         if folder.is_dir() {
@@ -2570,6 +2577,24 @@ const LYCEUM_HAS_MONTHS: releases::Version = releases::Version {
 fn opens_months(version: Option<&str>) -> bool {
     version.is_none_or(|v| releases::Version::parse(v).is_some_and(|v| v >= LYCEUM_HAS_MONTHS))
 }
+
+/// The first Lyceum that opens the land of a world that begins at a month.
+const LYCEUM_HAS_MONTH_LAND: releases::Version = releases::Version {
+    major: 0,
+    minor: 3,
+    patch: 11,
+    rc: None,
+};
+
+/// Whether a Lyceum of version `version` opens the land of a world that begins at a month: this
+/// checkout's build (`None`) always.
+fn opens_month_land(version: Option<&str>) -> bool {
+    version.is_none_or(|v| releases::Version::parse(v).is_some_and(|v| v >= LYCEUM_HAS_MONTH_LAND))
+}
+
+/// What is said to somebody whose Lyceum can't.
+const MONTH_LAND_NEEDS_LYCEUM: &str =
+    "Update Lyceum first: this one can't open the land of a world that starts from a month.";
 
 /// What is said to somebody whose Lyceum can't open a world at its months.
 pub(crate) const MONTHS_NEED_LYCEUM: &str =
@@ -2637,10 +2662,15 @@ fn open_editor(
         let edit = edit.unwrap_or_else(|| Edit::usual(&world));
         edit.may(&world)?;
         crate::host_months::find_start(&world, library)?;
-        let months = edit == Edit::Content;
-        let opens_content = opens_months(lyceum_version(&store).as_deref());
-        if months && !opens_content {
+        let version = lyceum_version(&store);
+        let opens_content = opens_months(version.as_deref());
+        // The land of any other world is over one set of data files, not a month's.
+        let months = edit == Edit::Content || crate::lyceum_world::has_months(&world);
+        if edit == Edit::Content && !opens_content {
             return Err(MONTHS_NEED_LYCEUM.into());
+        }
+        if edit == Edit::Land && months && !opens_month_land(version.as_deref()) {
+            return Err(MONTH_LAND_NEEDS_LYCEUM.into());
         }
         // Listed at once, whatever Lyceum itself remembers of it.
         if !crate::world_repos::is_kept(&world) {
@@ -2650,7 +2680,7 @@ fn open_editor(
         cmd.args(if months {
             // What is still downloaded is found there once it is whole.
             let _ = std::fs::create_dir_all(library);
-            months_args(&world, &[classic, dats], library)
+            months_args(&world, edit, &[classic, dats], library)
         } else {
             let dats = land_dats(recent_dats(), dats).ok_or(LAND_NEEDS_DATS)?;
             editor_args(
@@ -3903,7 +3933,8 @@ mod tests {
     fn a_world_of_months_is_opened_at_them() {
         let here = std::env::temp_dir();
         let world = here.join("my-dereth").join("world.toml");
-        let args = months_args(&world, &[None, Some(here.join("not there"))], &here);
+        let dats = [None, Some(here.join("not there"))];
+        let args = months_args(&world, Edit::Content, &dats, &here);
         let expected: [&std::ffi::OsStr; 6] = [
             "--months".as_ref(),
             world.as_ref(),
@@ -3913,14 +3944,20 @@ mod tests {
             here.as_ref(),
         ];
         assert_eq!(args, expected);
+        // Its land is opened over the same folders.
+        let args = months_args(&world, Edit::Land, &dats, &here);
+        assert_eq!(args, expected[1..]);
+        assert!(opens_month_land(None) && opens_month_land(Some("0.3.11")));
+        assert!(!opens_month_land(Some("0.3.10")));
         assert!(opens_months(None), "this checkout's");
         assert!(opens_months(Some("0.3.11")));
         assert!(!opens_months(Some("0.3.10")));
         assert!(!opens_months(Some("")));
     }
 
-    /// A world of months has its content edited and never its land; a world of Lyceum's own has its
-    /// land and no content apart; a world repository on a land of its own has both.
+    /// A world of months has its content edited and never its land, unless it is one of somebody's own
+    /// that begins at a month; a world of Lyceum's own has its land and no content apart; a world
+    /// repository on a land of its own has both.
     #[test]
     fn each_world_is_edited_for_what_it_has() {
         let temp = tempfile::tempdir().unwrap();
@@ -3948,7 +3985,7 @@ mod tests {
             )
         };
         assert_eq!(offers(&months), (true, false, Edit::Content));
-        assert_eq!(offers(&begun), (true, false, Edit::Content));
+        assert_eq!(offers(&begun), (true, true, Edit::Content));
         assert_eq!(offers(&pack), (false, true, Edit::Land));
         assert_eq!(offers(&own_land), (true, true, Edit::Land));
 
@@ -4085,7 +4122,7 @@ mod tests {
             let header = crate::lyceum_world::header(&world);
             assert_eq!(header.title.as_deref(), Some("Winter \"Event\" & Co"));
             assert_eq!(Edit::usual(&world), Edit::Content);
-            assert!(Edit::Land.may(&world).is_err());
+            assert_eq!(Edit::Land.may(&world), Ok(()));
             println!("{}: {}", month, crate::host_months::called(&from.month));
             println!("again: {}", begin(month).unwrap_err());
         }

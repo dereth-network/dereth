@@ -44,12 +44,15 @@ use dereth_primitives::land_grid::LandGrid;
 use dereth_primitives::{DataId, Frame, Quat, Vec3};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, Value};
 
+pub use dereth_land_edits::grid::{outdoor_cell, vertex_owner};
+
 use crate::compile::{
     self, copies, gather_vertices, read_compiled, Compiled, Field, PointSets, Records, Staged,
     StaticOrigin, VertexSets, NEW_RECORD_VERSION,
 };
 use crate::dats::DatSet;
 use crate::error::{Error, Loc};
+use crate::footprint::Extent;
 use crate::lock::Lock;
 use crate::source::{self, Height, Pack, Place, Rotation, SqlFile};
 use crate::sql_ids;
@@ -338,6 +341,90 @@ pub enum Op {
     Batch(Vec<Op>),
 }
 
+/// The text of each file, or that there is none.
+type Texts = BTreeMap<PathBuf, Option<String>>;
+
+/// What files of the mirror were turned from and into, each text as the whole thing it is.
+type Turns = BTreeMap<PathBuf, (Option<String>, Option<String>)>;
+
+/// What of the rows isn't saved.
+#[derive(Debug, Default)]
+struct Unsaved {
+    mine: Turns,
+    /// What was placed here and was never saved, by its file.
+    placed: BTreeMap<PathBuf, String>,
+    /// The file of what is taken away, as it is saved and as it is.
+    removals: (Option<String>, Option<String>),
+    contested: BTreeSet<PathBuf>,
+}
+
+/// What a world's update is once it was read again ([`Session::stand_again`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Again {
+    /// The landblocks where somebody stands otherwise.
+    pub touched: Touched,
+    /// The numbers of who was placed here that something else has by now, each with the one they
+    /// have instead.
+    pub numbers: BTreeMap<String, String>,
+    /// Why what was changed here couldn't be made again, for each that couldn't: it is lost.
+    pub lost: Vec<String>,
+}
+
+/// Texts of files by their paths, as [`with_numbers`] gives them other numbers.
+trait Numbered {
+    fn numbered(self, other: &dyn Fn(&str) -> String) -> Self;
+}
+
+impl Numbered for Option<String> {
+    fn numbered(self, other: &dyn Fn(&str) -> String) -> Self {
+        self.map(|t| other(&t))
+    }
+}
+
+impl Numbered for (Option<String>, Option<String>) {
+    fn numbered(self, other: &dyn Fn(&str) -> String) -> Self {
+        (self.0.numbered(other), self.1.numbered(other))
+    }
+}
+
+/// The files `all` of a mirror with each of `numbers` in place of what it was, in their names too.
+fn with_numbers<T: Numbered>(
+    all: BTreeMap<PathBuf, T>,
+    numbers: &BTreeMap<String, String>,
+) -> BTreeMap<PathBuf, T> {
+    let other = |t: &str| {
+        // One may be given what another one had.
+        let marked =
+            |t: String, (n, old): (usize, &String)| t.replace(old, &format!("\u{0}{n}\u{0}"));
+        let text = numbers.keys().enumerate().fold(t.to_owned(), marked);
+        let given =
+            |t: String, (n, new): (usize, &String)| t.replace(&format!("\u{0}{n}\u{0}"), new);
+        numbers.values().enumerate().fold(text, given)
+    };
+    let of = |(path, text): (PathBuf, T)| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let path = path.with_file_name(other(&name));
+        (path, text.numbered(&other))
+    };
+    all.into_iter().map(of).collect()
+}
+
+/// Who stands where as what: the cell, the place and the model, by landblock and number.
+type StandingBy = BTreeMap<(u16, String), (u32, Frame, Option<DataId>)>;
+
+/// The items that a pack's file of what it takes away, whose text is `text`, names.
+fn removed_items(text: Option<&str>) -> BTreeSet<String> {
+    let table: toml::Table = text.and_then(|t| t.parse().ok()).unwrap_or_default();
+    let rows = table.get("remove").and_then(toml::Value::as_array);
+    let names = rows.into_iter().flatten().flat_map(|r| {
+        let several = r.get("items").and_then(toml::Value::as_array);
+        several.into_iter().flatten().chain(r.get("item"))
+    });
+    (names.filter_map(toml::Value::as_str))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// What an operation, an undo or a redo reached.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Touched {
@@ -521,11 +608,18 @@ pub struct Session {
     base: DatSet,
     packs: Vec<Pack>,
     target: usize,
+    /// The pack being edited, while it isn't in the world yet: the first save puts it there.
+    new_pack: Option<crate::repo_world::NewPack>,
+    /// What is in the portal's files of the month the world starts from, by id.
+    month: Option<std::collections::HashSet<u32>>,
     opened_lock: Lock,
     /// The ids as the lockfile was last read or saved.
     saved_lock: Lock,
     /// The files the last save left as they are ([`Session::changed_elsewhere`]).
     elsewhere: BTreeSet<PathBuf>,
+    /// Files of rows where a field that isn't saved was changed by another program too: the next
+    /// save leaves them, and asks.
+    contested: BTreeSet<PathBuf>,
     compiled: Compiled,
     /// What the record checks found of each record when the world was last checked, and what the
     /// session has changed since ([`Self::check`]).
@@ -1451,24 +1545,6 @@ fn today() -> String {
     format!("{y:04}-{m:02}-{d:02} 00:00:00")
 }
 
-/// The landblock that owns world vertex `(gx, gy)` of land grid `grid` when no file sets it yet,
-/// and its local coordinates there: local 0 to one short of the block's squares inside a
-/// landblock, so an east or north edge belongs to the next one; the world's own far edge to the
-/// last.
-#[must_use]
-pub fn vertex_owner(grid: &LandGrid, gx: u32, gy: u32) -> (u16, u8, u8) {
-    crate::land::world_grid(*grid).owner(gx, gy)
-}
-
-/// The outdoor cell of landblock meters `(x, y)`, `1` to `0x40`.
-#[must_use]
-pub fn outdoor_cell(x: f32, y: f32) -> u32 {
-    let cell = |v: f32| {
-        u32::try_from(dereth_primitives::num::floor_to_i32(v / 24.0).clamp(0, 7)).unwrap_or(0)
-    };
-    1 + cell(x) * 8 + cell(y)
-}
-
 /// A token's symbol, qualified for the pack whose file names it: `{{wcid:guide}}` in pack
 /// `holtburg` is `holtburg:guide`. `None` for a value that is no token.
 /// Weenie `w` as a message names it: its class, or its symbol.
@@ -1559,10 +1635,39 @@ impl Session {
         target: Option<&str>,
         ac2: Option<dereth_ac2_convert::source::Ac2>,
     ) -> Result<Self, Error> {
+        Self::open_over(world, None, dats, target, ac2)
+    }
+
+    /// [`Session::open_world`] a world that begins at a month of another
+    /// ([`crate::repo_world::begun_world`]). Where its newest update has no pack yet, what is changed
+    /// goes in one that the first save makes.
+    ///
+    /// # Errors
+    /// As [`Session::open_with`].
+    pub fn open_begun(
+        begun: crate::repo_world::Begun,
+        dats: &Path,
+        target: Option<&str>,
+    ) -> Result<Self, Error> {
+        let mut s = Self::open_over(begun.world, begun.new_pack, dats, target, None)?;
+        s.month = Some(crate::month_records::of(&s.compiled, &s.base));
+        Ok(s)
+    }
+
+    fn open_over(
+        world: World,
+        new_pack: Option<crate::repo_world::NewPack>,
+        dats: &Path,
+        target: Option<&str>,
+        ac2: Option<dereth_ac2_convert::source::Ac2>,
+    ) -> Result<Self, Error> {
         let packs = world
             .packs
             .iter()
-            .map(|p| source::read_pack(p))
+            .map(|p| match &new_pack {
+                Some(new) if new.dir == *p => source::headed(p, &new.header),
+                _ => source::read_pack(p),
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let mut names = BTreeSet::new();
         for p in &packs {
@@ -1593,8 +1698,11 @@ impl Session {
             base,
             packs,
             target,
+            new_pack,
+            month: None,
             saved_lock: opened_lock.clone(),
             elsewhere: BTreeSet::new(),
+            contested: BTreeSet::new(),
             opened_lock,
             compiled,
             region,
@@ -1858,6 +1966,12 @@ impl Session {
     #[must_use]
     pub fn target(&self) -> usize {
         self.target
+    }
+
+    /// The records of the month the world starts from, when it starts from one
+    /// ([`Self::has_record`]).
+    pub(crate) fn month(&self) -> Option<&std::collections::HashSet<u32>> {
+        self.month.as_ref()
     }
 
     /// The world as compiled now.
@@ -3127,6 +3241,14 @@ impl Session {
         crate::dungeons::retail(&|id| self.base.cell.read(id).ok(), self.base.era)
     }
 
+    /// Whether landblock `lb` is a dungeon's: one of the world's own, or one a pack names.
+    #[must_use]
+    pub fn is_dungeon(&self, lb: u16) -> bool {
+        let read = |id| self.base.cell.read(id).ok();
+        self.dungeon_info(lb).name.is_some()
+            || crate::dungeons::cells(&read, self.base.era, lb).is_some()
+    }
+
     /// What the portals the server knows call the dungeons they lead into, by landblock.
     #[must_use]
     pub fn portal_names(&self) -> BTreeMap<u16, String> {
@@ -3310,28 +3432,8 @@ impl Session {
         let Some(b) = info.buildings.get(index) else {
             return Vec::new();
         };
-        let cells = self.cells(lb);
-        let doorways: Vec<u16> = b.portals.iter().map(|p| p.other_cell_id).collect();
-        let inside = crate::cells::building_cells(&doorways, &cells);
-        let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
-        for c in &inside {
-            let Some(cell) = cells.get(c) else { continue };
-            let Some(e) = self.environment(cell.environment) else {
-                continue;
-            };
-            let Some(cs) = e.cells.get(usize::from(cell.cell_struct)) else {
-                continue;
-            };
-            for v in &cs.vertex_array.vertices {
-                let p = dereth_primitives::frame::localtoglobal(&cell.frame, v.position);
-                lo = [lo[0].min(p.x), lo[1].min(p.y)];
-                hi = [hi[0].max(p.x), hi[1].max(p.y)];
-            }
-        }
-        let over = |s: &Spawn| {
-            let o = s.frame.origin;
-            o.x >= lo[0] - 2.0 && o.x <= hi[0] + 2.0 && o.y >= lo[1] - 2.0 && o.y <= hi[1] + 2.0
-        };
+        let (inside, extent) = self.building_extent(b, &self.cells(lb));
+        let over = |s: &Spawn| extent.reaches(s.frame.origin, 2.0);
         self.spawns()
             .into_iter()
             .filter(|s| s.landblock() == lb)
@@ -3345,6 +3447,43 @@ impl Session {
                 }
             })
             .collect()
+    }
+
+    /// The cells of building `b` among its landblock's `cells`, and how far they reach.
+    fn building_extent(
+        &self,
+        b: &dereth_assets::world::BuildInfo,
+        cells: &BTreeMap<u16, dereth_assets::world::EnvCell>,
+    ) -> (BTreeSet<u16>, Extent) {
+        let doorways: Vec<u16> = b.portals.iter().map(|p| p.other_cell_id).collect();
+        let inside = crate::cells::building_cells(&doorways, cells);
+        let mut extent = Extent::default();
+        for c in &inside {
+            let Some(cell) = cells.get(c) else { continue };
+            let Some(e) = self.environment(cell.environment) else {
+                continue;
+            };
+            let Some(cs) = e.cells.get(usize::from(cell.cell_struct)) else {
+                continue;
+            };
+            for v in &cs.vertex_array.vertices {
+                extent.add(dereth_primitives::frame::localtoglobal(
+                    &cell.frame,
+                    v.position,
+                ));
+            }
+        }
+        (inside, extent)
+    }
+
+    /// How far the rooms of each building of landblock `lb` reach.
+    pub(crate) fn building_extents(&self, lb: u16) -> Vec<Extent> {
+        let Some(info) = self.statics(lb).filter(|i| !i.buildings.is_empty()) else {
+            return Vec::new();
+        };
+        let cells = self.cells(lb);
+        let all = info.buildings.iter();
+        all.map(|b| self.building_extent(b, &cells).1).collect()
     }
 
     /// Where each static of landblock `lb`'s compiled statics record came from, in its order.
@@ -3474,11 +3613,16 @@ impl Session {
     /// setup each is drawn with when the session knows it.
     #[must_use]
     pub fn spawns(&self) -> Vec<Spawn> {
+        self.spawns_and(&self.shown)
+    }
+
+    /// The packs' spawns, and the server's own in landblocks `lbs`, but those a pack writes again
+    /// or takes away.
+    pub(crate) fn spawns_and(&self, lbs: &BTreeSet<u16>) -> Vec<Spawn> {
         let classes = self.pack_class_facts();
         let mut out = self.pack_spawns(classes);
-        // The server's own in the landblocks shown, but those a pack writes again or takes away.
         let taken = self.server_taken();
-        for lb in &self.shown {
+        for lb in lbs {
             for i in self.retail_instances.get(lb).into_iter().flatten() {
                 out.extend(self.server_spawn(*lb, i, &taken, classes));
             }
@@ -3886,11 +4030,304 @@ impl Session {
             crate::mirror::Mirror::new(repo, &names, layer, &sql_dir).map_err(Error::Refused)?;
         let files = mirror.files(repo).map_err(Error::Refused)?;
         let below = mirror.below_sql().map_err(Error::Refused)?;
-        self.close_repository()?;
-        let mut texts = BTreeMap::new();
-        for (path, text) in &files {
-            texts.insert(path.clone(), Some(text.clone()));
+        self.take_mirror(mirror, files, |s| s.learn_below(&below))
+    }
+
+    /// Edit what stands in the world's newest update, a month of a world that starts from another:
+    /// what stands there below it is the server's content from now, and each thing the pack being
+    /// edited has rows of is a file of its SQL, as [`Self::open_repository`] has them.
+    ///
+    /// # Errors
+    /// A world that doesn't compile with it.
+    pub fn open_standing(&mut self, standing: crate::standing::Standing) -> Result<(), Error> {
+        let (mirror, files, content) = standing.into_parts();
+        self.take_mirror(mirror, files, |s| s.learn_content(content, true))
+    }
+
+    /// What stands in the update that is edited read again, now that another program saved some of
+    /// it: as [`Self::open_standing`], and what was changed here and isn't saved is changed in it
+    /// too, field by field. Where that program changed the same field of the same thing, it stays as
+    /// it was changed here, and the next save asks which is kept ([`Self::changed_elsewhere`]). What
+    /// was placed here and isn't saved gets another number where that program took its own. A step
+    /// from before takes back or does again what it did to each field, and leaves the others as that
+    /// program has them.
+    ///
+    /// # Errors
+    /// As [`Self::open_standing`]. A change that can't be made to what is there now is told in what
+    /// this answers, and the others are made.
+    pub fn stand_again(&mut self, standing: crate::standing::Standing) -> Result<Again, Error> {
+        let before = self.standing_by_guid();
+        let was = self.unsaved_rows().map_err(Error::Refused)?;
+        let rows: BTreeSet<PathBuf> = (self.sources.iter())
+            .map(|(p, _)| p.to_path_buf())
+            .filter(|p| self.is_rows(p))
+            .collect();
+        for p in &rows {
+            self.sources.forget(p);
         }
+        self.elsewhere.retain(|p| !rows.contains(p));
+        self.open_standing(standing)?;
+
+        let Unsaved {
+            mut mine,
+            placed,
+            removals: (saved, now),
+            contested,
+        } = was;
+        let numbers = self.numbers_again(&placed, &mine)?;
+        if !numbers.is_empty() {
+            mine = with_numbers(mine, &numbers);
+            for step in self.history.steps_mut() {
+                step.before = with_numbers(std::mem::take(&mut step.before), &numbers);
+                step.after = with_numbers(std::mem::take(&mut step.after), &numbers);
+            }
+        }
+        let mut lost = Vec::new();
+        let texts = self.removals_again(saved.as_deref(), now.as_deref())?;
+        let removals: BTreeMap<_, _> = texts.into_iter().collect();
+        if self.done_again(&mine, removals.clone()).is_err() {
+            // Most of them can be made all the same.
+            let none = BTreeMap::new();
+            if let Err(e) = self.done_again(&none, removals) {
+                lost.push(e.to_string());
+            }
+            for (path, turn) in mine {
+                let one = BTreeMap::from([(path, turn)]);
+                if let Err(e) = self.done_again(&one, BTreeMap::new()) {
+                    lost.push(e.to_string());
+                }
+            }
+        }
+        self.contested.extend(contested);
+
+        let after = self.standing_by_guid();
+        let other = |a: &StandingBy, b: &StandingBy| -> Vec<u16> {
+            let all = a.iter().filter(|(k, v)| b.get(*k) != Some(*v));
+            all.map(|((lb, _), _)| *lb).collect()
+        };
+        let mut landblocks: BTreeSet<u16> = other(&before, &after).into_iter().collect();
+        landblocks.extend(other(&after, &before));
+        Ok(Again {
+            touched: Touched {
+                landblocks,
+                ..Touched::default()
+            },
+            numbers,
+            lost,
+        })
+    }
+
+    /// What of the rows isn't saved, before they are read again, and every step made ready to be
+    /// done to what they are by then.
+    fn unsaved_rows(&mut self) -> Result<Unsaved, String> {
+        let mut out = Unsaved::default();
+        let Some(m) = self.mirror.take() else {
+            return Ok(out);
+        };
+        let done = (|| {
+            let paths: Vec<PathBuf> = (self.sources.iter())
+                .filter(|(p, _)| m.holds(p) && self.sources.differs(p))
+                .map(|(p, _)| p.to_path_buf())
+                .collect();
+            for p in paths {
+                let saved = self.sources.stored(&DiskStore, &p);
+                let now = self.sources.text(&DiskStore, &p);
+                let turn = m.completed(saved.as_deref(), now.as_deref())?;
+                out.mine.insert(p, turn);
+            }
+            for step in self.history.steps_mut().filter(|s| !s.outdated) {
+                let held = step.after.keys().filter(|p| m.holds(p));
+                let held: Vec<PathBuf> = held.cloned().collect();
+                for p in held {
+                    let of = |all: &BTreeMap<_, Option<String>>| all.get(&p).cloned().flatten();
+                    let (before, after) = (of(&step.before), of(&step.after));
+                    let (before, after) = m.completed(before.as_deref(), after.as_deref())?;
+                    step.before.insert(p.clone(), before);
+                    step.after.insert(p, after);
+                }
+                step.outdated = true;
+            }
+            // What was placed here and was never saved.
+            let steps = self.history.steps_mut();
+            let turns = steps.flat_map(|s| s.before.iter().chain(&s.after));
+            let all = turns.chain(out.mine.iter().flat_map(|(p, t)| [(p, &t.0), (p, &t.1)]));
+            let some: BTreeMap<&PathBuf, &String> =
+                all.filter_map(|(p, t)| Some((p, t.as_ref()?))).collect();
+            for (path, text) in some.into_iter().filter(|(p, _)| m.holds(p)) {
+                if self.sources.stored(&DiskStore, path).is_some() {
+                    continue;
+                }
+                for (item, kind, _) in m.items(Some(text))? {
+                    if kind == crate::mirror::PLACEMENT && !m.below_has(&item) {
+                        out.placed.insert(path.clone(), item);
+                    }
+                }
+            }
+            let file = m.pack.join(crate::mirror::REMOVALS);
+            let saved = self.sources.stored(&DiskStore, &file);
+            out.removals = (saved, self.sources.text(&DiskStore, &file));
+            out.contested = std::mem::take(&mut self.contested);
+            Ok(())
+        })();
+        self.mirror = Some(m);
+        done.map(|()| out)
+    }
+
+    /// Another number for each of those `placed` here, by their files, whose own something else has
+    /// by now, as their texts write the two.
+    fn numbers_again(
+        &mut self,
+        placed: &BTreeMap<PathBuf, String>,
+        mine: &Turns,
+    ) -> Result<BTreeMap<String, String>, Error> {
+        let mut out = BTreeMap::new();
+        let Some(m) = &self.mirror else {
+            return Ok(out);
+        };
+        let number = |item: &str| u32::from_str_radix(item.strip_prefix("spawn 0x")?, 16).ok();
+        let mut taken: BTreeSet<u32> = placed.values().filter_map(|i| number(i)).collect();
+        let texts = mine.values().flat_map(|(_, now)| now);
+        taken.extend(
+            texts
+                .flat_map(|t| sql_ids::instances(t))
+                .filter_map(|i| sql_ids::number(&i.guid)),
+        );
+        for (path, item) in placed {
+            if !(self.sources.holds(path) || m.below_has(item)) {
+                continue;
+            }
+            let Some(guid) = number(item) else { continue };
+            let lb = crate::placement_sql::landblock_of(guid);
+            let free = m.free_guid(lb, &taken).ok_or_else(|| {
+                Error::Refused(format!(
+                    "landblock {lb:04X} has no instance free for another placement"
+                ))
+            })?;
+            taken.insert(free);
+            out.insert(format!("0x{guid:08X}"), format!("0x{free:08X}"));
+        }
+        Ok(out)
+    }
+
+    /// `turns` of files of the mirror, each from one text to another, done to what the files hold
+    /// now, with the other files `texts`.
+    fn done_again(&mut self, turns: &Turns, texts: Texts) -> Result<Touched, Error> {
+        let (texts, contested) = self.turned(turns, texts)?;
+        if texts.is_empty() {
+            return Ok(Touched::default());
+        }
+        let touched = self.change(&texts)?;
+        self.contest(&contested);
+        Ok(touched)
+    }
+
+    /// The texts [`Self::done_again`] gives the files, and the things another program changed
+    /// otherwise.
+    fn turned(&mut self, turns: &Turns, mut texts: Texts) -> Result<(Texts, Vec<String>), Error> {
+        let Some(m) = self.mirror.take() else {
+            return Ok((texts, Vec::new()));
+        };
+        let file = m.pack.join(crate::mirror::REMOVALS);
+        let removals = match texts.get(&file) {
+            Some(t) => t.clone(),
+            None => self.text(&file),
+        };
+        let removed = removed_items(removals.as_deref());
+        let gone: BTreeSet<PathBuf> = (removed.iter())
+            .map(|i| m.file_of(crate::mirror::PLACEMENT, i))
+            .collect();
+        let mut contested = Vec::new();
+        let done = turns.iter().try_for_each(|(path, (from, to))| {
+            if gone.contains(path) {
+                texts.insert(path.clone(), None);
+                return Ok(());
+            }
+            let now = match self.sources.holds(path) {
+                true => self.sources.text(&DiskStore, path),
+                false => None,
+            };
+            let redone = m.redone(from.as_deref(), to.as_deref(), now.as_deref())?;
+            contested.extend(redone.contested);
+            texts.insert(path.clone(), redone.text);
+            Ok(())
+        });
+        self.mirror = Some(m);
+        done.map_err(Error::Refused)?;
+        Ok((self.mirrored(texts)?, contested))
+    }
+
+    /// The save asks which is kept of the files with the rows of the things `contested`.
+    fn contest(&mut self, contested: &[String]) {
+        let Some(m) = &self.mirror else { return };
+        let files = contested.iter().filter_map(|i| m.row_file(i));
+        self.contested.extend(files.map(Path::to_path_buf));
+    }
+
+    /// Who stands where as what, by landblock and number, as far as it is drawn.
+    fn standing_by_guid(&self) -> StandingBy {
+        (self.spawns().into_iter())
+            .map(|s| ((s.landblock(), s.guid), (s.cell, s.frame, s.drawn)))
+            .collect()
+    }
+
+    /// The file of what the update takes away, with what the text `to` of it takes away beyond the
+    /// text `from` taken away in it as it is now, and what it no longer does put back; nothing when
+    /// they take away the same.
+    fn removals_again(
+        &mut self,
+        from: Option<&str>,
+        to: Option<&str>,
+    ) -> Result<Option<(PathBuf, Option<String>)>, Error> {
+        let (from, to) = (removed_items(from), removed_items(to));
+        let Some(m) = self.mirror.as_ref().filter(|_| from != to) else {
+            return Ok(None);
+        };
+        let file = m.pack.join(crate::mirror::REMOVALS);
+        let mut text = self.text(&file);
+        for item in from.symmetric_difference(&to) {
+            let gone = to.contains(item);
+            text = crate::layer_rows::write_removal(text.as_deref(), item, gone)
+                .map_err(Error::Refused)?;
+        }
+        Ok(Some((file, text)))
+    }
+
+    /// Takes the files from a step's texts `from` to those `to`. Where another program wrote in the
+    /// rows since (`outdated`), the step is done to each field of the things in them.
+    fn take_step(
+        &mut self,
+        outdated: bool,
+        from: &BTreeMap<PathBuf, Option<String>>,
+        to: &BTreeMap<PathBuf, Option<String>>,
+    ) -> Result<Touched, Error> {
+        let Some(m) = self.mirror.as_ref().filter(|_| outdated) else {
+            return self.change(to);
+        };
+        let of = |all: &BTreeMap<PathBuf, Option<String>>, p: &Path| all.get(p).cloned().flatten();
+        let file = m.pack.join(crate::mirror::REMOVALS);
+        let (mut turns, mut texts) = (Turns::new(), BTreeMap::new());
+        for (p, t) in to {
+            if m.holds(p) {
+                turns.insert(p.clone(), (of(from, p), t.clone()));
+            } else if !self.is_rows(p) {
+                texts.insert(p.clone(), t.clone());
+            }
+        }
+        let removals = (of(from, &file), of(to, &file));
+        texts.extend(self.removals_again(removals.0.as_deref(), removals.1.as_deref())?);
+        self.done_again(&turns, texts)
+    }
+
+    /// Takes in `mirror` and its `files` in place of what was edited so before, and what `learns`
+    /// learns in place of what was known of the server.
+    fn take_mirror(
+        &mut self,
+        mirror: crate::mirror::Mirror,
+        files: Vec<(PathBuf, String)>,
+        learns: impl FnOnce(&mut Self),
+    ) -> Result<(), Error> {
+        self.close_repository()?;
+        let texts = files.iter().cloned().map(|(p, t)| (p, Some(t))).collect();
         self.rows = Some((mirror.repo.clone(), mirror.pack.clone()));
         self.mirror = Some(mirror);
         self.set_texts(&texts)?;
@@ -3898,9 +4335,8 @@ impl Session {
             self.sources.set_stored(&path, Some(text));
         }
         self.forget_server();
-        self.learn_below(&below);
-        self.refresh()?;
-        Ok(())
+        learns(self);
+        self.refresh()
     }
 
     /// No repository's layer edited any longer: its mirror let go of, unsaved changes of it with
@@ -4346,6 +4782,17 @@ impl Session {
 
     /// Change the files to `texts` and compile what that reaches; on any error, put them back.
     fn change(&mut self, texts: &BTreeMap<PathBuf, Option<String>>) -> Result<Touched, Error> {
+        self.change_to(texts, false)
+    }
+
+    /// [`Self::change`], for an edit (`new`) also refused what the month lacks that the world
+    /// starts from ([`Self::strangers`]); what the world had of that stands.
+    fn change_to(
+        &mut self,
+        texts: &BTreeMap<PathBuf, Option<String>>,
+        new: bool,
+    ) -> Result<Touched, Error> {
+        let strangers = new.then(|| self.strangers());
         let before: BTreeMap<PathBuf, Option<String>> =
             texts.keys().map(|p| (p.clone(), self.text(p))).collect();
         let grid = self.compiled.grid;
@@ -4469,6 +4916,14 @@ impl Session {
             if !new.is_empty() {
                 return Err(Error::Conflicts(new));
             }
+            if let Some(mut had) = strangers {
+                for now in self.strangers() {
+                    match had.iter().position(|h| *h == now) {
+                        Some(i) => drop(had.swap_remove(i)),
+                        None => return Err(Error::Refused(now.1)),
+                    }
+                }
+            }
             // The scenery the changed tiles grow is drawn again with its landblocks.
             let grown = self.scenery_landblocks(&touched.tiles);
             touched.landblocks.extend(grown);
@@ -4567,7 +5022,7 @@ impl Session {
         let texts = self.mirrored(texts)?;
         let before: BTreeMap<PathBuf, Option<String>> =
             texts.keys().map(|p| (p.clone(), self.text(p))).collect();
-        let touched = self.change(&texts)?;
+        let touched = self.change_to(&texts, true)?;
         self.history.push(Step {
             before,
             after: texts,
@@ -4615,7 +5070,7 @@ impl Session {
         let texts = self.mirrored(texts)?;
         let before: BTreeMap<PathBuf, Option<String>> =
             texts.keys().map(|p| (p.clone(), self.text(p))).collect();
-        let touched = self.change(&texts)?;
+        let touched = self.change_to(&texts, true)?;
         self.history.push(Step {
             before,
             after: texts,
@@ -4647,7 +5102,7 @@ impl Session {
         let Some(step) = self.history.take_undo() else {
             return Ok(Touched::default());
         };
-        match self.change(&step.before) {
+        match self.take_step(step.outdated, &step.after, &step.before) {
             Ok(t) => {
                 self.history.undone(step);
                 Ok(t)
@@ -4675,7 +5130,7 @@ impl Session {
         let Some(step) = self.history.take_redo() else {
             return Ok(Touched::default());
         };
-        match self.change(&step.after) {
+        match self.take_step(step.outdated, &step.before, &step.after) {
             Ok(t) => {
                 self.history.push(step);
                 Ok(t)
@@ -4747,10 +5202,20 @@ impl Session {
             .changed_elsewhere(&DiskStore, |p| !mirrored(p))
             .into_iter()
             .collect();
-        let mut written = self
+        self.contested.retain(|p| self.sources.differs(p));
+        self.elsewhere.extend(self.contested.iter().cloned());
+        let mut written = Vec::new();
+        if self.sources.unsaved() {
+            if let Some(new) = &self.new_pack {
+                written = new.write().map_err(Error::Refused)?;
+                self.new_pack = None;
+            }
+        }
+        let saved = self
             .sources
             .save_where(&DiskStore, |p| !mirrored(p) && !self.elsewhere.contains(p))
             .map_err(|(path, e)| Error::io(&path, e))?;
+        written.extend(saved);
         // The mirror is as saved as its rows are.
         if !self.elsewhere.iter().any(|p| self.is_rows(p)) {
             let held: Vec<(PathBuf, Option<String>)> = self
@@ -4819,6 +5284,7 @@ impl Session {
     /// Settle every file of [`Self::changed_elsewhere`] for the session's text: the next save
     /// writes it over what is there now.
     pub fn keep_mine(&mut self) {
+        self.contested.clear();
         for path in std::mem::take(&mut self.elsewhere) {
             let now = std::fs::read_to_string(&path).ok();
             self.sources.set_stored(&path, now);
@@ -4838,6 +5304,7 @@ impl Session {
             let now = read_now(&DiskStore, path).map_err(|e| Error::io(path, e))?;
             texts.insert(path.clone(), now);
         }
+        texts.extend(self.mirror_of_disk());
         let touched = self.change(&texts)?;
         for (path, text) in texts {
             self.sources.set_stored(&path, text);
@@ -4855,8 +5322,35 @@ impl Session {
             }
         }
         self.elsewhere.clear();
+        self.contested.clear();
         self.history = History::default();
         Ok(touched)
+    }
+
+    /// The mirror's files with what isn't saved in the files of [`Self::changed_elsewhere`], as they
+    /// were saved last. What another program saved since is read by who follows it
+    /// ([`Self::stand_again`]).
+    fn mirror_of_disk(&mut self) -> Texts {
+        let Some(m) = &self.mirror else {
+            return Texts::new();
+        };
+        let file = m.pack.join(crate::mirror::REMOVALS);
+        let removals = self.elsewhere.contains(&file);
+        let is_theirs = |text: Option<&str>| {
+            let all = m.items(text).unwrap_or_default();
+            let mut files = all.iter().filter_map(|(item, ..)| m.row_file(item));
+            files.any(|f| self.elsewhere.contains(f))
+        };
+        let held = (self.sources.iter()).filter(|(p, _)| m.holds(p) && self.sources.differs(p));
+        let held: Vec<PathBuf> = held
+            .filter(|(_, t)| t.map_or(removals, |_| is_theirs(*t)))
+            .map(|(p, _)| p.to_path_buf())
+            .collect();
+        let saved = |p: PathBuf| {
+            let text = self.sources.stored(&DiskStore, &p);
+            (p, text)
+        };
+        held.into_iter().map(saved).collect()
     }
 
     // ---------------------------------------------------------------------------------------
@@ -7388,33 +7882,11 @@ impl Session {
             Some((_, t)) => t.map(str::to_owned),
             None => std::fs::read_to_string(&file).ok(),
         };
-        let Some(t) = text.and_then(|t| toml::from_str::<toml::Table>(&t).ok()) else {
-            return BTreeSet::new();
-        };
-        let mut out = BTreeSet::new();
-        for r in t
-            .get("remove")
-            .and_then(toml::Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            let names = r
-                .get("items")
-                .and_then(toml::Value::as_array)
-                .into_iter()
-                .flatten()
-                .chain(r.get("item"))
-                .filter_map(toml::Value::as_str);
-            for n in names {
-                if let Some(g) = n
-                    .strip_prefix("spawn 0x")
-                    .and_then(|g| u32::from_str_radix(g, 16).ok())
-                {
-                    out.insert(g);
-                }
-            }
-        }
-        out
+        let items = removed_items(text.as_deref());
+        let guids = items.iter().filter_map(|n| n.strip_prefix("spawn 0x"));
+        guids
+            .filter_map(|g| u32::from_str_radix(g, 16).ok())
+            .collect()
     }
 
     // ---------------------------------------------------------------------------------------
@@ -7664,10 +8136,19 @@ impl Session {
         };
         // The AC2 dungeons' looks, each one the dungeon's kit offers.
         let looks = crate::ac2_kit::check_packs(&self.packs, &self.compiled.ac2_pieces);
-        for x in crate::content_check::check_packs(&self.packs, &self.compiled, &self.base, &known)
-            .into_iter()
-            .chain(looks)
+        // What a world that starts from a month says of weenies and quests is checked where it is
+        // edited, by what there is in that month: here it isn't known.
+        let content = match self
+            .mirror
+            .as_ref()
+            .is_some_and(crate::mirror::Mirror::is_begun)
         {
+            true => Vec::new(),
+            false => {
+                crate::content_check::check_packs(&self.packs, &self.compiled, &self.base, &known)
+            }
+        };
+        for x in content.into_iter().chain(looks) {
             let line = format!("{}: {}", x.at, x.text);
             if x.warning {
                 report.warnings.push(line);

@@ -155,6 +155,27 @@ pub(crate) fn lay(
     painter.layout_job(job)
 }
 
+/// Where the field is kept whose text was changed last.
+const TYPED: &str = "typed";
+
+/// The field `id` has a text nobody entered yet.
+pub(crate) fn types(ctx: &Context, id: Id) {
+    ctx.data_mut(|d| d.insert_temp(Id::new(TYPED), id));
+}
+
+/// What was typed in the field that has the keyboard is entered.
+pub(crate) fn rests(ctx: &Context) {
+    ctx.data_mut(|d| d.remove::<Id>(Id::new(TYPED)));
+}
+
+/// Whether the field that is typed in has a text nobody entered yet: one that was entered with its
+/// key is no longer typed, though the field still has the keyboard.
+#[must_use]
+pub fn is_typed(ctx: &Context) -> bool {
+    let last = ctx.data(|d| d.get_temp::<Id>(Id::new(TYPED)));
+    ctx.text_edit_focused() && last.is_some() && last == ctx.memory(|m| m.focused())
+}
+
 /// Shows the field `id` that `text` is typed in, a `long` one of several lines, dressed as its
 /// widget has it. It leaves the program the keys that are the program's. A text longer than its
 /// line ends with an ellipsis while nobody types in it, where its type and color are `known`.
@@ -201,6 +222,11 @@ pub(crate) fn field(
         field = field.layouter(cut);
     }
     let shown = dress(field.id(id)).show(ui);
+    if shown.response.response.changed() {
+        types(ui.ctx(), id);
+    } else if typed_in && !long && ui.input(|i| i.key_pressed(Key::Enter)) {
+        rests(ui.ctx());
+    }
     if !typed_in && shown.response.response.has_focus() {
         // From now on all of it can be gone through.
         ui.ctx().request_repaint();

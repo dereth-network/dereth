@@ -199,6 +199,9 @@ fn another(now: &Now<'_>, thing: &Thing) -> Option<What> {
     })
 }
 
+/// What stands placements on the ground that was changed under them.
+pub(crate) const PUT_ON_GROUND: &str = "Put on the Ground";
+
 /// The lines of a menu for `items`, the first of them the one it was asked of.
 pub(crate) fn menu(ui: &mut Ui, now: &Now<'_>, items: &[ItemId]) {
     lines(ui, now, items, false);
@@ -244,6 +247,15 @@ fn lines(ui: &mut Ui, now: &Now<'_>, items: &[ItemId], on_map: bool) {
         line(ui, Verb::Another);
     }
     line(ui, Verb::CopyNumber);
+    let off = now.hangs.among(now, items);
+    if !off.is_empty() && !now.is_others() {
+        ui.separator();
+        let r = ui.button(PUT_ON_GROUND);
+        let r = r.on_hover_text("Moves it up or down to where the ground is now");
+        if r.clicked() {
+            now.hangs.put(now, &off);
+        }
+    }
     if now.play.is_some() {
         ui.separator();
         if items.len() == 1 {

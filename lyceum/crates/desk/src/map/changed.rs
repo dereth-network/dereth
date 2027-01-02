@@ -32,14 +32,14 @@ const NEAR: f32 = 20.0;
 
 /// Landblocks side by side that the month changed the land of, or one whose rooms alone it did.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Area {
+pub(crate) struct Area {
     pub blocks: Vec<u16>,
     pub did: LandDid,
 }
 
 /// All the land a month changed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct Changed {
+pub(crate) struct Changed {
     /// Its landblocks, in order; those of which something is another, not only written anew.
     pub blocks: Vec<u16>,
     /// What was done to each of them.
@@ -62,13 +62,23 @@ impl Changed {
         let one = |b: u16| (b, LandDid::of(did, b, months));
         let all: Vec<u16> = all.into_iter().collect();
         let all = all.into_par_iter().map(one);
-        let (blocks, dids): (Vec<u16>, Vec<LandDid>) = all.filter(|a| !a.1.is_nothing()).unzip();
+        Self::made(all.filter(|a| !a.1.is_nothing()).collect())
+    }
+
+    /// What was done to each of these landblocks, which are in order.
+    pub(crate) fn made(all: Vec<(u16, LandDid)>) -> Self {
+        let (blocks, dids): (Vec<u16>, Vec<LandDid>) = all.into_iter().unzip();
         let areas = areas(&blocks, &dids);
         Self {
             blocks,
             dids,
             areas,
         }
+    }
+
+    /// The landblocks with what was done to each.
+    pub(crate) fn all(&self) -> impl Iterator<Item = (u16, LandDid)> + '_ {
+        self.blocks.iter().copied().zip(self.dids.iter().copied())
     }
 
     /// What was done to the landblock `block`.
@@ -129,7 +139,7 @@ fn areas(blocks: &[u16], dids: &[LandDid]) -> Vec<Area> {
 }
 
 /// What was done, as a person reads it: `terrain height and roads changed, 2 buildings added`.
-pub(super) fn says(did: &LandDid) -> String {
+pub(crate) fn says(did: &LandDid) -> String {
     let mut out: Vec<String> = Vec::new();
     let ground = [
         (did.heights > 0, "terrain height"),
@@ -180,6 +190,11 @@ impl Area {
         if deep && !self.did.is_open() {
             return scene.dungeon(own);
         }
+        self.called(names)
+    }
+
+    /// The same of one on the land.
+    pub(crate) fn called(&self, names: Option<&Atlas>) -> String {
         let (low, high) = self.corners();
         let center = (low + high) * 0.5;
         // The landblocks nearest to its middle first.

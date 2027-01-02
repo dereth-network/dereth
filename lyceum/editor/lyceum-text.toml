@@ -144,7 +144,7 @@ Other = "Other"
 
 [brush]
 follow = "Things follow the ground"
-follow_tip = "The pack's statics and spawns outdoors rise and fall with the ground a height brush or a heightmap import moves. Buildings and anything in rooms stay put."
+follow_tip = "The pack's statics and spawns outdoors rise and fall with the ground a height brush or a heightmap import moves. Buildings with their doors and signs stay put, and so does everything in rooms."
 moved = "{n} statics and spawns moved with the ground."
 shape_brush = "Brush"
 line = "Line"
@@ -397,6 +397,26 @@ treasure_items = "Items: {chance}"
 treasure_magic = "Magic items: {chance}"
 treasure_mundane = "Mundane items: {chance}"
 
+[begun]
+title = "Edit Land & Dungeons"
+ready = "Loading the {month} DAT files..."
+close = "Close"
+no_content = "Spawns and doors aren't shown: {why}"
+to_download = "Spawns and doors aren't shown: this world's database isn't on this computer yet. Click Edit Content to download it, then come back here."
+lost = "One of your changes couldn't be kept: {why}"
+mistake = "Line {line} of {file} has a mistake: {why}."
+mistake_file = "{file} can't be read: {why}."
+mistakes_more = "There are {n} more."
+not_shown = "Spawns and doors aren't shown until this is fixed."
+as_before = "Spawns and doors stay as they were until this is fixed."
+fix_first = "Fix line {line} of {file} first."
+fix_file_first = "{file} can't be read. Fix it first."
+still_reading = "Still loading. Try again in a moment."
+follow_tip = "Everyone outdoors, and the statics you added, rise and fall with the ground a height brush or a heightmap import moves. Buildings with their doors and signs stay put, and so does everything in rooms."
+play_tip = "Save, then play in a new window"
+making = "Building this update..."
+playing = "Playing in another window"
+
 [content]
 edit = "Edit Content"
 edit_tip = "Weenies, quests, treasure tables, recipes and more, in their own window."
@@ -415,6 +435,12 @@ mine = "Overwrite"
 mine_about = "Save your version of these files over what is on disk now."
 disk = "Discard My Changes"
 disk_about = "Load these files from disk. You lose your changes to them, and the undo history."
+cancel = "Cancel"
+
+[closing]
+title = "Save your changes before closing?"
+save = "Save"
+lose = "Don't Save"
 cancel = "Cancel"
 
 [messages]

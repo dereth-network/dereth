@@ -12,13 +12,14 @@ use lyceum_annals::{ItemId, Read, What as Act};
 use lyceum_stage::{outdoors, Place, Stage, Thing, What};
 use lyceum_widgets::menu;
 
-use super::bar::FIXED;
+use super::bar::fixed;
 use super::carry::Carry;
 use super::eye::{Stood, Way};
 use super::found::{self, Layer};
 use super::places::{class_of, one_of};
 use super::sight::World;
 use super::{Brings, Map, Scene};
+use crate::desk::Land;
 use crate::draw;
 use crate::files::{lacks_land, NO_LAND};
 use crate::page::{Among, Page};
@@ -97,6 +98,8 @@ pub(super) struct Pressed {
     class: Option<(ItemId, String)>,
     /// Where a character could stand there.
     stand: Option<Stand>,
+    /// What of the land is there.
+    land: Option<Land>,
 }
 
 impl Pressed {
@@ -107,6 +110,17 @@ impl Pressed {
                 now.wish(Wish::Play(Ask::At(stand.clone())));
             }
             ui.separator();
+        }
+        let land = self.land.filter(|_| now.edits_land());
+        if let Some(land) = land {
+            let r = ui.button("Edit Land Here");
+            let r = r.on_hover_text("Terrain, buildings, objects and dungeons");
+            if r.clicked() {
+                now.wish(Wish::EditLand(land));
+            }
+            if !self.items.is_empty() || self.class.is_some() {
+                ui.separator();
+            }
         }
         if !self.items.is_empty() {
             verbs::menu_on_map(ui, now, &self.items);
@@ -123,10 +137,18 @@ impl Pressed {
                 if ui.button(format!("Place {title}")).clicked() {
                     now.wish(Wish::Put(*class));
                 }
+            }
+            if land.is_some() {
+                return;
+            }
+            if self.class.is_some() {
                 ui.separator();
             }
             ui.set_max_width(320.0);
-            let words = format!("Terrain and buildings come from the DAT files. {FIXED}");
+            let words = format!(
+                "Terrain and buildings come from the DAT files. {}",
+                fixed(now)
+            );
             // As wide as its words need, not each line as wide as the menu.
             let left = Layout::top_down(Align::LEFT);
             ui.with_layout(left, |ui| {
@@ -437,7 +459,9 @@ impl Map {
         let class = item
             .or(scene.now.thing)
             .and_then(|i| class_item(scene.now, i));
-        let stand = ground(&world.stage, scene, at).map(|(cell, at)| {
+        let on = ground(&world.stage, scene, at);
+        let land = on.map(|(cell, at)| land_at(cell, at));
+        let stand = on.map(|(cell, at)| {
             let at = [at.x, at.y, at.z].map(f64::from);
             let point = Point { cell, at };
             Stand {
@@ -449,6 +473,7 @@ impl Map {
             items,
             class,
             stand,
+            land,
         });
     }
 
@@ -465,6 +490,8 @@ impl Map {
         let spots = here
             .iter()
             .filter_map(|n| world.places.seen(*n, scene.month));
+        let mut spots = spots.peekable();
+        let land = spots.peek().map(|s| land_at(s.cell, s.frame.origin));
         let on = spots.filter_map(|s| scene.lens.project(super::places::stands(s)));
         let on = on.map(|p| scene.sheet.place(p));
         let mut on = on.filter(|p| scene.rect.contains(*p));
@@ -482,6 +509,7 @@ impl Map {
             items,
             class,
             stand: None,
+            land,
         });
     }
 
@@ -1048,6 +1076,16 @@ fn ground(stage: &Stage, scene: &Scene<'_>, at: Pos2) -> Option<(u32, dereth_pri
     });
     let hit = level.or_else(|| stage.surface(scene.sheet.point(at)))?;
     Some((hit.cell, hit.at))
+}
+
+/// The land around `at`, in the meters of the landblock `cell` is in.
+fn land_at(cell: u32, at: dereth_primitives::Vec3) -> Land {
+    Land {
+        // LINT-OK: a cell's landblock is its high half.
+        #[allow(clippy::cast_possible_truncation)]
+        block: (cell >> 16) as u16,
+        at: Some([at.x, at.y].map(f64::from)),
+    }
 }
 
 /// The direction from the middle of `carry` to the pointer at `at`, in degrees clockwise from

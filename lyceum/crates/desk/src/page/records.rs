@@ -7,8 +7,8 @@ use std::sync::Arc;
 use egui::Ui;
 use lyceum_annals::records::Record;
 use lyceum_annals::tell::number;
-use lyceum_annals::{ItemId, NameId, Read};
-use lyceum_dats::{File, Index, LandDid, Month};
+use lyceum_annals::{Atlas, ItemId, NameId, Read};
+use lyceum_dats::{File, Index, LandDid, Month, Months};
 use lyceum_widgets::list::Entry;
 use lyceum_widgets::{Icon, Mark};
 use rayon::prelude::*;
@@ -18,6 +18,8 @@ use crate::doer::Picture;
 use crate::draw;
 use crate::files::{both_here, both_of, lack, record_in, Act};
 use crate::job::Slot;
+use crate::map::changed::{self, Area};
+use crate::own_land;
 use crate::panel::{Now, Wish};
 
 /// How many of many are named.
@@ -63,6 +65,8 @@ enum Opens {
     Nothing,
     /// These landblocks, on the map.
     Land(Vec<u16>),
+    /// The rooms of this one.
+    Rooms(u16),
     /// The things that name one of the records, with the fields that do.
     Things(Vec<ItemId>, Vec<String>),
 }
@@ -72,9 +76,62 @@ enum Opens {
 pub(crate) struct Records {
     lines: Vec<Line>,
     pub count: usize,
+    /// It is the land of one of the world's own updates, whose landblocks are counted.
+    own: bool,
 }
 
 impl Records {
+    /// The land that the world's own update at `at` changes, place by place, and the dungeons it
+    /// builds.
+    fn own(picture: &Picture, months: &Months, at: usize) -> Self {
+        let annals = &picture.world.annals;
+        let (land, known) = own_land::changed(annals, months, at);
+        let names =
+            (!land.areas.is_empty()).then(|| Atlas::of(&picture.view(), at, &BTreeMap::new()));
+        let dungeons = annals.landblocks(at).into_iter();
+        let dungeons: BTreeMap<u16, String> = dungeons
+            .filter_map(|l| Some((l.block, l.dungeon?)))
+            .collect();
+        let line = |area: &Area| {
+            let (first, did) = (area.blocks[0], &area.did);
+            let rooms = !did.is_open();
+            let deep = dungeons.get(&first).filter(|_| rooms);
+            let is_new = rooms && did.rooms.changed + did.rooms.gone == 0;
+            let did = match area.blocks.iter().all(|b| known.contains(b)) {
+                true => draw::capital(&changed::says(did)),
+                false => String::new(),
+            };
+            let (words, more) = match (deep, rooms) {
+                (Some(name), _) => (format!("Dungeon: {name} ({first:04X})"), did),
+                (None, true) => (format!("Rooms of landblock {first:04X}"), did),
+                (None, false) => {
+                    let all = area.blocks.iter().map(|b| format!("{b:04X}"));
+                    let all = match area.blocks.len() {
+                        1 => String::new(),
+                        n => format!("Landblocks {}", named(all, n)),
+                    };
+                    let parts = [did, all].into_iter().filter(|p| !p.is_empty());
+                    let more = parts.collect::<Vec<_>>().join(". ");
+                    (area.called(names.as_ref()), more)
+                }
+            };
+            Line {
+                mark: Some(if is_new { Mark::New } else { Mark::Changed }),
+                words,
+                more,
+                opens: match rooms {
+                    true => Opens::Rooms(first),
+                    false => Opens::Land(area.blocks.clone()),
+                },
+            }
+        };
+        Self {
+            lines: land.areas.iter().map(line).collect(),
+            count: land.blocks.len(),
+            own: true,
+        }
+    }
+
     /// What the month at `at` changed, when `index` knows; of the land by the files of that month
     /// and of the one before, when they are here.
     fn of(
@@ -267,7 +324,7 @@ pub(crate) fn users(
 /// The part of a month's page that is about the files.
 #[derive(Debug, Default)]
 pub(crate) struct Held {
-    records: Slot<(usize, u64, bool, bool), Option<Records>>,
+    records: Slot<(usize, u64, bool, bool, u64), Option<Records>>,
     /// The picture they were looked up in: what is typed doesn't change them.
     of: Option<(usize, u64)>,
     /// Why they can't be told, and what can be done about it for which month.
@@ -290,11 +347,17 @@ impl Held {
         self.of = Some((now.at, revision));
         let index = months.index();
         let known = index.month(now.at).is_some();
+        let own = own_land::is_own(&now.world.annals, now.at);
+        let known = own || known;
         let (picture, at) = (Arc::clone(now.picture), now.at);
         let its = Arc::clone(&months);
         let is_here = both_here(&its, at);
-        let key = (at, revision, known, is_here);
+        let _ = now.files.lay(now);
+        let key = (at, revision, known, is_here, now.files.land());
         self.records.want(now.jobs, &key, move || {
+            if own {
+                return Some(Records::own(&picture, &its, at));
+            }
             let both = both_of(&its, at);
             let both = both.as_ref().map(|(b, n)| (&**b, &**n));
             Records::of(&picture, &index, at, both)
@@ -327,6 +390,11 @@ impl Held {
         self.told(at).map_or(0, |r| r.count)
     }
 
+    /// Whether that is the land of one of the world's own updates.
+    pub fn is_own(&self, at: usize) -> bool {
+        self.told(at).is_some_and(|r| r.own)
+    }
+
     /// How many lines there are for the month at `at`, with the heading.
     pub fn len(&self, at: usize) -> usize {
         match self.told(at) {
@@ -339,8 +407,14 @@ impl Held {
     pub fn entry(&self, at: usize, i: usize) -> Entry<'static> {
         const TITLE: &str = "DAT file changes";
         let told = self.told(at);
+        let own = told.is_some_and(|r| r.own);
         if i == 0 {
             let title = match told {
+                Some(r) if r.own => match r.count {
+                    0 => "Land changes".to_owned(),
+                    1 => "Land changes (1 landblock)".to_owned(),
+                    n => format!("Land changes ({} landblocks)", number(n)),
+                },
                 Some(r) if r.count > 0 => format!("{TITLE} ({})", number(r.count)),
                 _ => TITLE.to_owned(),
             };
@@ -354,7 +428,11 @@ impl Held {
             return Entry::new("This month's DAT file changes aren't known").second(more);
         };
         let Some(line) = line else {
-            return Entry::new("No DAT file changes this month").second("");
+            let none = match own {
+                true => "No land changes in this update",
+                false => "No DAT file changes this month",
+            };
+            return Entry::new(none).second("");
         };
         let entry = Entry::new(line.words.clone()).second(line.more.clone());
         match line.mark {
@@ -377,6 +455,7 @@ impl Held {
         match &line.opens {
             Opens::Nothing => {}
             Opens::Land(blocks) => now.wish(Wish::Land(blocks.clone())),
+            Opens::Rooms(block) => now.wish(Wish::Rooms(*block)),
             Opens::Things(items, fields) => {
                 let page = Page::of(Among {
                     title: line.words.clone(),

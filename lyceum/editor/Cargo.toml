@@ -30,6 +30,8 @@ lyceum-looks.workspace = true
 # A world's months, open in the workspace, the window that is in, and what a world says of itself.
 lyceum-desk.workspace = true
 lyceum-window.workspace = true
+lyceum-dats.workspace = true
+lyceum-widgets.workspace = true
 lyceum-annals.workspace = true
 # A month played, and the talk with a server that both ways of playing share.
 lyceum-play.workspace = true

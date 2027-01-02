@@ -528,7 +528,7 @@ pub(super) struct Joining {
     /// from, or for a later one those the client's classic interface is, when they are on this
     /// computer.
     pub(super) classic: Option<PathBuf>,
-    /// Whether the month has textures, models or looks of the world's own.
+    /// Whether the month has textures, models, looks or land of the world's own.
     pub(super) own: bool,
     /// Whether the retail client is sent them too.
     pub(super) retail: bool,
@@ -608,14 +608,14 @@ pub(super) fn readme(out: &Path, month: &Month, pair: &Path, name: &str, join: &
              \n\
              acclient.exe -rodat off -h {host} -p {port} -a <account> -v <password>\n\
              \n\
-             The world has textures, models or looks of its own. The server sends them to every client as it\n\
-             joins. The retail client writes them into its own data files, so start it from a copy of its\n\
-             folder. The Dereth launcher makes that copy for you.\n\
+             The world has textures, models, looks or land of its own. The server sends them to every client,\n\
+             and land to the retail client as you come to it. The retail client writes them into its own data\n\
+             files, so start it from a copy of its folder. The Dereth launcher makes that copy for you.\n\
              \n"
         )
     } else if join.own {
-        "The world has textures, models or looks of its own. The server sends them to the Dereth client as\n\
-         you join. It sends none to the retail client, which can show things wrongly here.\n\
+        "The world has textures, models, looks or land of its own. The server sends them to the Dereth client\n\
+         as you join. It sends none to the retail client, which can show things wrongly here.\n\
          \n"
             .to_owned()
     } else {

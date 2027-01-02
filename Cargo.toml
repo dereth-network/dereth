@@ -14,6 +14,7 @@ members = [
     "core/art-catalog",
     "core/text",
     "core/world-data",
+    "core/land-edits",
     "core/landscape",
     "core/terrain",
     "core/scenery",
@@ -331,6 +332,7 @@ dereth-desktop = { path = "dereth/desktop" }
 dereth-headless = { path = "dereth/headless" }
 dereth-gltf = { path = "core/gltf" }
 dereth-input = { path = "dereth/client/crates/input" }
+dereth-land-edits = { path = "core/land-edits" }
 dereth-landscape = { path = "core/landscape" }
 dereth-launch = { path = "launcher/crates/launch" }
 dereth-map-picture = { path = "core/map-picture" }

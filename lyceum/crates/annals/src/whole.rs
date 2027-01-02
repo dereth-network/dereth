@@ -114,14 +114,20 @@ pub fn text(view: &View<'_>, item: ItemId, at: usize) -> String {
     row.flatten().unwrap_or_default()
 }
 
-/// The row of a thing of the kind called `kind` as `state` has it, as text.
-fn row(view: &View<'_>, kind: &str, state: &State) -> Result<String, toml::ser::Error> {
+/// The row of a thing of the kind called `kind` as `state` has it.
+#[must_use]
+pub fn table(view: &View<'_>, kind: &str, state: &State) -> toml::Table {
     let fields = state.fields.iter();
     let fields = fields.map(|s| {
         let value = view.value(s.value).to_toml();
         (view.name(s.name).to_owned(), value)
     });
-    let row = row_of(&view.annals.schema, kind, &fields.collect());
+    row_of(&view.annals.schema, kind, &fields.collect())
+}
+
+/// The same, as text.
+fn row(view: &View<'_>, kind: &str, state: &State) -> Result<String, toml::ser::Error> {
+    let row = table(view, kind, state);
     let rows = toml::Value::Array(vec![toml::Value::Table(row)]);
     let all = toml::Table::from_iter([(kind.to_owned(), rows)]);
     toml::to_string(&all)

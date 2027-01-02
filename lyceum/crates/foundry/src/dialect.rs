@@ -23,6 +23,7 @@ impl Dialect for Ac1 {
          building <XXYY> <index>, cell <XXYY> <cell>, cell-static <XXYY> <cell> <index>, \
          or a new record's kind and symbol";
     const SETS_LAND: bool = true;
+    const BORROWS: bool = true;
     type Kind = Kind;
     type Era = EraId;
 

@@ -101,9 +101,27 @@ impl Overview {
                 }
             }
             if files > 0 {
-                let r = draw::link(ui, "DAT files changed");
-                let hint = "Terrain, rooms, models, textures and sounds";
+                let (words, hint) = match self.held.is_own(now.at) {
+                    true => ("Land changed", "Terrain, buildings, objects and dungeons"),
+                    false => (
+                        "DAT files changed",
+                        "Terrain, rooms, models, textures and sounds",
+                    ),
+                };
+                let r = draw::link(ui, words);
                 to_files = r.on_hover_text(hint).clicked();
+            }
+            let off = now.hangs.get(now).map_or(0, |h| h.len());
+            if off > 0 {
+                let words = match off {
+                    1 => "1 placement off the ground".to_owned(),
+                    n => format!("{} placements off the ground", number(n)),
+                };
+                let r = draw::link(ui, &words);
+                let hint = "Above or below ground that was changed";
+                if r.on_hover_text(hint).clicked() {
+                    now.wish(Wish::OffGround);
+                }
             }
             if old {
                 let r = draw::link(ui, "Refresh");

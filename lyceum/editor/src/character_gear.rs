@@ -850,6 +850,19 @@ impl EditorApp {
         ))
     }
 
+    /// The cell and place a character is put at to stand where the camera is: on the floor of the
+    /// room it is in, else on the ground under it.
+    ///
+    /// # Errors
+    /// The camera off the world.
+    pub(super) fn camera_point(&self) -> Result<(u32, [f32; 3]), String> {
+        let (lb, x, y) = self
+            .work_block()
+            .ok_or_else(|| self.say("messages.off_world"))?;
+        let z = self.camera.position.z - lyceum_foundry::pick::block_origin(lb).z;
+        self.standing_at(lb, Vec3::new(x, y, z))
+    }
+
     /// Where Play As puts the selected recipe's character: its cell and place, or `None` for
     /// where it was left.
     ///
@@ -858,13 +871,7 @@ impl EditorApp {
     pub fn start_point(&mut self) -> Result<Option<(u32, [f32; 3])>, String> {
         match self.characters.recipe.start {
             Start::Left => Ok(None),
-            Start::Camera => {
-                let (lb, x, y) = self
-                    .work_block()
-                    .ok_or_else(|| self.say("messages.off_world"))?;
-                let z = self.camera.position.z - lyceum_foundry::pick::block_origin(lb).z;
-                self.standing_at(lb, Vec3::new(x, y, z)).map(Some)
-            }
+            Start::Camera => self.camera_point().map(Some),
             Start::Selected => {
                 let (lb, f) = self
                     .selected_frame()

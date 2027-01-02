@@ -8115,3 +8115,55 @@ fn a_save_asks_which_is_kept_of_a_file_another_program_changed_and_does_as_answe
     let now = std::fs::read_to_string(&file).unwrap();
     assert!(!ed.session.unsaved() && now.contains("Another program") && now != theirs);
 }
+
+#[test]
+fn closing_the_window_with_something_not_saved_asks_first_and_does_as_answered() {
+    let _gpu = gpu_lock();
+    let (_dir, world) = sample("editor-closing");
+    let saved = world
+        .parent()
+        .unwrap()
+        .join("holtburg/edits/landblocks/A9B4.toml");
+    let was = std::fs::read_to_string(&saved).unwrap();
+    // Whether the editor still runs once its window is asked to close.
+    let close = |ed: &mut EditorApp| {
+        ed.shell.events.borrow_mut().push(HostEvent::CloseRequested);
+        (0..3).all(|_| ed.frame())
+    };
+    let answer = |ed: &mut EditorApp, key: &str| {
+        let s = ed.ui_scale();
+        let at = ed.close_rects.iter().find(|(k, _)| *k == key).unwrap().1;
+        click(ed, (at.center().x * s, at.center().y * s));
+        (0..2).all(|_| ed.frame())
+    };
+    let changed = || {
+        let mut ed = editor(&world);
+        ed.edit(&Edit::Brush {
+            brush: Brush::Raise(30),
+            landblock: HOLTBURG,
+            x: 96.0,
+            y: 120.0,
+            radius: 30.0,
+        })
+        .unwrap();
+        assert!(close(&mut ed) && ed.asks_close);
+        ed
+    };
+    let mut ed = editor(&world);
+    assert!(!close(&mut ed), "nothing to save, nothing to ask");
+
+    let mut ed = changed();
+    for _ in 0..30 {
+        ed.frame();
+    }
+    ed.capture(&shots("closing").join("01-the-question.png"))
+        .unwrap();
+    assert!(answer(&mut ed, "cancel") && !ed.asks_close);
+    assert!(ed.session.unsaved(), "nothing is lost by Cancel");
+    assert!(close(&mut ed) && !answer(&mut ed, "lose"));
+    assert_eq!(std::fs::read_to_string(&saved).unwrap(), was);
+
+    let mut ed = changed();
+    assert!(!answer(&mut ed, "save"));
+    assert_ne!(std::fs::read_to_string(&saved).unwrap(), was);
+}

@@ -356,9 +356,16 @@ impl EditorApp {
     pub(super) fn kit_pieces(&mut self) -> Option<&Arc<Vec<KitPiece>>> {
         if self.kit.pieces.is_none() && self.kit.gathering.is_none() {
             let (dir, era) = (self.session.base().dir.clone(), self.session.base().era);
+            // A month's own files: those of the player have the pieces of later ones.
+            let month = self.session.is_begun();
+            let month = month.then(|| self.session.world().imports.clone());
             let (tx, rx) = mpsc::channel();
             std::thread::spawn(move || {
                 let catalog = lyceum_foundry::dats::DatSet::open_era(&dir, era)
+                    .and_then(|set| match month {
+                        Some(over) => set.with_imports(&over),
+                        None => Ok(set),
+                    })
                     .map(|set| lyceum_foundry::pieces::catalog(&set))
                     .unwrap_or_default();
                 let _ = tx.send(catalog);

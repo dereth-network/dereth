@@ -33,6 +33,10 @@ pub struct EditorShell {
     pub errors: Vec<String>,
     /// The window has the keyboard again since the editor last asked.
     pub came_back: bool,
+    /// Something isn't saved: the window doesn't close before the person was asked. Whether it was
+    /// to close since the editor last looked.
+    pub unsaved: bool,
+    pub closing: bool,
     /// The display's extent, as the runtime last said.
     pub display: Option<(i32, i32)>,
 }
@@ -45,6 +49,9 @@ impl Shell for EditorShell {
         let events: Vec<HostEvent> = std::mem::take(&mut *self.events.borrow_mut());
         for e in events {
             match lifecycle(&e) {
+                Some(_) if self.unsaved && matches!(e, HostEvent::CloseRequested) => {
+                    self.closing = true;
+                }
                 Some(l) => {
                     self.came_back |= matches!(e, HostEvent::Focused(true));
                     // A new window size is the whole window's: the world view's part of it is

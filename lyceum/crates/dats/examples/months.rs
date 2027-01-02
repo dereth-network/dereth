@@ -2,23 +2,24 @@
 //!
 //! ```text
 //! months <world.toml> --store <dir> [--dats <dir>]… [--captures <dir>]… [--index <file>]
-//!     [--proof <dir>] [<month>]…
+//!     [--proof <dir>] [--overlay] [<month>]…
 //! ```
 //!
 //! A month is named by how its layer begins, such as `2001-10`; without any, all are made. Nothing
 //! is got from the network. With `--index` what each month changed is written into that file, which
 //! a world can bring with it as its `restore.index`. With `--proof` each month is built a second time, by the recipes' own
-//! builder in that folder, and every record of the two is compared.
+//! builder in that folder, and every record of the two is compared. With `--overlay` the overlay that
+//! makes its pair each month is written, and every record read through it is compared.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use dereth_dat::overlay::OverlayDir;
-use dereth_dat::{ClassicDat, DatFile, ModernDat, ITERATION_LIST};
+use dereth_dat::overlay::{is_reserved, OverlayDir};
+use dereth_dat::{ClassicDat, ContainerEra, DatFile, ModernDat, ITERATION_LIST};
 use dereth_datfetch::files::image_held;
 use dereth_restore::recipe::{build, Recipe};
-use lyceum_dats::{File, Month, Months, Places, State};
+use lyceum_dats::{File, Laid, Month, Months, Places, State};
 
 fn main() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
@@ -29,6 +30,7 @@ fn main() -> Result<(), String> {
     };
     let mut named = Vec::new();
     let mut proof = None;
+    let mut overlay = false;
     while let Some(arg) = args.next() {
         let mut folder = || args.next().map(PathBuf::from).ok_or("which folder?");
         match arg.to_str() {
@@ -40,6 +42,7 @@ fn main() -> Result<(), String> {
                 places.learned = Some(file.ok_or("which file?")?);
             }
             Some("--proof") => proof = Some(folder()?),
+            Some("--overlay") => overlay = true,
             Some(month) => named.push(month.to_owned()),
             None => return Err("a month's name is plain text".to_owned()),
         }
@@ -91,6 +94,13 @@ fn main() -> Result<(), String> {
         if !lacks.is_empty() {
             println!("    lacks rooms of {}", lacks.join(", "));
         }
+        if overlay {
+            let start = Instant::now();
+            let laid = months.overlay(at).map_err(|e| format!("{e:?}"))?;
+            let took = start.elapsed();
+            let said = through(&month, &laid).unwrap_or_else(|e| format!("NOT READ: {e}"));
+            println!("    overlay {:?} in {took:?}: {said}", laid.overlay);
+        }
         if let Some(dir) = &proof {
             println!(
                 "    {}",
@@ -101,6 +111,42 @@ fn main() -> Result<(), String> {
     }
     println!("{} months known", months.index().known());
     Ok(())
+}
+
+/// Reads every record of `month` through the files on the disk that `laid` names, and says how many
+/// are the same, or which is the first that isn't.
+fn through(month: &Month, laid: &Laid) -> Result<String, String> {
+    let mut same = Vec::new();
+    for (file, target, older) in [
+        (File::Portal, ModernDat::Portal, Some(ClassicDat::Portal)),
+        (File::Cell, ModernDat::Cell, Some(ClassicDat::Cell)),
+        (File::Local, ModernDat::Local, None),
+    ] {
+        let path = match (laid.era, older) {
+            (ContainerEra::Modern, _) => target.in_dir(&laid.pair),
+            (ContainerEra::Classic, Some(older)) => older.in_dir(&laid.pair),
+            (ContainerEra::Classic, None) => continue,
+        };
+        let mut read = DatFile::open(&path).map_err(|e| e.to_string())?;
+        if let Some(overlay) = &laid.overlay {
+            let overlay = OverlayDir::new(overlay).map_err(|e| e.to_string())?;
+            let layer = overlay.layer_over(target, &read, None);
+            if let Some(layer) = layer.map_err(|e| e.to_string())? {
+                read = read.layered(Arc::new(layer));
+            }
+        }
+        let ids: Vec<_> = read.iter_ids().filter(|id| !is_reserved(*id)).collect();
+        if !month.all(file).eq(ids.iter().copied()) {
+            return Ok(format!("NOT THE SAME: {file:?} has other records"));
+        }
+        for id in &ids {
+            if month.read(file, *id) != read.read(*id).ok() {
+                return Ok(format!("NOT THE SAME: {file:?} {id}"));
+            }
+        }
+        same.push(format!("{} of {file:?}", ids.len()));
+    }
+    Ok(format!("the same: {}", same.join(", ")))
 }
 
 /// Builds the month of the layer in `layer` by its recipe, in a folder in `dir`, and compares it

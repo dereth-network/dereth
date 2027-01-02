@@ -23,6 +23,7 @@ use dereth_pack::records::naming;
 
 use crate::compile::{Does, NONE};
 use crate::draft::{Draft, Hand, Held, Refused, Spot, View, Why, ROW};
+use crate::new_pack;
 use crate::run::{fold_rows, named, Event, Read, State};
 use crate::store::{layer_place, nowhere, Annals, ItemId, NameId, Pack, Row, RowId, ValueId};
 use crate::work::Turn;
@@ -221,6 +222,13 @@ impl Draft {
         // Each row names its item.
         let keys = view.keys(item, &goal)?;
         let is_key = |n: u16| keys.iter().any(|(k, _)| *k == n);
+        // And says the cell it stands in, which is no change where it stands there without.
+        let cell = view.cell(item, &goal);
+        let stands = cell.is_some_and(|(n, v)| {
+            let without = found.without.get(NameId(n)).map(|s| s.value);
+            view.alike(Some(ValueId(v)), without)
+        });
+        let is_said = |n: u16| is_key(n) || (stands && cell.is_some_and(|(c, _)| c == n));
         // Of each field wanted, what makes it so already.
         let names: BTreeSet<NameId> = want.iter().map(|w| w.0).collect();
         let said: Vec<(NameId, Option<ValueId>, Already)> = names
@@ -275,7 +283,7 @@ impl Draft {
         }
         let words = |w: &BTreeMap<u16, u32>| -> Vec<(u16, u32)> {
             let all = w.iter().map(|(n, v)| (*n, *v));
-            all.filter(|(n, _)| !is_key(*n)).collect()
+            all.filter(|(n, _)| !is_said(*n)).collect()
         };
         for (pack, mut s) in says {
             let spot = Spot { item, layer, pack };
@@ -286,6 +294,7 @@ impl Draft {
                 continue;
             }
             s.removes = false;
+            s.fields.extend(cell.filter(|_| !says.is_empty()));
             let mine = was.get(&pack);
             if !mine.is_some_and(|w| w.same(&s)) {
                 let row = (!says.is_empty()).then_some((mine.is_none(), s));
@@ -331,6 +340,7 @@ impl Draft {
                     }
                 }
                 if moved {
+                    s.fields.extend(cell);
                     let row = (mine || !words(&s.fields).is_empty()).then_some((mine && new, s));
                     self.row(annals, Spot { item, layer, pack }, &keys, row, hand);
                 }
@@ -395,18 +405,6 @@ impl Draft {
         let layer = &annals.layers[at];
         let name = view.next_pack(at);
         let base = &annals.packs[usize::from(annals.base_pack())];
-        let mut header = toml::Table::new();
-        header.insert("format_version".into(), toml::Value::Integer(1));
-        header.insert("name".into(), name.as_str().into());
-        header.insert("version".into(), "0.1.0".into());
-        for k in ["game", "license"] {
-            if let Some(v) = base.header.get(k) {
-                header.insert(k.into(), v.clone());
-            }
-        }
-        if let Some(by) = annals.author.as_deref() {
-            header.insert("authors".into(), vec![toml::Value::from(by)].into());
-        }
         let title = if layer.title.is_empty() {
             &layer.id
         } else {
@@ -417,7 +415,7 @@ impl Draft {
         } else {
             title.clone()
         };
-        header.insert("description".into(), said.into());
+        let header = new_pack::header(&name, &base.header, annals.author.as_deref(), &said);
         // The base's packs are beside its world file, a patch's in a folder of its own.
         let dir = if at == 0 {
             layer.dir.join(&name)
@@ -627,9 +625,6 @@ impl View<'_> {
     pub fn next_pack(&self, at: usize) -> String {
         let annals = self.annals;
         let layer = &annals.layers[at];
-        let dated = |c: char| c.is_ascii_digit() || c == '-';
-        let plain = layer.id.trim_start_matches(dated);
-        let own = if plain.is_empty() { &layer.id } else { plain };
         let end = if annals.apart { EDITS } else { "" };
         let taken: BTreeSet<&str> = annals
             .packs
@@ -637,12 +632,7 @@ impl View<'_> {
             .chain(self.draft.packs(annals).map(|p| p.1))
             .map(|p| p.name.as_str())
             .collect();
-        let named = (1..).map(|n| match n {
-            1 => format!("{own}{end}"),
-            n => format!("{own}-{n}{end}"),
-        });
-        let mut free = named.filter(|n| !taken.contains(n.as_str()));
-        free.next().unwrap_or_default()
+        new_pack::name(&layer.id, end, &|n| taken.contains(n))
     }
 
     /// The last pack of layer `at` that people write in; `None` when it has none yet.
@@ -878,6 +868,14 @@ impl View<'_> {
                     .ok_or_else(|| format!("{} is missing its {k}", self.item_name(item)))
             })
             .collect()
+    }
+
+    /// The cell `item` stands in as `goal` has it, for a kind whose every row says it
+    /// ([`Kind::cell`](crate::schema::Kind::cell)).
+    fn cell(&self, item: ItemId, goal: &BTreeMap<NameId, ValueId>) -> Option<(u16, u32)> {
+        let kind = &self.annals.schema.kinds[usize::from(self.kind_of(item))];
+        let id = self.name_id(kind.cell()?)?;
+        Some((id.0, goal.get(&id)?.0))
     }
 
     /// Which packs of layer `n` the draft makes win `item` over which others, where the world's

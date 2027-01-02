@@ -206,6 +206,12 @@ pub fn links_as_below(row: &toml::Table, below: Option<&toml::Table>) -> toml::T
     out
 }
 
+/// The landblock that the instance `guid` is numbered in.
+#[must_use]
+pub fn landblock_of(guid: u32) -> u16 {
+    u16::try_from(guid >> 12 & 0xFFFF).unwrap_or_default()
+}
+
 /// The guid of the instance index `index` of landblock `lb`, as the server numbers them.
 #[must_use]
 pub fn guid_of(lb: u16, index: u16) -> u32 {

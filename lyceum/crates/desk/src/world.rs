@@ -1,6 +1,7 @@
 //! A world opened to be worked in.
 
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use lyceum_annals::brought::Store;
 use lyceum_annals::repository::{home, Home};
@@ -19,8 +20,11 @@ pub struct World {
     pub months: Vec<Month>,
     /// What it says to whoever changes it.
     pub home: Home,
-    /// Its own artwork, once it is read.
-    pub(crate) artwork: OnceLock<Laid>,
+    /// Its own artwork and land, once they are read, and which land that was.
+    artwork: Mutex<Option<(u64, Arc<Laid>)>>,
+    /// What tells its land as it was last seen to be saved ([`Annals::land`]): another program
+    /// changes it.
+    land: AtomicU64,
     /// Where the pictures and models are kept that a person's changes add to it.
     pub(crate) store: OnceLock<Store>,
 }
@@ -50,6 +54,7 @@ impl World {
     /// every core, so it is done where the window doesn't wait for it.
     #[must_use]
     pub fn new(annals: Annals) -> Self {
+        let land = annals.land();
         let _ = annals.words();
         let _ = annals.refs();
         let _ = annals.habits();
@@ -104,8 +109,33 @@ impl World {
             annals,
             name,
             months,
-            artwork: OnceLock::new(),
+            artwork: Mutex::default(),
+            land: AtomicU64::new(land),
             store: OnceLock::new(),
+        }
+    }
+
+    /// What tells its land as it was last seen to be saved.
+    pub(crate) fn land(&self) -> u64 {
+        self.land.load(Ordering::Acquire)
+    }
+
+    /// Its land was seen to be saved as `land` tells it.
+    pub(crate) fn saw_land(&self, land: u64) {
+        self.land.store(land, Ordering::Release);
+    }
+
+    /// What it brings of its own, as `read` reads it, unless that is known of the land as it is.
+    pub(crate) fn artwork(&self, read: impl FnOnce() -> Laid) -> Arc<Laid> {
+        let land = self.land();
+        let mut known = self.artwork.lock().unwrap_or_else(PoisonError::into_inner);
+        match &*known {
+            Some((of, laid)) if *of == land => Arc::clone(laid),
+            _ => {
+                let laid = Arc::new(read());
+                *known = Some((land, Arc::clone(&laid)));
+                laid
+            }
         }
     }
 
