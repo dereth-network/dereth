@@ -8,6 +8,7 @@ mod toy;
 mod cameras;
 mod costs;
 mod lands;
+mod shaders;
 mod stands;
 mod whens;
 

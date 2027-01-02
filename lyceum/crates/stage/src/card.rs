@@ -80,6 +80,8 @@ const ALL_PATCHES: u32 = 65_536 + 16_384 + 4_096 + 1_024;
 /// the things.
 const GROUP: u32 = 64;
 const GROUPS: u32 = (COUNTED + ALL_PATCHES) / GROUP;
+/// Into how many rows the groups are cut to add up what they have.
+const ROWS: u32 = 128;
 /// Where among the levels of patches begin the parts of a landblock that show its smallest squares,
 /// where those are smaller than a cell.
 const PARTS: u32 = 4;
@@ -90,7 +92,7 @@ fn agreed() -> String {
     let mut out = format!(
         "const RUN: u32 = {RUN}u;\nconst GROUP: u32 = {GROUP}u;\nconst COUNTS: u32 = {COUNTS}u;\n\
          const COUNTED: u32 = {COUNTED}u;\nconst ALL_PATCHES: u32 = {ALL_PATCHES}u;\n\
-         const PARTS: u32 = {PARTS}u;\n"
+         const PARTS: u32 = {PARTS}u;\nconst ROWS: u32 = {ROWS}u;\n"
     );
     for (i, (name, room, _)) in LISTS.iter().enumerate() {
         out += &format!("const {name} = List({i}u, {first}u, {room}u);\n");
@@ -338,13 +340,16 @@ fn whole(line: &Line, name: &str, format: wgpu::TextureFormat, side: u32) -> wgp
 }
 
 /// Room for what the choosing shaders remember: a word for everything they ask, as many things
-/// as `things` holds among it, and a share for each group.
+/// as `things` holds among it, and a share for each group and each row of them.
 fn asked(line: &Line, things: &Row) -> [wgpu::Buffer; 2] {
     let groups =
         (things.room(size_of::<Record>()) as u64).div_ceil(GROUP.into()) + u64::from(GROUPS);
     [
         line.storage("stage ways", groups * u64::from(GROUP) * 4),
-        line.storage("stage shares", groups * 4 * LISTS.len() as u64),
+        line.storage(
+            "stage shares",
+            (groups + u64::from(ROWS)) * 4 * LISTS.len() as u64,
+        ),
     ]
 }
 
@@ -405,7 +410,10 @@ struct Means {
     ask_things: wgpu::ComputePipeline,
     ask_counts: wgpu::ComputePipeline,
     ask_land: wgpu::ComputePipeline,
+    add_groups: wgpu::ComputePipeline,
+    add_rows: wgpu::ComputePipeline,
     add_up: wgpu::ComputePipeline,
+    begin: wgpu::ComputePipeline,
     fill: wgpu::ComputePipeline,
     find_one: wgpu::ComputePipeline,
     find_all: wgpu::ComputePipeline,
@@ -610,7 +618,10 @@ impl Card {
                 (&means.ask_things, things),
                 (&means.ask_counts, COUNTED / GROUP),
                 (&means.ask_land, ALL_PATCHES / GROUP),
+                (&means.add_groups, (things + GROUPS).div_ceil(GROUP)),
+                (&means.add_rows, 1),
                 (&means.add_up, 1),
+                (&means.begin, 1),
                 (&means.fill, things + GROUPS),
             ] {
                 pass.set_pipeline(means);
@@ -1141,7 +1152,10 @@ impl Means {
             (&choosing, &choose_text, "ask_things"),
             (&choosing, &choose_text, "ask_counts"),
             (&choosing, &choose_text, "ask_land"),
+            (&choosing, &choose_text, "add_groups"),
+            (&choosing, &choose_text, "add_rows"),
             (&choosing, &choose_text, "add_up"),
+            (&choosing, &choose_text, "begin"),
             (&choosing, &choose_text, "fill"),
             (&pointing, &point_text, "find_one"),
             (&pointing, &point_text, "find_all"),
@@ -1164,7 +1178,8 @@ impl Means {
             let rendered = to_render.map(|a| s.spawn(move || render(&a)));
             (computed.map(made), rendered.map(made))
         });
-        let [ask_things, ask_counts, ask_land, add_up, fill, find_one, find_all] = computed;
+        let [ask_things, ask_counts, ask_land, add_groups, add_rows, add_up, begin, fill, find_one, find_all] =
+            computed;
         let [solid, land, soft, carried, marks, chosen, chosen_marks, finished] = rendered;
         Self {
             world,
@@ -1175,7 +1190,10 @@ impl Means {
             ask_things,
             ask_counts,
             ask_land,
+            add_groups,
+            add_rows,
             add_up,
+            begin,
             fill,
             find_one,
             find_all,

@@ -481,9 +481,12 @@ struct Mark {
 // A mark's two rounds, the dark rim and what it holds, are 16 triangles each.
 const ROUND: u32 = 16u;
 
+// It has one way out, at its end: of several, the compiler that is part of Windows makes an
+// optimized shader that loses the mark's number and how solid it is.
 fn mark(n: u32, vertex: u32, only_selected: bool) -> Mark {
-    var out: Mark;
     let entry = lists[MARKS.first + n];
+    var is_shown = true;
+    var id = 0u;
     let unit = frame.ahead.w;
     var at = vec3<f32>(0.0);
     var radius = 4.5 * unit;
@@ -493,9 +496,7 @@ fn mark(n: u32, vertex: u32, only_selected: bool) -> Mark {
     var solid = 1.0;
     var below = false;
     if entry.x >= IS_COUNT {
-        if only_selected || is_beside(entry.x & 0xFFFFu) {
-            return out;
-        }
+        is_shown = !only_selected && !is_beside(entry.x & 0xFFFFu);
         let sum = COUNTS + 4u * (entry.x & NUMBER);
         below = (entry.x & 0x10000u) != 0u;
         let fresh = vec3<u32>(tally[sum + 1u], tally[sum + 2u], tally[sum + 3u]);
@@ -541,14 +542,12 @@ fn mark(n: u32, vertex: u32, only_selected: bool) -> Mark {
         }
         radius = max(radius, 6.5 * near * unit);
         rim = max(rim, 1.6 * near * unit);
-        out.id = entry.x;
+        id = entry.x;
     } else {
         let slot = entry.x & SLOT;
         let t = things[slot];
         let w = when(t);
-        if only_selected && !is_chosen(t, w) {
-            return out;
-        }
+        is_shown = !only_selected || is_chosen(t, w);
         let m = models[t.model & 0xFFFFFFu];
         at = around(t.cell >> 16u, place_of(t)) + turned(t.turn, m.center * t.size);
         let paint = unpack4x8unorm(frame.whens[w].x);
@@ -570,12 +569,10 @@ fn mark(n: u32, vertex: u32, only_selected: bool) -> Mark {
             front = 0.25;
         }
         // The pointer looks through what is held.
-        out.id = select(slot + 1u, 0u, ((t.looks >> 24u) & HELD) != 0u);
+        id = select(slot + 1u, 0u, ((t.looks >> 24u) & HELD) != 0u);
     }
     var place = frame.clip * vec4<f32>(at, 1.0);
-    if !is_flat() && place.w < 0.05 {
-        return Mark();
-    }
+    is_shown = is_shown && (is_flat() || place.w >= 0.05);
     let inner = vertex >= 3u * ROUND;
     let k = vertex % (3u * ROUND);
     var off = vec2<f32>(0.0);
@@ -594,9 +591,13 @@ fn mark(n: u32, vertex: u32, only_selected: bool) -> Mark {
         // Stood on its place, not sunk into the ground behind it.
         off.y += radius;
     }
-    out.at = vec4<f32>(place.xy + off * 2.0 / frame.size * place.w, place.zw);
-    out.color = select(color * 0.22, color, inner);
-    out.solid = solid;
+    var out: Mark;
+    if is_shown {
+        out.at = vec4<f32>(place.xy + off * 2.0 / frame.size * place.w, place.zw);
+        out.color = select(color * 0.22, color, inner);
+        out.id = id;
+        out.solid = solid;
+    }
     return out;
 }
 

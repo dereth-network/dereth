@@ -3,9 +3,13 @@
 // more than a marker or a count.
 //
 // The things, the counts of what stands on each landblock and the patches of land are asked in
-// this order, a group at a time, and each group says how much it has for each of the lists. Then
-// all groups put it there at once, each where the one before it ends. So the lists keep their
-// order whichever group is done first, and what lies in one place never flickers.
+// this order, and then each group of them says how much it has for each of the lists. Then all
+// groups put it there at once, each where the one before it ends. So the lists keep their order
+// whichever group is done first, and what lies in one place never flickers.
+//
+// What one step tells the next is kept in the buffers, never in memory that a workgroup shares:
+// a graphics driver for Direct3D has lost half of every group's sums there, and with them every
+// other strip of the land.
 
 // A bit for each slot whose thing is faint. Then, from `frame.housed`, which rooms belong to
 // buildings: for each landblock where its run begins, counted from there, zero for none; a run
@@ -15,7 +19,8 @@
 @group(1) @binding(2) var<storage, read_write> tally: array<atomic<u32>>;
 // How each that was asked is drawn.
 @group(1) @binding(3) var<storage, read_write> ways: array<u32>;
-// What each group has for the lists, and once that is added up, where in them it begins.
+// What each group has for the lists, and once that is added up, where in them it begins. The
+// last `ROWS` are for the sums of whole rows of groups.
 @group(1) @binding(4) var<storage, read_write> shares: array<Share>;
 
 // So many entries in each of the lists.
@@ -324,73 +329,53 @@ fn model_of(slot: u32) -> Model {
     return models[things[slot].model & 0xFFFFFFu];
 }
 
-// A share that all of a group add to.
-struct Sum {
-    solid: atomic<u32>,
-    soft: atomic<u32>,
-    carried: atomic<u32>,
-    chosen: atomic<u32>,
-    marks: atomic<u32>,
-    patches: atomic<u32>,
-}
-
-var<workgroup> sum: Sum;
-
-// Write down the `way` that number `i` of `group` is drawn, and what all of the group have.
-fn answer(group: u32, i: u32, way: u32, m: Model) {
-    ways[group * GROUP + i] = way;
-    if way != NOT {
-        let its = share_of(way, m);
-        atomicAdd(&sum.solid, its.solid);
-        atomicAdd(&sum.soft, its.soft);
-        atomicAdd(&sum.carried, its.carried);
-        atomicAdd(&sum.chosen, its.chosen);
-        atomicAdd(&sum.marks, its.marks);
-        atomicAdd(&sum.patches, its.patches);
+// The model of number `n` of all that are asked: only a thing has one.
+fn asked_model(n: u32) -> Model {
+    if n < ends().x * GROUP {
+        return model_of(n);
     }
-    workgroupBarrier();
-    if i == 0u {
-        shares[group] = Share(
-            atomicLoad(&sum.solid),
-            atomicLoad(&sum.soft),
-            atomicLoad(&sum.carried),
-            atomicLoad(&sum.chosen),
-            atomicLoad(&sum.marks),
-            atomicLoad(&sum.patches),
-        );
-    }
+    return Model();
 }
 
 @compute @workgroup_size(GROUP)
-fn ask_things(
-    @builtin(global_invocation_id) id: vec3<u32>,
-    @builtin(workgroup_id) group: vec3<u32>,
-    @builtin(local_invocation_index) i: u32,
-) {
+fn ask_things(@builtin(global_invocation_id) id: vec3<u32>) {
     var way = NOT;
     if id.x < frame.slots {
         way = way_of(id.x);
     }
-    answer(group.x, i, way, model_of(id.x));
+    ways[id.x] = way;
 }
 
 @compute @workgroup_size(GROUP)
-fn ask_counts(
-    @builtin(global_invocation_id) id: vec3<u32>,
-    @builtin(workgroup_id) group: vec3<u32>,
-    @builtin(local_invocation_index) i: u32,
-) {
+fn ask_counts(@builtin(global_invocation_id) id: vec3<u32>) {
     let count = atomicLoad(&tally[COUNTS + 4u * id.x]);
-    answer(ends().x + group.x, i, select(NOT, AS_MARK, count != 0u), Model());
+    ways[ends().x * GROUP + id.x] = select(NOT, AS_MARK, count != 0u);
 }
 
 @compute @workgroup_size(GROUP)
-fn ask_land(
-    @builtin(global_invocation_id) id: vec3<u32>,
-    @builtin(workgroup_id) group: vec3<u32>,
-    @builtin(local_invocation_index) i: u32,
-) {
-    answer(ends().y + group.x, i, way_of_patch(id.x), Model());
+fn ask_land(@builtin(global_invocation_id) id: vec3<u32>) {
+    ways[ends().y * GROUP + id.x] = way_of_patch(id.x);
+}
+
+// What the first `count` of `group` have for the lists.
+fn share_of_first(group: u32, count: u32) -> Share {
+    var out = Share();
+    for (var k = 0u; k < count; k++) {
+        let n = group * GROUP + k;
+        let way = ways[n];
+        if way != NOT {
+            out = plus(out, share_of(way, asked_model(n)));
+        }
+    }
+    return out;
+}
+
+// Each writes down what one group has.
+@compute @workgroup_size(GROUP)
+fn add_groups(@builtin(global_invocation_id) id: vec3<u32>) {
+    if id.x < ends().z {
+        shares[id.x] = share_of_first(id.x, GROUP);
+    }
 }
 
 // Have `list` drawn as far as the `count` entries meant for it go.
@@ -398,41 +383,52 @@ fn draw(list: List, count: u32) {
     atomicStore(&tally[4u * list.draw + 1u], min(count, list.room));
 }
 
-const ROWS: u32 = 128u;
-var<workgroup> rows: array<Share, ROWS>;
+// Where the sum of row `i` of the groups is kept.
+fn row_at(i: u32) -> u32 {
+    return arrayLength(&shares) - ROWS + i;
+}
 
-// Let each group's share say where its entries begin, and tell the draws how many there are.
+// How many groups there are in a row.
+fn row_length() -> u32 {
+    return (ends().z + ROWS - 1u) / ROWS;
+}
+
+// Let each group's share say where its entries begin, and tell the draws how many there are: each
+// adds up a row of groups, then one adds up the rows, and then each knows where its own begins.
 @compute @workgroup_size(ROWS)
-fn add_up(@builtin(local_invocation_index) i: u32) {
-    // Each adds up a row of groups, then one adds up the rows there are, and then each knows
-    // where its own begins.
-    let groups = ends().z;
-    let long = (groups + ROWS - 1u) / ROWS;
-    let used = (groups + long - 1u) / long;
+fn add_rows(@builtin(local_invocation_index) i: u32) {
+    let long = row_length();
     let first = i * long;
-    let end = min(first + long, groups);
-    var at = Share();
+    let end = min(first + long, ends().z);
+    var sum = Share();
     for (var g = first; g < end; g++) {
-        at = plus(at, shares[g]);
+        sum = plus(sum, shares[g]);
     }
-    rows[i] = at;
-    workgroupBarrier();
-    if i == 0u {
-        at = Share();
-        for (var k = 0u; k < used; k++) {
-            let row = rows[k];
-            rows[k] = at;
-            at = plus(at, row);
-        }
-        draw(SOLID, at.solid);
-        draw(SOFT, at.soft);
-        draw(CARRIED, at.carried);
-        draw(CHOSEN, at.chosen);
-        draw(MARKS, at.marks);
-        draw(PATCHES, at.patches);
+    shares[row_at(i)] = sum;
+}
+
+@compute @workgroup_size(1)
+fn add_up() {
+    var at = Share();
+    for (var i = 0u; i < ROWS; i++) {
+        let row = shares[row_at(i)];
+        shares[row_at(i)] = at;
+        at = plus(at, row);
     }
-    workgroupBarrier();
-    at = rows[i];
+    draw(SOLID, at.solid);
+    draw(SOFT, at.soft);
+    draw(CARRIED, at.carried);
+    draw(CHOSEN, at.chosen);
+    draw(MARKS, at.marks);
+    draw(PATCHES, at.patches);
+}
+
+@compute @workgroup_size(ROWS)
+fn begin(@builtin(local_invocation_index) i: u32) {
+    let long = row_length();
+    let first = i * long;
+    let end = min(first + long, ends().z);
+    var at = shares[row_at(i)];
     for (var g = first; g < end; g++) {
         let its = shares[g];
         shares[g] = at;
@@ -453,29 +449,19 @@ fn put_runs(list: List, at: u32, thing: u32, first: u32, count: u32) {
     }
 }
 
-var<workgroup> mine: array<Share, GROUP>;
-
 @compute @workgroup_size(GROUP)
 fn fill(
     @builtin(global_invocation_id) id: vec3<u32>,
     @builtin(workgroup_id) group: vec3<u32>,
     @builtin(local_invocation_index) i: u32,
 ) {
-    let end = ends();
     let way = ways[id.x];
-    var m = Model();
-    if group.x < end.x {
-        m = model_of(id.x);
-    }
-    mine[i] = share_of(way, m);
-    workgroupBarrier();
     if way == NOT {
         return;
     }
-    var at = shares[group.x];
-    for (var k = 0u; k < i; k++) {
-        at = plus(at, mine[k]);
-    }
+    let end = ends();
+    let m = asked_model(id.x);
+    let at = plus(shares[group.x], share_of_first(group.x, i));
     let thing = id.x | select(0u, IS_FAINT, (way & PALE) != 0u);
     if (way & PICKED) != 0u {
         put_runs(CHOSEN, at.chosen, thing, m.first, m.count);

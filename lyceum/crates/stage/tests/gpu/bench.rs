@@ -127,8 +127,12 @@ impl Bench {
 
 /// A device on the machine's graphics card; `WGPU_BACKEND` says through which of the system's
 /// interfaces, as wgpu reads it.
+///
+/// Its shaders are optimized, as a release's are: with debug assertions on, wgpu has Direct3D
+/// compile them without, and what goes wrong only in optimized ones would never be seen here.
 fn hardware() -> (wgpu::Device, wgpu::Queue) {
-    let instance = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+    let mut instance = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+    instance.flags.remove(wgpu::InstanceFlags::DEBUG);
     let instance = wgpu::Instance::new(instance);
     let wanted = wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,

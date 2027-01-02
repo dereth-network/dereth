@@ -189,8 +189,14 @@ fn systems() -> Vec<wgpu::Backends> {
     }
 }
 
+/// An instance of wgpu for `backends`. Its shaders are optimized in every build, unless `WGPU_DEBUG`
+/// says otherwise: left to itself, wgpu has Direct3D compile them without where debug assertions are
+/// on, so what goes wrong only in a release's would never be seen before one.
 fn instance(backends: wgpu::Backends) -> wgpu::Instance {
     let mut d = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+    if std::env::var_os("WGPU_DEBUG").is_none() {
+        d.flags.remove(wgpu::InstanceFlags::DEBUG);
+    }
     d.backends = backends;
     let dx12 = &mut d.backend_options.dx12;
     dx12.shader_compiler = compiler(std::mem::take(&mut dx12.shader_compiler));
