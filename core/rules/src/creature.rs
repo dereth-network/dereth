@@ -2,7 +2,8 @@
 //! attributes add; and how a spell it knows is written.
 //!
 //! A row holds a creature's own part of a number. The files' tables say what the attributes add to
-//! it ([`SkillFormula`]), and they say it differently from era to era.
+//! it ([`SkillFormula`](dereth_assets::tables::SkillFormula)), and they say it differently from era
+//! to era.
 
 use dereth_assets::tables::{SkillBase, SkillFormula};
 

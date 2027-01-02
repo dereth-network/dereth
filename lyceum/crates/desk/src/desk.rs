@@ -61,7 +61,7 @@ pub struct Opening {
     /// Where the data files of its months are had from, for the land the map shows and for what
     /// each month changed in them. Without, the map shows what stands over nothing.
     pub files: Option<Places>,
-    /// How long after the changes couldn't be kept that is tried again ([`TRIES`]).
+    /// How long after the changes couldn't be kept that is tried again ([`TRIES`](crate::TRIES)).
     pub tries: Duration,
     /// How a file is shown in its folder; without, only its name is.
     pub reveal: Option<Reveals>,
@@ -79,7 +79,7 @@ pub struct Opening {
     pub asked: Option<Receiver<At>>,
     /// What edits the land and the dungeons of a world that begins at a month of another.
     pub lands: Option<Lands>,
-    /// How often it is looked at whether that program saved ([`WATCHES`]).
+    /// How often it is looked at whether that program saved ([`WATCHES`](crate::WATCHES)).
     pub watches: Duration,
 }
 

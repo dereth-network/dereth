@@ -2,8 +2,9 @@
 //!
 //! A program can make one event loop, and every window belongs to the thread that runs it. So with
 //! several sessions, each on a thread of its own, one thread does nothing but run the loop
-//! ([`serve`]): a session asks it for a window, holds and calls that window itself, and is handed
-//! its events. A window being dragged or resized then holds up no session.
+//! ([`serve`](crate::platform::window_thread::serve)): a session asks it for a window, holds and
+//! calls that window itself, and is handed its events. A window being dragged or resized then holds
+//! up no session.
 
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, Sender};

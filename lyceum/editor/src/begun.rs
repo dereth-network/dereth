@@ -85,7 +85,7 @@ impl Files {
     }
 
     /// Where they are, when they are here or can be made from what is here without anybody waiting
-    /// long; `None` when a person is to be told ([`Self::show`]). With `waits` they are made however
+    /// long; `None` when a person is to be told ([`wait_for`]). With `waits` they are made however
     /// long it takes.
     ///
     /// # Errors

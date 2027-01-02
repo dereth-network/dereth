@@ -203,7 +203,7 @@ pub(crate) fn under_with<R>(
     show(menu, lines)
 }
 
-/// Whether the menu [under](under) the button `button` is open.
+/// Whether the menu [`under`] the button `button` is open.
 pub(crate) fn is_under(ctx: &Context, button: Id) -> bool {
     Popup::is_id_open(ctx, button.with("popup"))
 }

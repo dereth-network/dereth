@@ -7,7 +7,7 @@
 //! **Must never** know what a world is, or run, draw or send anything when nothing changed.
 //!
 //! A program is an [`App`]: a function that lays out a frame, and answers to what else a window
-//! may ask of it. [`run`] opens a window for it:
+//! may ask of it. [`run`](fn@run) opens a window for it:
 //!
 //! ```no_run
 //! use lyceum_window::{run, App, Frame, Options, Setup};
