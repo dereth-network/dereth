@@ -102,9 +102,11 @@ flying, the key hints and the UI scale. The status bar shows the landblock and p
 Collision, Local Axes and View switches, and the unsaved edits or when you last saved. Closing with
 unsaved changes asks whether to save them.
 
-In a world that starts from a month, creatures, items, quests and loot are changed in Edit Content, so
-their tabs and the sections on them below don't apply. On New Dereth's land it is the same until you
-turn on **Show Content Tools** in Settings.
+In a world that starts from a month, creatures, items, quests and loot are changed in Edit Content.
+Definition still shows a weenie, with a button that opens it there. There are no Quests and Loot tabs,
+no World data menu, no Characters and no Live, so the sections on those below don't apply. On New
+Dereth's land only the weenie editor and the Quests and Loot tabs are missing, until you turn on
+**Show Content Tools** in Settings.
 
 The selection's handles move it along its own right, forward and up, or along east, north and up
 with Local Axes off (L). H puts the selection at the point under the pointer, and C (or Move to
