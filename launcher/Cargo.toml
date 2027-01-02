@@ -70,7 +70,8 @@ ctrlc = { version = "3.5", features = ["termination"] }
 keyring = { version = "3", features = ["apple-native"] }
 
 [target.'cfg(unix)'.dependencies]
-# The free room on a disk, asked before an art pack of up to 2 GiB is fetched.
+# The free room on a disk, asked before an art pack of up to 2 GiB is fetched, and a Mac process's
+# arguments.
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]

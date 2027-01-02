@@ -422,6 +422,11 @@ pub fn assemble(
             ..View::default()
         });
     }
+    // On a Mac, one of the launcher's own was remembered with its path cut off at a space.
+    known.retain(|k| {
+        let cut = format!("{} ", k.config.display());
+        !own.display().to_string().starts_with(&cut)
+    });
     for k in known.iter() {
         if seen.contains(&k.key) {
             continue;
@@ -1245,6 +1250,38 @@ fn linux_servers() -> Vec<Running> {
     out
 }
 
+/// The arguments process `pid` was started with; `None` for one macOS doesn't let the launcher
+/// read, such as another person's.
+#[cfg(target_os = "macos")]
+fn mac_arguments(pid: u32) -> Option<Vec<String>> {
+    let mut name = [
+        libc::CTL_KERN,
+        libc::KERN_PROCARGS2,
+        libc::c_int::try_from(pid).ok()?,
+    ];
+    let mut kept = vec![0_u8; 1 << 20];
+    let mut len = kept.len();
+    // SAFETY: `name` and `len` are as long as they are said to be, and no more than `len` bytes
+    // are written to `kept`.
+    let read = unsafe {
+        libc::sysctl(
+            name.as_mut_ptr(),
+            name.len() as libc::c_uint,
+            kept.as_mut_ptr().cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    (read == 0).then_some(())?;
+    local::mac_arguments(kept.get(..len)?)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn mac_arguments(_pid: u32) -> Option<Vec<String>> {
+    None
+}
+
 /// A Mac: `ps` and `lsof`.
 fn mac_servers() -> Vec<Running> {
     let run = |program: &str, args: &[&str]| -> String {
@@ -1268,10 +1305,14 @@ fn mac_servers() -> Vec<Running> {
             continue;
         }
         let pid_text = pid.to_string();
-        let args: Vec<String> = run("/bin/ps", &["-ww", "-o", "args=", "-p", &pid_text])
-            .split_whitespace()
-            .map(str::to_owned)
-            .collect();
+        // `ps` puts a space between them, and most of a Mac's paths have spaces, so it is asked only
+        // about a process the launcher can't read itself.
+        let args = mac_arguments(pid).unwrap_or_else(|| {
+            run("/bin/ps", &["-ww", "-o", "args=", "-p", &pid_text])
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect()
+        });
         let cwd = run(
             "/usr/sbin/lsof",
             &["-a", "-d", "cwd", "-p", &pid_text, "-Fn"],
@@ -1852,6 +1893,62 @@ mod tests {
             .as_deref()
             .unwrap()
             .contains("no longer there"));
+    }
+
+    #[test]
+    fn one_of_the_launchers_own_remembered_by_half_its_path_is_forgotten() {
+        let k = |config: &str| Known {
+            key: format!("empyrean:{config}"),
+            program: "/p/empyrean-server".into(),
+            config: config.into(),
+            name: None,
+            service: None,
+            manager: None,
+        };
+        let mut known = vec![
+            k("/Users/x/Library/Application"),
+            k("/Users/x/Library/App"),
+            k("/Users/x/Library/Application/empyrean.toml"),
+        ];
+        let kept = known[1..].to_vec();
+        let views = assemble(
+            &Fake(Vec::new()),
+            &FakeFiles(BTreeMap::new()),
+            Path::new("/Users/x/Library/Application Support/Dereth/launcher/hosts"),
+            &mut known,
+            &crate::services::tests::FakeServices::default(),
+            &mut |_, _, _, _| unreachable!("a stopped world is not asked"),
+        );
+        assert_eq!(views.len(), 2);
+        assert_eq!(known, kept);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_running_programs_arguments_are_read_with_their_spaces() {
+        use std::io::BufRead;
+        let arguments = [
+            "-c",
+            "echo ready; read x",
+            "sh",
+            "/My Games/empyrean.toml",
+            "",
+        ];
+        let mut child = crate::spawn::command("/bin/sh")
+            .args(arguments)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // It is the shell, and not yet this test, once it has said so.
+        let mut said = String::new();
+        std::io::BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut said)
+            .unwrap();
+        let read = mac_arguments(child.id());
+        drop(child.stdin.take());
+        child.wait().unwrap();
+        assert_eq!(read.unwrap()[1..], arguments);
     }
 
     #[test]

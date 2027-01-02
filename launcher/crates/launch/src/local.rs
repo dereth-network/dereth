@@ -633,6 +633,22 @@ pub fn lsof_ports(text: &str) -> Vec<u16> {
         .collect()
 }
 
+/// A process's arguments as macOS keeps them (`KERN_PROCARGS2`): how many there are, the program's
+/// path, zeros up to the next word, and then each argument, ended by a zero.
+#[must_use]
+pub fn mac_arguments(kept: &[u8]) -> Option<Vec<String>> {
+    let (count, rest) = kept.split_first_chunk::<4>()?;
+    let count = usize::try_from(i32::from_ne_bytes(*count)).ok()?;
+    let path = rest.iter().position(|b| *b == 0)?;
+    let first = path + rest[path..].iter().position(|b| *b != 0)?;
+    let arguments: Vec<String> = rest[first..]
+        .split(|b| *b == 0)
+        .take(count)
+        .map(|a| String::from_utf8_lossy(a).into_owned())
+        .collect();
+    (arguments.len() == count).then_some(arguments)
+}
+
 /// The service a process runs under: its own, or that of the process that started it, or of that
 /// one's starter, as far as `depth` steps up. `parents` maps a process to its starter, and
 /// `services` a service's process to the service's name.
@@ -928,6 +944,23 @@ mod tests {
             lsof_ports("p42\nf5\nn*:9000\nf6\nn127.0.0.1:9001\n"),
             [9000, 9001]
         );
+    }
+
+    #[test]
+    fn a_mac_processes_arguments_keep_their_spaces() {
+        let kept = |count: i32| {
+            let mut kept = count.to_ne_bytes().to_vec();
+            kept.extend(b"/My Games/empyrean-server\0\0\0\0empyrean-server\0--config\0");
+            kept.extend(b"/My Games/empyrean.toml\0\0HOME=/Users/x\0");
+            kept
+        };
+        assert_eq!(
+            mac_arguments(&kept(4)).unwrap(),
+            ["empyrean-server", "--config", "/My Games/empyrean.toml", ""]
+        );
+        assert_eq!(mac_arguments(&kept(3)).unwrap().len(), 3);
+        assert_eq!(mac_arguments(&kept(99)), None);
+        assert_eq!(mac_arguments(&[0, 0]), None);
     }
 
     #[test]
