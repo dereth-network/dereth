@@ -246,7 +246,7 @@ fn reportbug_points_at_the_issue_tracker() {
 /// Divergence: V451
 #[test]
 fn the_network_commands_are_rows_of_their_own_after_aces() {
-    command_manager::initialize(None);
+    let _table = super::command_manager::initialized_table();
     let all = table();
     let last_ace = all
         .iter()
