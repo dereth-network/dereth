@@ -15,9 +15,8 @@ use dereth_primitives::{LocalTime, ObjectId, Position, Vec3};
 use crate::command::MotionCommand;
 
 pub use interp::{
-    get_jump_height, get_run_rate, jump_stamina_cost, load_mod, motion_allows_jump,
-    power_bar_level, ActionNode, InterpretedMotionState, MotionInterp, RawMotionState,
-    MIN_JUMP_EXTENT,
+    get_jump_height, get_run_rate, load_mod, motion_allows_jump, power_bar_level, ActionNode,
+    InterpretedMotionState, MotionInterp, RawMotionState, MIN_JUMP_EXTENT,
 };
 pub use moveto::{
     heading_diff, heading_greater, MoveToManager, MoveToRequest, MovementNode, TargetInfo,

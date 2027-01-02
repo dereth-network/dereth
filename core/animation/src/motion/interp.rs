@@ -69,7 +69,7 @@ pub const SIDESTEP_RUN_CLAMP: f32 = 3.0;
 /// The movement formulas live in `dereth-rules` (one implementation for the motion interpreter,
 /// the gameplay rules and the server); re-exported here at their old paths.
 pub use dereth_rules::burden::load_mod;
-pub use dereth_rules::movement::{get_jump_height, get_run_rate, jump_stamina_cost, jump_velocity};
+pub use dereth_rules::movement::{get_jump_height, get_run_rate, jump_velocity};
 
 /// Returns the timed power-bar level plus the `MIN_JUMP_EXTENT` floor.
 ///
@@ -1212,12 +1212,9 @@ mod tests {
         about((0.35_f32 * 19.6).sqrt(), 2.619_160_2);
     }
 
-    /// `JumpStaminaCost` and the power bar.
+    /// The power bar.
     #[test]
-    fn the_jump_stamina_and_power_bar_formulas_reproduce() {
-        assert_eq!(jump_stamina_cost(0.0, 1.0, false), 6);
-        assert_eq!(jump_stamina_cost(0.0, 0.5, false), 4);
-        assert_eq!(jump_stamina_cost(1.0, 1.0, false), 14);
+    fn the_power_bar_formula_reproduces() {
         assert_eq!(power_bar_level(0.4, false), 0.4);
         assert!(
             (power_bar_level(0.4, true) - 0.5).abs() < 1e-6,

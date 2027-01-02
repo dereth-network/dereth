@@ -1,4 +1,4 @@
-//! The movement system's formulas: the run rate, the jump height and the jump's stamina cost.
+//! The movement system's formulas: the run rate and the jump's height and speed.
 //!
 //! **One implementation**, used by the motion interpreter (`dereth-animation` re-exports these), by the
 //! gameplay rules and by the server. The load modifier is [`crate::burden::load_mod`].
@@ -98,16 +98,6 @@ fn jump_height_wide(load: f32, skill: f32, extent: f32, scale: f32) -> f64 {
     } else {
         f64::from(FLOOR)
     }
-}
-
-/// Returns `ceil((load + 0.5) × extent × 8 + 2)` in the
-/// normal case; the "free" flag returns the raw extent truncated toward zero.
-#[must_use]
-pub fn jump_stamina_cost(load: f32, extent: f32, free: bool) -> i32 {
-    if free {
-        return dereth_primitives::num::to_i32(extent);
-    }
-    dereth_primitives::num::to_i32(((load + 0.5) * extent * 8.0 + 2.0).ceil())
 }
 
 /// The maximum run rate = `GetRunRate(0, 9999, 1)`.
