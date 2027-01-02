@@ -138,6 +138,7 @@ pub mod starter_areas;
 pub mod table_edit;
 pub mod table_views;
 pub mod tables;
+pub mod update;
 pub mod validate;
 pub mod walk;
 pub mod wielded;

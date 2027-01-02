@@ -280,7 +280,10 @@ fn there(path: &Path) -> Result<Option<String>, String> {
 }
 
 /// Holds the world in the folder `root` for one program to write in, until it is let go of.
-pub(crate) fn alone(root: &Path) -> Result<File, String> {
+///
+/// # Errors
+/// Another program writes in it.
+pub fn alone(root: &Path) -> Result<File, String> {
     let busy = "another window is saving to this world. Try again in a moment.";
     turns::hold(root)?.ok_or_else(|| busy.to_owned())
 }

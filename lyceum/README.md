@@ -453,6 +453,8 @@ settings folder (`changes/<world>`) until you write it into the world or send it
 - **Later months.** A change is also applied to later months that change the same list, and ends
   where a month has another value. Where a reference world has another value for a later month, that
   value stays, unless you keep your change in reference worlds too.
+- **New Update**, after the last month at the top, adds an update to a world of your own. It asks for a
+  name and a month, and you go on in the new one. Changes you haven't saved stay.
 - **Possible Problems** lists what the month refers to but doesn't have, has too early, or gives
   nowhere. What a reference world has the same way is left out until you ask for it.
 - **Play** opens the month in the real game, with your changes, and with what you added or changed in

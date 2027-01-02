@@ -8,12 +8,13 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use dereth_pack::begun::{plain, release_of};
-use dereth_pack::lineage::{LayerDef, Lineage, PATCHES};
+use dereth_pack::lineage::{LayerDef, PATCHES};
 pub use dereth_pack::origins::Origins;
 use dereth_pack::store::{failed, DiskStore};
 use lyceum_annals::repository::{self, home, own_classes};
 
 use crate::sample::month_start;
+use crate::update::{date, month_after, patch_toml};
 
 /// What a new world's first update is called, and how its folder ends.
 const FIRST: (&str, &str) = ("First Update", "first-update");
@@ -79,11 +80,9 @@ pub fn begin_at(
     if layer.patch.as_ref().is_some_and(|p| !p.written) {
         return Err(format!("{called} hasn't finished {}", layer.id));
     }
-    let day = match next(&date(&lineage, layer)) {
-        Some(day) => day,
-        None => month_start(now).chars().take(10).collect(),
-    };
-    let first = format!("{}-{}", &day[..7], FIRST.1);
+    let month = month_after(&date(&lineage, layer))
+        .unwrap_or_else(|| month_start(now).chars().take(7).collect());
+    let first = format!("{month}-{}", FIRST.1);
     let after = layer.patch.as_ref().map_or("", |p| p.id.as_str());
     let mut worlds: Vec<PathBuf> = vec![from.clone(), lineage.base_file.clone()];
     worlds.extend(lineage.layers.iter().map(|l| l.world.join("world.toml")));
@@ -117,17 +116,7 @@ pub fn begin_at(
     link.insert("month".into(), layer.id.as_str().into());
     put("from", link.into());
 
-    let mut patch = toml::Table::new();
-    for (k, v) in [
-        ("id", first.as_str()),
-        ("title", FIRST.0),
-        ("date", day.as_str()),
-        ("after", after),
-        ("status", "written"),
-    ] {
-        patch.insert(k.to_owned(), v.into());
-    }
-    patch.insert("packs".to_owned(), toml::Value::Array(Vec::new()));
+    let patch = patch_toml(&first, FIRST.0, &format!("{month}-01"), after, &[]);
 
     let at = |p: &Path, e: std::io::Error| failed(p, &e);
     let write = |rel: &Path, text: &str| {
@@ -141,10 +130,7 @@ pub fn begin_at(
     let names = [PATCHES, "LICENSE", "world.toml"].map(Into::into);
     all_or_nothing(&dir, &names, || {
         let text = |t: &toml::Table| toml::to_string(t).map_err(|e| e.to_string());
-        write(
-            &Path::new(PATCHES).join(&first).join("patch.toml"),
-            &text(&patch)?,
-        )?;
+        write(&Path::new(PATCHES).join(&first).join("patch.toml"), &patch)?;
         // What is made over the other world is under its terms.
         let terms = folder.join("LICENSE");
         if terms.is_file() {
@@ -267,28 +253,4 @@ fn new_key(dir: &Path) -> Result<String, String> {
         return Err(format!("{} already has files in it", dir.display()));
     }
     Ok(key.to_owned())
-}
-
-/// The day layer `l` began, `YYYY-MM-DD`; of a base, what its world file says; empty when it
-/// doesn't.
-fn date(lineage: &Lineage, l: &LayerDef) -> String {
-    if let Some(p) = &l.patch {
-        return p.date.clone();
-    }
-    let text = std::fs::read_to_string(&lineage.base_file).unwrap_or_default();
-    let file: toml::Table = text.parse().unwrap_or_default();
-    let of = |k: &str| Some(file.get("base")?.get(k)?.as_str()?.to_owned());
-    of("date").or_else(|| of("month")).unwrap_or_default()
-}
-
-/// The first day of the month after that of `date`.
-fn next(date: &str) -> Option<String> {
-    let year: u32 = date.get(..4)?.parse().ok()?;
-    let month: u32 = date.get(5..7)?.parse().ok()?;
-    let (year, month) = if month == 12 {
-        (year + 1, 1)
-    } else {
-        (year, month + 1)
-    };
-    Some(format!("{year:04}-{month:02}-01"))
 }

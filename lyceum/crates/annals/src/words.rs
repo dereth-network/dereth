@@ -592,6 +592,26 @@ pub fn month(layer: &Layer) -> String {
     layer.called.clone()
 }
 
+/// The month that a person means by `text`, as `2003-08`: `August 2003`, `Aug 2003`, `8/2003` or
+/// `2003-08`.
+#[must_use]
+pub fn read_month(text: &str) -> Option<String> {
+    let apart = text.split(|c: char| !c.is_alphanumeric());
+    let parts: Vec<&str> = apart.filter(|p| !p.is_empty()).collect();
+    let [a, b] = parts[..] else { return None };
+    let is_year = |p: &str| p.len() == 4 && p.bytes().all(|b| b.is_ascii_digit());
+    let (month, year) = if is_year(a) { (b, a) } else { (a, b) };
+    let month = match month.parse::<usize>() {
+        Ok(n) => n,
+        Err(_) => {
+            let month = month.to_lowercase();
+            let begins = |m: &str| month.len() > 2 && m.to_lowercase().starts_with(&month);
+            MONTHS.iter().position(|m| begins(m))? + 1
+        }
+    };
+    (is_year(year) && (1..=12).contains(&month)).then(|| format!("{year}-{month:02}"))
+}
+
 /// The month of the day `date`, `YYYY-MM-DD`, or of what begins so, as the id of a month: nothing
 /// without one.
 #[must_use]
@@ -601,4 +621,40 @@ pub fn dated(date: &str) -> Option<String> {
     let month: usize = parts.next()?.parse().ok()?;
     let month = MONTHS.get(month.checked_sub(1)?)?;
     Some(format!("{month} {year}"))
+}
+
+#[cfg(test)]
+mod tests {
+    //! Behaviour: none (tooling: a month as a person types it)
+    use super::*;
+
+    #[test]
+    fn a_month_is_read_as_people_type_one() {
+        for text in [
+            "August 2003",
+            "aug 2003",
+            " August, 2003 ",
+            "2003 August",
+            "2003-08",
+            "8/2003",
+        ] {
+            assert_eq!(read_month(text).as_deref(), Some("2003-08"), "{text}");
+        }
+        for text in [
+            "",
+            "August",
+            "2003",
+            "13/2003",
+            "0/2003",
+            "Ju 2003",
+            "August 03",
+            "1 August 2003",
+        ] {
+            assert_eq!(read_month(text), None, "{text}");
+        }
+        assert_eq!(
+            read_month("2003-08"),
+            read_month(&dated("2003-08-15").unwrap())
+        );
+    }
 }

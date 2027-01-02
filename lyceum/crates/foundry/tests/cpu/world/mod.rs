@@ -23,4 +23,5 @@ mod revise;
 mod row_sql;
 mod rules;
 mod shared;
+mod update;
 mod validate;

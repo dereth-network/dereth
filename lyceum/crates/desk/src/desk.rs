@@ -13,6 +13,7 @@ use lyceum_annals::{taken, Annals, Answer, Far, Own, View, Words};
 use lyceum_dats::Places;
 use lyceum_foundry::dresser::Dresser;
 use lyceum_foundry::months::{Getting, Step};
+use lyceum_foundry::update;
 use lyceum_widgets::theme::{self, Look};
 use lyceum_window::{App, Frame, Gpu, Painter, Setup, Waker};
 
@@ -154,8 +155,11 @@ enum Came {
     /// A world, with a piece of work open on it.
     Work(Arc<World>, Box<Kept>),
     /// The world that is open, read again. The piece of work that is open is still to be put over
-    /// it, for more may have been done to it since.
-    Again(Arc<World>),
+    /// it, for more may have been done to it since. With it the id of the update that was just added
+    /// to the world, if one was.
+    Again(Arc<World>, Option<String>),
+    /// An update was added to the world, which couldn't be read again, and why.
+    Unread(String),
     /// What the later months of the world that is open need isn't got: the person stopped it.
     Stopped,
     /// A file someone sent, which is about the piece of work that is open; or it is the answer to
@@ -445,7 +449,20 @@ impl Desk {
                 }
                 getting.tell(Step::Here);
             }
-            Ok(Came::Again(Arc::new(World::new(open(far)?))))
+            Ok(Came::Again(Arc::new(World::new(open(far)?)), None))
+        })
+    }
+
+    /// Adds the update `title` of `month` to the world whose file is `world`, which is the one that is
+    /// open, and reads it again.
+    fn add_update(&mut self, world: PathBuf, title: String, month: String) -> Result<(), String> {
+        let open = Arc::clone(&self.opening.open);
+        self.begin(move |far| {
+            let id = update::add(&world, &title, &month)?;
+            Ok(match open(far) {
+                Ok(annals) => Came::Again(Arc::new(World::new(annals)), Some(id)),
+                Err(why) => Came::Unread(why),
+            })
         })
     }
 
@@ -506,13 +523,19 @@ impl Desk {
                 }
                 Ok(None)
             }
+            Came::Unread(why) => {
+                if let State::Open(room) = &mut self.state {
+                    room.added_unread(&why);
+                }
+                Ok(None)
+            }
             Came::Here(answer) => {
                 if let State::Open(room) = &mut self.state {
                     room.arrived(answer.map(|a| *a));
                 }
                 Ok(None)
             }
-            Came::Again(world) => {
+            Came::Again(world, added) => {
                 let (mut which, mut was) = (Which::Last, None);
                 if let State::Open(room) = &mut self.state {
                     room.leave(&self.ctx);
@@ -526,6 +549,13 @@ impl Desk {
                         name => Which::This(name.to_owned()),
                     };
                     was = Some(Arc::clone(room.picture()));
+                }
+                if let Some(id) = added {
+                    let at = world.annals.layer(&id).map(|at| &world.months[at]);
+                    self.says =
+                        at.map(|m| format!("Added {}. You are now in {}.", m.title, m.name));
+                    let month = Some(id);
+                    self.shows = Some(At { item: None, month });
                 }
                 self.state = State::Opening(format!("Opening {}…", self.opening.name));
                 self.take_anew(world, which, was).map(|()| None)
@@ -611,6 +641,10 @@ impl Desk {
                 }
                 None => Ok(()),
             },
+            Turn::Update(title, month) => {
+                let world = room.world().annals.world.clone();
+                self.add_update(world, title, month)
+            }
             Turn::Read => self.read_again(None),
             Turn::Again => {
                 self.moved = true;

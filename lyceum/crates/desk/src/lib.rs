@@ -52,6 +52,7 @@ mod lists;
 mod made;
 mod map;
 mod missing;
+mod new_update;
 mod notes;
 mod offers;
 mod outing;

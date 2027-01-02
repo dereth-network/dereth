@@ -9,3 +9,4 @@ mod playing;
 mod starts;
 mod talking;
 mod trouble;
+mod update;

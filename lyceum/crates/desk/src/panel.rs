@@ -156,6 +156,8 @@ pub enum Wish {
     Away,
     /// Save the changes into the world, which is the person's own.
     Save,
+    /// Ask for a new update of the world, which is the person's own.
+    NewUpdate,
     /// Take the merge of this piece of work back, and go on with it.
     Unmerge(String),
     /// Have another piece of work open.

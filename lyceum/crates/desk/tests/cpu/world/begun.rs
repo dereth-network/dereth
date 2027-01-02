@@ -19,7 +19,7 @@ const MOVED: &str = "This world was started from Small v1.0.0, which is now v1.1
 
 /// The window on a world with one month of its own over the small one's forge, which was `was` then
 /// and is `now` now.
-fn begun(s: &Scratch, was: &str, now: &str) -> Window {
+pub fn begun(s: &Scratch, was: &str, now: &str) -> Window {
     begun_on(s, (was, now), None)
 }
 

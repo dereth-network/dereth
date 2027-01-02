@@ -60,20 +60,6 @@ impl Removable {
     }
 }
 
-/// A title as a patch's name: lowercase letters, digits and hyphens.
-#[must_use]
-pub fn patch_name(title: &str) -> String {
-    let mut out = String::new();
-    for c in title.trim().chars() {
-        if c.is_ascii_alphanumeric() {
-            out.push(c.to_ascii_lowercase());
-        } else if !out.ends_with('-') && !out.is_empty() {
-            out.push('-');
-        }
-    }
-    out.trim_end_matches('-').to_owned()
-}
-
 /// Whether a weenie of the layer being edited offers Put back as below: one the layer changes
 /// (`set`) that the world below has. One the layer makes (`own`) has nothing below to go back
 /// to: taking its row away would take it out of the world, so it is deleted instead.
@@ -316,16 +302,8 @@ impl EditorApp {
             .repo
             .as_ref()
             .ok_or_else(|| self.say("messages.not_in_repository"))?;
-        let id = format!("{}-{}", month.trim(), patch_name(title));
-        let date = format!("{}-01", month.trim());
-        let files = repo.new_patch(&id, title.trim(), &date)?;
-        for (path, text) in &files {
-            if let Some(d) = path.parent() {
-                std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
-            }
-            std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))?;
-        }
         let path = repo.path.clone();
+        let id = lyceum_foundry::update::add(&path, title, month.trim())?;
         if self.repo_world {
             // The world's packs are those it was opened with: the patch's joins them, and its
             // edits begin, once the world is opened again.
@@ -549,12 +527,5 @@ mod tests {
             "the layer's own: deleted instead"
         );
         assert!(!offers_put_back(false, false), "nothing changed here");
-    }
-
-    #[test]
-    fn a_patchs_name_is_its_title_in_lowercase_words_joined_by_hyphens() {
-        assert_eq!(patch_name("Frozen Valley"), "frozen-valley");
-        assert_eq!(patch_name("  A Change of Heart!  "), "a-change-of-heart");
-        assert_eq!(patch_name("Patch #3: Fixes"), "patch-3-fixes");
     }
 }

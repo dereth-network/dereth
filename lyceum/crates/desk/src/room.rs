@@ -41,6 +41,7 @@ use crate::judged::Judged;
 use crate::left::{Keeper, Left, Tab};
 use crate::map::sight::{Go, Sight};
 use crate::missing;
+use crate::new_update::{Did, NewUpdate};
 use crate::outing::Outing;
 use crate::page::change::others;
 use crate::page::list::Listing;
@@ -72,6 +73,9 @@ const PATIENCE: Duration = Duration::from_millis(8);
 /// How high the line is that tells what to know of the world first.
 const NOTICE: f32 = 30.0;
 
+/// How wide the end of the strip of months is, where an update is added.
+const NEW_UPDATE: f32 = 132.0;
+
 /// How wide what ends that line is, which puts it away.
 const DISMISS: f32 = 80.0;
 
@@ -95,6 +99,8 @@ pub(crate) enum Turn {
     Halfway,
     /// The changes are in the world's files, which say more now than what was read of them.
     Wrote(Wrote),
+    /// An update is to be added to the world: its name and its month.
+    Update(String, String),
     /// The world is to be read again.
     Read,
     /// So it is, because its files are others by now than those the changes were made over.
@@ -220,6 +226,8 @@ pub struct Room {
     grown: Option<u64>,
     unread: bool,
     question: Option<Question>,
+    /// What is asked for a new update of the world.
+    adds: Option<NewUpdate>,
     /// What was said of the changes not being kept.
     unkept: Vec<String>,
     /// The person was told so when they closed the window, and may close it all the same.
@@ -353,6 +361,7 @@ impl Room {
             grown: None,
             unread: false,
             question: None,
+            adds: None,
             unkept: Vec::new(),
             closes: false,
             olds: opening.folder.as_deref().is_some_and(shelf::has_olds),
@@ -527,7 +536,19 @@ impl Room {
     pub(crate) fn stays(&mut self, why: &str) {
         self.got_nothing();
         (self.later, self.unread) = (None, true);
+        if let Some(adds) = self.adds.as_mut().filter(|a| a.makes()) {
+            adds.failed(why);
+            return;
+        }
         self.toasts.warn(draw::capital(why));
+    }
+
+    /// An update was added to the world, which couldn't be read again: it isn't asked for twice.
+    pub(crate) fn added_unread(&mut self, why: &str) {
+        self.adds = None;
+        self.stays(&format!(
+            "the update was added, but the world couldn't be reloaded: {why}"
+        ));
     }
 
     /// Nothing is being got for it any more.
@@ -876,6 +897,10 @@ impl Room {
                     .toasts
                     .warn("Not saved: a value you typed can't be used. Correct it first."),
                 Wish::Save => self.order(Order::Write { seen: false }, false),
+                Wish::NewUpdate if self.form.is_typing() => self
+                    .toasts
+                    .warn("A value you typed can't be used. Correct it first."),
+                Wish::NewUpdate => self.adds = Some(NewUpdate::of(&self.world)),
                 Wish::Unmerge(name) => self.turn = Some(Turn::Unmerge(name)),
                 Wish::Away => {
                     let there = self.taken().is_some_and(Landed::is_all);
@@ -961,7 +986,7 @@ impl Room {
         let (middle, bottom) = draw::cut(rest, rest.height() - 24.0);
         let mut wishes = self.look_at_the_game();
         wishes.append(&mut self.top(ui, top));
-        self.strip(ui, strip);
+        wishes.extend(self.strip(ui, strip));
         if let Some(what) = self.question.clone() {
             wishes.extend(self.asks(ui, notice, what));
         } else if let Some((what, _)) = tells {
@@ -1038,6 +1063,12 @@ impl Room {
             let open = parts.show(&ctx, &now);
             wishes.append(&mut now.wishes.into_inner());
             self.parts = open.then_some(parts);
+        } else if let Some(adds) = &mut self.adds {
+            match adds.show(&ctx) {
+                Did::Asks => {}
+                Did::Make(title, month) => self.turn = Some(Turn::Update(title, month)),
+                Did::Cancel => self.adds = None,
+            }
         } else if let Some(p) = &mut self.pick {
             let (wish, open) = p.show(&ctx);
             wishes.extend(wish);
@@ -1070,7 +1101,7 @@ impl Room {
         self.dropped(&ctx);
         self.stay(&ctx);
         let pictures = self.pictures.is_some() || self.shaping.is_some() || self.parts.is_some();
-        let picks = self.pick.is_some() || pictures;
+        let picks = self.pick.is_some() || self.adds.is_some() || pictures;
         self.hands.settle(&ctx, picks || self.palette.is_open());
         if self.makes {
             strokes::hold(&ctx);
@@ -1189,6 +1220,12 @@ impl Room {
         self.world.home.whose == Whose::Own && self.picture.theirs.is_none()
     }
 
+    /// Whether an update can be added at the end of the world: it is the person's own, and all its
+    /// months are here.
+    fn adds_updates(&self) -> bool {
+        self.saves() && self.world.annals.stopped.is_none()
+    }
+
     /// The line at the top: which world, which month, and the person's changes.
     fn top(&mut self, ui: &mut Ui, rect: Rect) -> Vec<Wish> {
         let mut wishes = Vec::new();
@@ -1285,7 +1322,17 @@ impl Room {
         wishes
     }
 
-    fn strip(&mut self, ui: &mut Ui, rect: Rect) {
+    /// The months, and after the last of a world of the person's own what adds another.
+    fn strip(&mut self, ui: &mut Ui, rect: Rect) -> Option<Wish> {
+        let (mut rect, mut wish) = (rect, None);
+        if self.adds_updates() {
+            let (strip, side) = rect.split_left_right_at_x(rect.max.x - NEW_UPDATE);
+            rect = strip;
+            let size = egui::vec2(NEW_UPDATE - 2.0 * PAD, theme::ROW + 4.0);
+            let at = Rect::from_center_size(side.center(), size);
+            let button = egui::Button::new("+ New Update");
+            wish = (ui.put(at, button).clicked()).then_some(Wish::NewUpdate);
+        }
         let mut ui = draw::area(ui, rect);
         let now = self.now();
         let thing = now.thing.and_then(|t| now.look(t));
@@ -1325,6 +1372,7 @@ impl Room {
             self.things.forget();
             ui.ctx().request_repaint();
         }
+        wish
     }
 
     fn now(&self) -> Now<'_> {
@@ -1882,6 +1930,15 @@ impl Room {
         if self.saves() && self.sent.wrote.is_some() {
             all.push(Command::new("unsave", "Undo Last Save").also("merge revert take back"));
         }
+        if self.saves() {
+            all.push(when(
+                Command::new("new update", "New Update…")
+                    .also("add create make month patch timeline")
+                    .tip("Adds an update to your world, after its last month"),
+                self.adds_updates(),
+                "Some months of this world aren't on this computer",
+            ));
+        }
         if let Some(glance) = &self.glance {
             let month = &self.world.months[self.months.now].name;
             all.extend([
@@ -1999,6 +2056,7 @@ impl Room {
                 }
             }
             "save" => wishes.push(Wish::Save),
+            "new update" => wishes.push(Wish::NewUpdate),
             "unsave" => {
                 if let Some(wrote) = &self.sent.wrote {
                     wishes.push(Wish::Unmerge(wrote.name.clone()));

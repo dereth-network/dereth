@@ -53,14 +53,57 @@ pub fn list(doc: &mut toml_edit::DocumentMut, path: &Path, name: &str) -> Result
     if list.iter().any(|v| v.as_str() == Some(name)) {
         return Ok(());
     }
-    // A line of its own where the others have one.
-    let line = list.iter().last().map(|v| v.decor().clone()).filter(|d| {
-        let before = d.prefix().and_then(toml_edit::RawString::as_str);
-        before.is_some_and(|t| t.contains('\n'))
-    });
-    list.push(name);
-    if let (Some(d), Some(v)) = (line, list.iter_mut().last()) {
-        *v.decor_mut() = d;
-    }
+    push(list, name);
     Ok(())
+}
+
+/// Puts `name` at the end of `list`, on a line of its own where the others have one. What is said
+/// beside the one before stays there.
+pub fn push(list: &mut toml_edit::Array, name: &str) {
+    let text = |t: &toml_edit::RawString| t.as_str().unwrap_or_default().to_owned();
+    let mut rest = text(list.trailing());
+    let mut line = None;
+    if let Some(last) = list.iter_mut().last() {
+        let before = last.decor().prefix().map(text).unwrap_or_default();
+        // Only the white space: what is said over the last is said of that one.
+        line = before.rsplit_once('\n').map(|(_, space)| space.to_owned());
+        if line.is_some() {
+            rest.insert_str(0, &last.decor().suffix().map(text).unwrap_or_default());
+            last.decor_mut().set_suffix("");
+        }
+    }
+    list.push(name);
+    if let (Some(space), Some(new)) = (line, list.iter_mut().last()) {
+        *new.decor_mut() = toml_edit::Decor::new(format!("{}\n{space}", rest.trim_end()), "");
+        list.set_trailing("\n");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Behaviour: none (tooling: a name added to a list in a file people write)
+    use super::push;
+
+    #[test]
+    fn a_name_is_added_as_the_list_is_laid_out_and_what_is_said_beside_the_others_stays_there() {
+        for (was, is) in [
+            ("a = []\n", "a = [\"c\"]\n"),
+            (
+                "a = [\"a\", \"b\"] # both\n",
+                "a = [\"a\", \"b\", \"c\"] # both\n",
+            ),
+            (
+                "a = [\n  # first\n  \"a\", # one\n  \"b\", # two\n]\n",
+                "a = [\n  # first\n  \"a\", # one\n  \"b\", # two\n  \"c\",\n]\n",
+            ),
+            (
+                "a = [\n  # over it\n  \"b\"\n]\n",
+                "a = [\n  # over it\n  \"b\",\n  \"c\"\n]\n",
+            ),
+        ] {
+            let mut doc: toml_edit::DocumentMut = was.parse().unwrap();
+            push(doc["a"].as_array_mut().unwrap(), "c");
+            assert_eq!(doc.to_string(), is);
+        }
+    }
 }

@@ -160,48 +160,6 @@ fn a_patch_takes_an_item_away_with_a_remove_row() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// New Patch writes a patch after the last layer, with one pack to write in named for it, and adds
-/// it to the world file's lineage, the file's comments kept; an id not of the form, one the world
-/// has, or one whose pack name another pack has, is refused.
-#[test]
-fn new_patch_adds_a_patch_with_a_pack_after_the_last_layer() {
-    let (dir, world) = repo("new-patch");
-    let text = std::fs::read_to_string(&world).unwrap();
-    write(&world, &format!("# The test world.\n{text}"));
-    let repo = Repo::open(&world).unwrap();
-    assert!(repo.new_patch("2027-02", "Second", "2027-02-01").is_err());
-    assert!(repo
-        .new_patch("2027-02-Second", "Second", "2027-02-01")
-        .is_err());
-    assert!(repo
-        .new_patch("2027-01-first", "First", "2027-01-01")
-        .is_err());
-    assert!(
-        repo.new_patch("2027-03-main", "Main", "2027-03-01")
-            .unwrap_err()
-            .contains("a pack of that name"),
-        "the first patch's pack is main"
-    );
-    for (path, text) in repo
-        .new_patch("2027-02-second", "Second", "2027-02-01")
-        .unwrap()
-    {
-        write(&path, &text);
-    }
-    let repo = Repo::open(&world).unwrap();
-    assert_eq!(repo.ids(), ["base", "2027-01-first", "2027-02-second"]);
-    let last = &repo.layers[2];
-    assert_eq!(last.packs.len(), 1);
-    assert_eq!(last.packs[0].name, "second");
-    assert!(std::fs::read_to_string(&world)
-        .unwrap()
-        .starts_with("# The test world.\n"));
-    let patch = std::fs::read_to_string(dir.join("patches/2027-02-second/patch.toml")).unwrap();
-    assert!(patch.contains("after = \"2027-01-first\""), "{patch}");
-    assert!(dir.join("patches/2027-02-second/NOTES.md").is_file());
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// A row of what stands somewhere says the cell it stands in, whatever it changes: the server
 /// reads no row of one that doesn't.
 #[test]
