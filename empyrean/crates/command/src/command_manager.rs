@@ -278,7 +278,7 @@ static LINE_SINK: Mutex<LineSink> = Mutex::new(LineSink::Commands);
 /// Set while [`command_thread`] reads its input.
 static LINE_READER: AtomicBool = AtomicBool::new(false);
 
-/// Not ACE: whether [`command_thread`] is reading the console's input (a pipe or a file; the line
+/// Not ACE: whether a thread is reading the console's input by lines (a pipe or a file; the line
 /// editor reads a terminal instead and ends with [`console::stop`]).
 pub fn line_reader_running() -> bool {
     LINE_READER.load(Ordering::SeqCst)
@@ -435,7 +435,8 @@ enum InputEnd {
 static INPUT_END: Mutex<InputEnd> = Mutex::new(InputEnd::Open(None));
 
 /// Not ACE: `then` runs once the console's input ends (at once when it has already): whoever
-/// started the server and held its input is gone.
+/// started the server and held its input is gone. With the console turned off
+/// ([`non_interactive_console`]) the input is read for this alone, and its lines are dropped.
 pub fn at_input_end(then: impl FnOnce() + Send + 'static) {
     let mut end = INPUT_END.lock().unwrap_or_else(PoisonError::into_inner);
     match &mut *end {
@@ -443,18 +444,49 @@ pub fn at_input_end(then: impl FnOnce() + Send + 'static) {
         InputEnd::Ended => {
             drop(end);
             then();
+            return;
+        }
+    }
+    drop(end);
+    if non_interactive_console() {
+        let spawned = std::thread::Builder::new()
+            .name("Console Input".to_owned())
+            .spawn(|| dropped_input(std::io::stdin().lock()));
+        if let Err(e) = spawned {
+            log::error!(
+                "Unable to start the thread that waits for the console's input to end: {e}"
+            );
         }
     }
 }
 
-/// The end of the console's input: the prompt is disabled and the thread ends.
-fn console_input_closed() {
+/// Not ACE: reads `input` to its end without running its lines. A server that is handed over to
+/// gets them, as from [`command_thread`].
+fn dropped_input(mut input: impl BufRead) {
+    let _reading = ReaderMark::new();
+    let mut line = Vec::new();
+    while matches!(input.read_until(b'\n', &mut line), Ok(1..)) {
+        divert(&String::from_utf8_lossy(&line));
+        line.clear();
+    }
+    if running_commands() {
+        input_ended();
+    }
+}
+
+/// What [`at_input_end`] was given is run.
+fn input_ended() {
     let mut end = INPUT_END.lock().unwrap_or_else(PoisonError::into_inner);
     let was = std::mem::replace(&mut *end, InputEnd::Ended);
     drop(end);
     if let InputEnd::Open(Some(then)) = was {
         then();
     }
+}
+
+/// The end of the console's input: the prompt is disabled and the thread ends.
+fn console_input_closed() {
+    input_ended();
     // DIVERGE: names Empyrean where ACE's names ACEmulator (brand).
     let message = format!(
         "{} command prompt disabled - console input stream was closed",

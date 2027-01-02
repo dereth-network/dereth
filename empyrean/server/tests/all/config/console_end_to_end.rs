@@ -139,6 +139,31 @@ fn a_server_ends_with_its_input_when_it_was_told_to() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// And with its console turned off: what comes on its input is dropped, but its end is heard.
+#[test]
+fn a_server_without_a_console_ends_with_its_input_too() {
+    let Some((client, pack)) = content() else {
+        return;
+    };
+    let dir = scratch("console-off-until-input-ends");
+    // The run is ended by the input; the switch is only for a server that doesn't hear it.
+    let out = run_with(
+        &["--until-input-ends", "--run-for", "60"],
+        &dir,
+        &client,
+        &pack,
+        19_440,
+        "interactive_console = false",
+        "serverstatus\n",
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(!stdout.contains("Server Status:"), "{stdout}");
+    assert!(stderr.contains("The console's input ended"), "{stderr}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_non_interactive_console_prints_no_prompt() {
     let Some((client, pack)) = content() else {
