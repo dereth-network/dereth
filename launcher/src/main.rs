@@ -13,6 +13,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ac2_look;
+mod ace_import;
 mod art;
 mod auberean;
 mod backend;
@@ -106,6 +107,8 @@ struct PageSnapshot {
     sessions: sessions::Sessions,
     /// The newest Dereth kept in the Library, for Lyceum's page to open.
     dereth_here: Option<world_repos::Kept>,
+    /// Imports from ACE.
+    ace: ace_import::View,
 }
 
 /// The web view's developer tools, and with them its right-click menu, exist only in a debug
@@ -126,6 +129,7 @@ fn snapshot(
     s: State<'_, share::Shared>,
     j: State<'_, join::Pending>,
     a: State<'_, auberean::Shared>,
+    ace: State<'_, ace_import::Shared>,
 ) -> PageSnapshot {
     let update = u
         .view
@@ -169,6 +173,7 @@ fn snapshot(
         auberean: auberean::view(&a, &b, &c),
         sessions: sessions::sessions_now(),
         dereth_here: host_months::kept_dereth(&library),
+        ace: ace_import::view(&ace),
     }
 }
 
@@ -1234,6 +1239,7 @@ fn main() {
         ))
         .manage(hosts::new(folders.data.clone()))
         .manage(host_months::Shared::default())
+        .manage(ace_import::Shared::default())
         .manage(local::new(folders.data.clone()))
         .manage(share::Shared::default())
         .manage(auberean::new(folders.data.clone(), friends_dll))
@@ -1516,6 +1522,11 @@ fn main() {
             host_months::remake_host_month,
             hosts::choose_host_dats,
             hosts::create_host,
+            ace_import::choose_ace,
+            ace_import::check_ace,
+            ace_import::cancel_ace_check,
+            ace_import::import_ace,
+            ace_import::save_ace_report,
             hosts::create_yalain_host,
             hosts::save_yalain_host,
             hosts::prepare_host,
@@ -2460,6 +2471,105 @@ mod tests {
         }
         // Its bytes are painted in place, not by drawing the page again.
         assert_page_function("pull", &["paintMaking();", "h.making?.done == null"]);
+    }
+
+    /// The function `name` of the page that imports an ACE server.
+    fn ace_function(name: &str) -> &'static str {
+        let page = include_str!("../ui/ace.js");
+        let at = ["", "async "]
+            .iter()
+            .find_map(|a| page.find(&format!("\n{a}function {name}(")));
+        let rest = &page[at.unwrap_or_else(|| panic!("the page has {name}"))..];
+        &rest[..rest.find("\n}\n").map_or(rest.len(), |end| end + 3)]
+    }
+
+    /// An ACE server is imported from Dereth's world servers, once Empyrean is here, on a page of
+    /// its own whose buttons the page's one click handler knows.
+    #[test]
+    fn an_ace_server_is_imported_from_the_world_servers_page() {
+        assert_page_function(
+            "serverList",
+            &[
+                r#"game === "dereth" && ready(product) ? `<button class="btn mini-btn" data-ace="open">Import from ACE...</button>`"#,
+            ],
+        );
+        let page = include_str!("../ui/app.js");
+        assert!(page.contains("[data-world-fav],[data-ace]\");"));
+        assert!(page.contains("if (d.ace) { await aceClick(d); return; }"));
+        assert!(page.contains("ace: acePage,"));
+        // Every button it draws does something.
+        let ace = include_str!("../ui/ace.js");
+        for button in ace.split("data-ace=\"").skip(1) {
+            let name = button.split('"').next().unwrap();
+            let handled = format!("case \"{name}\":");
+            assert!(ace_function("aceClick").contains(&handled), "{name}");
+        }
+        // Its third step edits the new world's settings by the same fields as every other form.
+        assert_page_function(
+            "srvSettings",
+            &[r#"if (ui.screen === "ace" && ui.ace?.settings) return ui.ace.settings;"#],
+        );
+        // The new world's port is none that ACE has.
+        assert!(ace_function("aceDraft").contains(r#"freePorts("dereth", report.port)"#));
+    }
+
+    /// What players would lose is there to agree to before the next step, and nothing but that
+    /// agreement says yes for them.
+    #[test]
+    fn what_an_ace_import_would_lose_is_agreed_to_first() {
+        let check = ace_function("aceCheck");
+        for line in [
+            r#"data-ace="next" ${needs.length && !a.ok ? "disabled" : ""}"#,
+            "Make the world anyway",
+            "NEEDS YOUR OK",
+            "GOOD TO KNOW",
+        ] {
+            assert!(check.contains(line), "{line}");
+        }
+        assert!(ace_function("aceSend").contains("yes: a.report.needs.length > 0"));
+        // Another check has to be agreed to again.
+        assert!(ace_function("aceRead").contains("report: null, ok: false"));
+        // Mods that weren't looked for aren't none.
+        assert!(ace_function("aceStays").contains("if (s.mods == null) parts.push("));
+    }
+
+    /// An import that fails or is canceled brings the page back with what was chosen, and every
+    /// step it and its check go through has its words.
+    #[test]
+    fn an_ace_import_that_fails_brings_its_page_back() {
+        assert_page_function("pull", &["aceEnded();", "paintAce();"]);
+        let ended = ace_function("aceEnded");
+        assert!(ended.contains("Object.assign(a, { making: null, why: failed.why });"));
+        let page = include_str!("../ui/app.js");
+        let words = &page[page.find("const MAKING = {").expect("its words")..];
+        let words = &words[..words.find("};").unwrap()];
+        for step in [
+            "starting",
+            "dumping",
+            "\"reading-accounts\"",
+            "\"reading-characters\"",
+            "\"sorting-characters\"",
+            "\"reading-world\"",
+            "downloading",
+            "unpacking",
+            "\"reading-release\"",
+            "comparing",
+            "checking",
+            "writing",
+        ] {
+            assert!(words.contains(&format!("{step}: ")), "{step}");
+        }
+        // A world that came from ACE says so, and not that it plays a release's.
+        assert_page_function("worldBase", &["w?.from_ace != null", "Your ACE server's"]);
+        // It can't be published to, nor put on another era.
+        assert_page_function(
+            "settingsPage",
+            &[r#"h.world_release?.from_ace != null ? "It came from your ACE server.""#],
+        );
+        // Only a server that is read where it runs is stopped first.
+        assert!(
+            ace_function("aceMake").contains(r#"a.by === "folder" ? `<p class="ace-stop">Stop"#)
+        );
     }
 
     /// A world's base is named by the era it plays: every era a hosted world can play has its

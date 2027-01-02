@@ -221,6 +221,10 @@ pub struct Record {
     /// changes it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub made_of: Option<MadeOf>,
+    /// For a world imported from ACE: the release of ACE's world its own began as, empty when that
+    /// isn't known. The world is the operator's own, so no release changes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_ace: Option<String>,
     /// What the month it serves is called and when it began, once a release has said.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub named: Option<Month>,
@@ -346,6 +350,8 @@ pub struct View {
     pub month: Option<String>,
     /// The host's own world its month is made from, when it is.
     pub made_of: Option<MadeOf>,
+    /// For a world imported from ACE: the release of ACE's world its own began as, or empty.
+    pub from_ace: Option<String>,
     /// The month it serves, by its name and date, once known.
     pub named: Option<Month>,
     /// The change log entries of the release the layer last changed in.
@@ -376,6 +382,7 @@ pub struct View {
 pub fn view(dir: &Path) -> Option<View> {
     let line = line_in(dir)?;
     let r = record(dir);
+    let from_ace = from_ace(dir, &r);
     Some(View {
         name: name_of(line, r.month.as_deref()),
         // A world of one layer names none.
@@ -385,6 +392,7 @@ pub fn view(dir: &Path) -> Option<View> {
         release: r.served.as_ref().map(|s| s.release.clone()),
         month: r.month,
         made_of: r.made_of,
+        from_ace,
         named: r.named,
         notes: r.notes,
         offered: r.offer.as_ref().map(|o| o.to.release.clone()),
@@ -398,6 +406,19 @@ pub fn view(dir: &Path) -> Option<View> {
         checked: r.checked,
         releases_from: releases_from(releases_folder().as_deref()),
     })
+}
+
+/// The release of ACE's world that the world database the world in `dir` plays began as, when it is
+/// the one imported from ACE with the world, which its record `r` says. After its era is changed it
+/// plays another.
+fn from_ace(dir: &Path, r: &Record) -> Option<String> {
+    let imported = crate::host_publication::pack_path(dir) == dir.join("world.pack");
+    r.from_ace.clone().filter(|_| imported)
+}
+
+/// Whether the world in `dir` plays the world that came with it from an ACE server.
+pub(crate) fn plays_aces_own(dir: &Path) -> bool {
+    from_ace(dir, &record(dir)).is_some()
 }
 
 /// What a world of `line` is called: the month it is kept on (`June 2001`), else its line's name.
@@ -738,10 +759,16 @@ impl Import {
     /// # Errors
     /// A world whose definition doesn't read, or no `empyrean-import` beside its server.
     pub fn of(dir: &Path) -> Result<Self, String> {
-        let definition = host_runtime::read_definition(dir)?;
-        let program = definition
-            .program
-            .with_file_name(format!("empyrean-import{}", std::env::consts::EXE_SUFFIX));
+        Self::beside(&host_runtime::read_definition(dir)?.program)
+    }
+
+    /// The `empyrean-import` beside the server `program`.
+    ///
+    /// # Errors
+    /// There is none.
+    pub fn beside(program: &Path) -> Result<Self, String> {
+        let program =
+            program.with_file_name(format!("empyrean-import{}", std::env::consts::EXE_SUFFIX));
         if !program.is_file() {
             return Err("empyrean-import is missing beside empyrean-server.".into());
         }
@@ -1266,8 +1293,9 @@ fn check_held(
     automatic: bool,
     take: Option<&str>,
 ) -> Result<(), String> {
-    // The host's own world changes when they change it, and is made again when they say so.
-    if r.made_of.is_some() {
+    // The host's own world changes when they change it, and is made again when they say so. One
+    // that came from their ACE server stays as it came.
+    if r.made_of.is_some() || from_ace(dir, r).is_some() {
         r.offer = None;
         r.message = None;
         return Ok(());

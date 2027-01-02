@@ -942,6 +942,9 @@ pub fn may_change_era(dir: &Path, text: &str, next: &str) -> Result<(), String> 
     if era != next && record.month.is_some() {
         return Err("This world plays one month of the game, so its era stays as it is.".into());
     }
+    if era != next && record.from_ace.is_some() {
+        return Err("This world came from your ACE server, so its era stays as it is.".into());
+    }
     if !host_world::shard_path(dir).is_file() {
         return Ok(());
     }

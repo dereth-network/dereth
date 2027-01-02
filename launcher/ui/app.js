@@ -85,6 +85,7 @@ const ui = {
   lyUpdateAsk: null,       // the official world whose Update asks whether to lose the player's changes, by its world file
   addFind: null,           // { purpose: "retail" | "dats", find }: a folder read from Library, waiting to be confirmed
   shownPasswords: {},      // per account on Accounts ("<world>/<account>"): its kept password as shown, null when none is kept
+  ace: null,               // what the Import from ACE page has, once it was opened (`ace.js`)
   // Auberean's realm: the account and password as typed, the listed world whose page is open, and
   // a new Athenaeum world's form.
   ac2: { draft: null, making: false },
@@ -326,9 +327,11 @@ async function pull() {
   // How the characters do changes every second: their own rows are painted for it.
   look.sessions = (snap.sessions?.running ?? []).map((x) => x.detached);
   if (snap.hosts) look.hosts = snap.hosts.map((h) => (h.making?.done == null ? h : { ...h, making: { ...h.making, done: 0 } }));
+  if (snap.ace?.checking?.done != null) look.ace = { ...snap.ace, checking: { ...snap.ace.checking, done: 0 } };
   const json = JSON.stringify(look, (key, value) => (key === "players_age" ? countLook(value) : value));
   if (!ui.snap) openRealm(snap);
   ui.snap = snap;
+  aceEnded();
   // The first start asks which interface the Dereth client plays in, before anything else, while
   // the client's preferences name none.
   const playing = charactersRan();
@@ -349,6 +352,7 @@ async function pull() {
   if (json === lastSnap) {
     paintDownload();
     paintMaking();
+    paintAce();
     paintSessions();
     return;
   }
@@ -477,7 +481,7 @@ function tellWorldsShown() {
 }
 
 // What the screens that do not only play need the backend to offer.
-const SCREEN_NEEDS = { server: "hosting", "server-page": "hosting", "server-settings": "hosting", "local-page": "hosting", make: "building" };
+const SCREEN_NEEDS = { server: "hosting", "server-page": "hosting", "server-settings": "hosting", "local-page": "hosting", ace: "hosting", make: "building" };
 
 // Re-rendering replaces the page, so the element being typed into is found again afterwards and the
 // caret put back where it was.
@@ -515,7 +519,7 @@ function render() {
   }
   expireMessage(ui.snap.message);
   const main = document.getElementById("main");
-  const screens = { server: serverList, "server-page": serverPage, "server-settings": settingsPage, "local-page": localPage, make: makePage, home, worlds, world: worldPage, library, accounts, plugins, "first-run": firstRun, interface: interfacePage };
+  const screens = { server: serverList, "server-page": serverPage, "server-settings": settingsPage, "local-page": localPage, ace: acePage, make: makePage, home, worlds, world: worldPage, library, accounts, plugins, "first-run": firstRun, interface: interfacePage };
   // A redraw of the same screen keeps where its lists were scrolled to: opening a row, or a status
   // update arriving, leaves the list where the player had it.
   const sameScreen = main.dataset.screen === ui.screen;
@@ -754,16 +758,19 @@ function serverRow(h) {
 }
 
 // What making a world's month is doing, in words.
-const MAKING = { looking: "Looking for the newest release", reading: "Reading the month", downloading: "Downloading", unpacking: "Unpacking", "backing-up": "Backing up its characters", building: "Making the world", checking: "Checking the world" };
+const MAKING = { starting: "Starting", dumping: "Copying ACE's databases", "reading-accounts": "Reading the accounts", "reading-characters": "Reading the characters", "sorting-characters": "Sorting the characters", "reading-world": "Reading the world", "reading-release": "Reading ACE's own world", comparing: "Looking for your changes", writing: "Writing the world", looking: "Looking for the newest release", reading: "Reading the month", downloading: "Downloading", unpacking: "Unpacking", "backing-up": "Backing up its characters", building: "Making the world", checking: "Checking the world" };
 
 // A world whose month is being made: the step it is at, and the bytes of a download, painted again
 // in place as they come.
 function makingBlock(h) {
   const m = h.making;
   if (!m) return "";
+  return `<div class="making"><div class="sub">${esc(makingWords(m))}…</div><div data-making-live="${h.id}">${makingBar(m)}</div></div>`;
+}
+function makingWords(m) {
   // An old copy of the data files goes by its archive's name, which says nothing here.
   const what = String(m.what ?? "").replace(/^(the|a) capture\b.*/, "the month's data files");
-  return `<div class="making"><div class="sub">${esc([MAKING[m.step] ?? m.step, what].filter(Boolean).join(" "))}…</div><div data-making-live="${h.id}">${makingBar(m)}</div></div>`;
+  return [MAKING[m.step] ?? m.step, what].filter(Boolean).join(" ");
 }
 const makingBar = (m) => (m?.done == null ? "" : progressBar([m.done, m.total]));
 function paintMaking() {
@@ -933,11 +940,13 @@ function consoleBlock(o) {
 
 // The game port a new world takes: the first no other world has. The game uses its port and the
 // one after it.
-// A Yalain world takes four (its login service two, its world service the two above).
-function freePorts(game = "dereth") {
+// A Yalain world takes four (its login service two, its world service the two above). `other`: the
+// port of one more world, which the launcher doesn't know.
+function freePorts(game = "dereth", other = null) {
   const width = (g) => (g === "auberean" ? 4 : 2);
   const taken = (ui.snap.hosts ?? []).map((h) => [h.settings.port, width(h.game)])
-    .concat((ui.snap.local ?? []).filter((w) => w.port != null).map((w) => [w.port, 2]));
+    .concat((ui.snap.local ?? []).filter((w) => w.port != null).map((w) => [w.port, 2]))
+    .concat(other ? [[other, 2]] : []);
   const clash = (port) => taken.some(([at, n]) => port < at + n && at < port + width(game));
   let port = game === "auberean" ? 9200 : 9000;
   while (clash(port)) port += 2;
@@ -1221,7 +1230,7 @@ function serverList() {
       <section class="panel grow"><header>${brand("empyrean")}<h1>${name.toUpperCase()}: HOST A WORLD SERVER</h1>${ready(product) && !ui.serverDraft ? `<button class="btn" data-act="srv-new">+ New world</button>` : ""}</header>
         <div class="scroll">
           ${programLine(product)}
-          <h2>YOUR WORLD SERVERS</h2><div class="list">${rows}</div>${otherRows}</div>
+          <div class="h2-row"><h2>YOUR WORLD SERVERS</h2>${game === "dereth" && ready(product) ? `<button class="btn mini-btn" data-ace="open">Import from ACE...</button>` : ""}</div><div class="list">${rows}</div>${otherRows}</div>
       </section>
     </div>`;
 }
@@ -1371,6 +1380,7 @@ function worldBase(h) {
   if (plays.database === "own") return `The world's own: <code>${esc(plays.pack)}</code>`;
   if (plays.database === "era" && !h.prepared) return "Not downloaded yet";
   const w = h.world_release;
+  if (plays.database === "era" && w?.from_ace != null) return `Your ACE server's${w.from_ace ? `, from ${esc(w.from_ace)}` : ""}`;
   if (plays.database === "era" && w?.release) return releaseName(w);
   if (h.game === "auberean") return `Yalain${plays.base?.version ? ` ${esc(plays.base.version)}` : ""}`;
   return esc(baseName(h.settings.era, plays.base));
@@ -1419,6 +1429,10 @@ function lyceumBlock(h, running) {
       + `<option value="" ${pick === "" ? "selected" : ""}>Other...</option>`;
     publish = `<div class="share-row"><button class="btn mini-btn" data-srv-publish="${h.id}" ${lyceum && !running && !busy ? "" : "disabled"} title="${esc(why)}">Publish ${builder} World</button>
       <select class="field mini" data-publish-pick="${h.id}" aria-label="The ${builder} world to publish" ${lyceum ? "" : "disabled"}>${options}</select></div>`;
+  }
+  if (h.world_release?.from_ace != null) {
+    return `<div class="aligned"><div class="share-row"><span class="lab">WORLD BASE</span><span>${worldBase(h)}</span></div>
+      <p class="small muted">This world keeps the world your ACE server had. Publish Lyceum worlds to another one.</p></div>`;
   }
   return `<div class="aligned"><div class="share-row"><span class="lab">WORLD BASE</span><span>${worldBase(h)}</span></div>
     <div class="share-row"><span class="lab">RUNNING</span><span>${playing}</span></div>
@@ -1552,6 +1566,8 @@ function settingsPage() {
   // to neither, and sends its land.
   const built = !!plays.data_set || !!plays.month_files;
   const locked = !!plays.dat_overlay && !built;
+  // One that came from an ACE server keeps its era too.
+  const eraKept = locked ? "Set by the Lyceum world it plays." : h.world_release?.from_ace != null ? "It came from your ACE server." : "";
   const sends = !!plays.published || built;
   const era = eraOf(s.era);
   const id = h.id;
@@ -1573,7 +1589,7 @@ function settingsPage() {
     ? `<button class="btn mini-btn" data-srv-prepare="${id}" ${running || h.busy ? "disabled" : ""}>Get world database</button>${aceToo ? `<button class="btn mini-btn" data-srv-prepare-ace="${id}" ${running || h.busy ? "disabled" : ""} title="ACE's world database from GitHub, in place of empyrean-world's.">Use ACE's instead</button>` : ""}` : "";
   const world = `<div class="form long-labels">
       ${formRow("set-name", "NAME", textField("set-name", "name", s))}
-      ${month ? "" : formRow("set-era", "ERA", `<select id="set-era" class="field" data-srv-field="era" ${locked ? "disabled" : ""}${locked ? tipOf("Set by the Lyceum world it plays.") : ""}>${eras}</select>`)}
+      ${month ? "" : formRow("set-era", "ERA", `<select id="set-era" class="field" data-srv-field="era" ${eraKept ? `disabled${tipOf(eraKept)}` : ""}>${eras}</select>`)}
       ${monthRows(h, running, changed)}
       ${month ? monthDataRow(s.dats) : formRow("set-dats", "GAME DATA", datsField("set-dats", s, locked))}
       <span class="lab">WORLD BASE</span><div class="pair"><span class="small">${database}</span>${getDatabase}</div>
@@ -1998,6 +2014,7 @@ function makePage() {
 // Settings open and kept until they are saved or closed.
 function srvSettings() {
   if (ui.serverDraft && ui.screen === "server") return ui.serverDraft.settings;
+  if (ui.screen === "ace" && ui.ace?.settings) return ui.ace.settings;
   if (ui.screen !== "server-settings") return {};
   const h = serverBy(ui.serverId);
   if (!h) return {};
@@ -2048,7 +2065,7 @@ async function copyText(text) {
 }
 
 function rail() {
-  const lit = { world: "worlds", "first-run": "home", interface: ui.iface.fromLibrary ? "library" : "home", "server-page": "server", "server-settings": "server", "local-page": "server" }[ui.screen] ?? ui.screen;
+  const lit = { world: "worlds", "first-run": "home", interface: ui.iface.fromLibrary ? "library" : "home", "server-page": "server", "server-settings": "server", "local-page": "server", ace: "server" }[ui.screen] ?? ui.screen;
   // A section only one realm has (`only`) folds away in the other's.
   const item = (id, label, only) => `<button class="${lit === id ? "lit" : ""}" data-go="${id}"${only ? ` data-realm-only="${only}"` : ""}>${label}</button>`;
   // The realm's own server and world builder. Both realms' names are drawn, and the realm's
@@ -3648,7 +3665,7 @@ async function saveInterface() {
 // ----- events -------------------------------------------------------------------------------------
 
 document.addEventListener("click", async (ev) => {
-  const t = ev.target.closest("[data-ath-open],[data-ath-export],[data-ath-publish],[data-ath-row],[data-ath-confirm-delete],[data-ath-delete],[data-srv-start],[data-srv-stop],[data-srv-backup],[data-confirm-restore],[data-srv-restore],[data-srv-prepare],[data-srv-prepare-ace],[data-month-era],[data-month-step],[data-month-cancel],[data-world-take],[data-world-cancel],[data-world-undo],[data-world-move],[data-srv-play],[data-srv-open],[data-srv-publish],[data-srv-republish],[data-srv-unpublish],[data-srv-service],[data-srv-config],[data-srv-folder],[data-srv-delete],[data-confirm-delete],[data-srv-export],[data-local-open],[data-local-start],[data-local-stop],[data-local-play],[data-local-forget],[data-reveal-local],[data-reveal-host],[data-copy],[data-copy-link],[data-check-outside],[data-allow-service],[data-send],[data-shutdown-cancel],[data-ly-row],[data-ly-export],[data-ly-publish],[data-ly-confirm-delete],[data-ly-delete],[data-srv-check],[data-srv-approve],[data-srv-cancel-update],[data-srv-rollback],[data-lyceum-world],[data-ly-start],[data-lyceum-upgrade],[data-ly-fetch],[data-ly-update],[data-get],[data-remove],[data-dismiss-update],[data-go],[data-act],[data-url],[data-home],[data-world],[data-filter],[data-unfav],[data-fav],[data-client],[data-default-set],[data-reset-set],[data-delete-set],[data-get-ask],[data-get-never],[data-get-start],[data-get-cancel],[data-get-clear],[data-remember],[data-forget-account],[data-play-account],[data-open-account],[data-show-password],[data-section],[data-open-world],[data-trash],[data-iface],[data-stop],[data-lib-fold],[data-art-row],[data-art-move],[data-art-update],[data-art-remove],[data-art-install],[data-art-source-remove],[data-plugin-install],[data-plugin-import],[data-plugin-update],[data-plugin-remove],[data-plugin-source-remove],[data-plugin-open],[data-plugin-folder-remove],[data-plugin-row],[data-plugin-fold],[data-realm-pick],[data-world-fav]");
+  const t = ev.target.closest("[data-ath-open],[data-ath-export],[data-ath-publish],[data-ath-row],[data-ath-confirm-delete],[data-ath-delete],[data-srv-start],[data-srv-stop],[data-srv-backup],[data-confirm-restore],[data-srv-restore],[data-srv-prepare],[data-srv-prepare-ace],[data-month-era],[data-month-step],[data-month-cancel],[data-world-take],[data-world-cancel],[data-world-undo],[data-world-move],[data-srv-play],[data-srv-open],[data-srv-publish],[data-srv-republish],[data-srv-unpublish],[data-srv-service],[data-srv-config],[data-srv-folder],[data-srv-delete],[data-confirm-delete],[data-srv-export],[data-local-open],[data-local-start],[data-local-stop],[data-local-play],[data-local-forget],[data-reveal-local],[data-reveal-host],[data-copy],[data-copy-link],[data-check-outside],[data-allow-service],[data-send],[data-shutdown-cancel],[data-ly-row],[data-ly-export],[data-ly-publish],[data-ly-confirm-delete],[data-ly-delete],[data-srv-check],[data-srv-approve],[data-srv-cancel-update],[data-srv-rollback],[data-lyceum-world],[data-ly-start],[data-lyceum-upgrade],[data-ly-fetch],[data-ly-update],[data-get],[data-remove],[data-dismiss-update],[data-go],[data-act],[data-url],[data-home],[data-world],[data-filter],[data-unfav],[data-fav],[data-client],[data-default-set],[data-reset-set],[data-delete-set],[data-get-ask],[data-get-never],[data-get-start],[data-get-cancel],[data-get-clear],[data-remember],[data-forget-account],[data-play-account],[data-open-account],[data-show-password],[data-section],[data-open-world],[data-trash],[data-iface],[data-stop],[data-lib-fold],[data-art-row],[data-art-move],[data-art-update],[data-art-remove],[data-art-install],[data-art-source-remove],[data-plugin-install],[data-plugin-import],[data-plugin-update],[data-plugin-remove],[data-plugin-source-remove],[data-plugin-open],[data-plugin-folder-remove],[data-plugin-row],[data-plugin-fold],[data-realm-pick],[data-world-fav],[data-ace]");
   if (!t) return;
   if (t.dataset.stop !== undefined && !ev.target.closest("[data-act]")) return;
   // A form's own submit button submits it (below).
@@ -3659,6 +3676,7 @@ document.addEventListener("click", async (ev) => {
     setRealm(d.realmPick, portal ? { x: portal.left + portal.width / 2, y: portal.top + portal.height / 2 } : null);
     return;
   }
+  if (d.ace) { await aceClick(d); return; }
   if (d.athOpen) { ev.stopPropagation(); await act("open_athenaeum", { world: d.athOpen }); return; }
   if (d.athExport) { await act("export_athenaeum_world", { world: d.athExport }); return; }
   if (d.athPublish) {
@@ -4295,7 +4313,7 @@ document.addEventListener("keydown", async (ev) => {
     if (ui.screen === "world") { ui.screen = "worlds"; render(); }
     if (ui.screen === "server-settings") { ui.screen = "server-page"; ui.serverEdit = null; ui.keyDraft = null; render(); return; }
     if (ui.screen === "server-page") { ui.screen = "server"; ui.serverEdit = null; ui.confirmDelete = null; ui.confirmRestore = null; render(); }
-    if (ui.screen === "local-page") { ui.screen = "server"; render(); }
+    if (ui.screen === "local-page" || ui.screen === "ace") { ui.screen = "server"; render(); }
     if (ui.screen === "interface" && ui.iface.fromLibrary) { ui.iface = { ...ui.iface, pick: null, fromLibrary: false }; ui.screen = "library"; render(); }
   }
   if (ev.key === "Enter" && ui.addServer && ev.target.id?.startsWith("srv-")) { await addServer(); return; }
@@ -4447,7 +4465,7 @@ function padBack() {
 // The first start's screens keep to themselves.
 function padSection(by) {
   const sections = padSections();
-  const at = sections.indexOf({ world: "worlds", "server-page": "server", "server-settings": "server", "local-page": "server" }[ui.screen] ?? ui.screen);
+  const at = sections.indexOf({ world: "worlds", "server-page": "server", "server-settings": "server", "local-page": "server", ace: "server" }[ui.screen] ?? ui.screen);
   if (at < 0) return;
   const go = sections[(at + by + sections.length) % sections.length];
   document.querySelector(`#rail [data-go="${go}"]`)?.click();
@@ -4701,7 +4719,7 @@ async function setRealm(realm, from) {
   // What is the other game's: a world's page goes back to the realm's list, a world server's to
   // the realm's server, and Plugins, Dereth's alone, to Play.
   if (ui.screen === "world") ui.screen = "worlds";
-  if (["server-page", "server-settings", "local-page"].includes(ui.screen)) ui.screen = "server";
+  if (["server-page", "server-settings", "local-page", "ace"].includes(ui.screen)) ui.screen = "server";
   // Dereth's first start asks about Dereth's game files and interface; Auberean's realm opens on Play.
   if (realm !== "dereth" && ui.screen === "interface") ui.screen = "home";
   if (realm !== "dereth" && ui.screen === "plugins") ui.screen = "home";
@@ -4839,7 +4857,8 @@ async function demoJump() {
     // world's row open;
     // `#server=backups` a stopped world's backups;
     // `#server=making` a world whose month is being made, `#server=move` one being moved to another
-    // from its settings, and `#server=offline` the new world's form with no months to be read.
+    // from its settings, and `#server=offline` the new world's form with no months to be read;
+    // `#server=ace` the page that imports an ACE server, and `#server=ace-...` its steps (`ace.js`).
     await api("check_components", { force: false });
     if (arg) await api("get_component", { product: what === "server" ? "empyrean" : "lyceum" });
     if (["lyceum", "published"].includes(arg)) await api("get_component", { product: "lyceum" });
@@ -4901,6 +4920,7 @@ async function demoJump() {
     if (arg === "delete") ui.confirmDelete = ui.serverId;
     if (["service", "folder", "channel"].includes(arg)) { ui.localKey = (ui.snap.local ?? [])[{ service: 0, folder: 1, channel: 2 }[arg]]?.key; ui.screen = "local-page"; }
     if (arg === "offline") window.demoOffline = true;
+    if (arg?.startsWith("ace")) { await demoAce(arg); return; }
     if (arg === "new" || arg === "offline") await newWorld();
     if (arg === "making" || arg === "move") {
       const id = await api("create_month_host", { settings: newServerDraft().settings, month: "2002-09-verdict" });

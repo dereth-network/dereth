@@ -384,6 +384,15 @@ picks from 9100 up and never shows. Settings keeps every other key and comment i
 **Open empyrean.toml** opens it for the rest. A world reads its settings when it starts. Closing the
 launcher asks to stop the worlds it started.
 
+**Import from ACE...**, beside **Your world servers**, makes a new world of an ACE server: its
+accounts, characters, items, houses and allegiances, its world with the operator's changes, and its
+settings. Choose ACE's folder, whose `Config.js` names its databases, or dumps of the three
+databases. **Check** reads it all and says what moves, what stays behind and what needs your OK, with
+nothing made. Then the world gets a name and a port, and its page says how far it is. ACE is only
+read. An import that fails or is canceled leaves no world, and importing again makes another one. It
+is the work of the world's own `empyrean-import ace`. Such a world keeps its era and the world it came
+with: no release is put in, and Lyceum worlds are published to other worlds.
+
 **Any month of the game.** A world plays one month of `empyrean-world`, from the launch in 1999 to
 the end in 2014, and can be moved on to a later one. **New world** has a button for each of four
 eras (Launch, Dark Majesty, Throne of Destiny and End of Retail) and under them a slider over that

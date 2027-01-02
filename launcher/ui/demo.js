@@ -622,6 +622,10 @@
   // `#join`: a join link waiting, as the system hands one to the launcher.
   let join = location.hash === "#join" ? { host: "203.0.113.7", port: 9000, name: "Kazin's world", game: "dereth" }
     : location.hash === "#join-auberean" ? { host: "203.0.113.7", port: 9200, name: "A friend's Auberean world", game: "auberean" } : null;
+  // How far the check of an ACE server is, what stops it, and the last import that left no world.
+  let aceChecking = null;
+  let aceStop = null;
+  let aceFailed = null;
   const handlers = {
     choose_host_dats: () => "C:\\Turbine\\Asheron's Call",
     // A hosted world that plays the Library's New Dereth data set.
@@ -679,7 +683,39 @@
     },
     move_host_month: ({ id, month }) => makeMonth(hostBy(id), month),
     remake_host_month: ({ id }) => { const { made_of, month } = hostBy(id).world_release; makeMonth(hostBy(id), month); hostBy(id).world_release.made_of = made_of; },
-    cancel_host_month: ({ id }) => { Object.assign(hostBy(id), { busy: null, making: null, message: "Stopped." }); },
+    // An ACE server, made up. `#server=ace-clean`: one with nothing to say yes to.
+    choose_ace: ({ what }) => (what === "folder" ? "C:\\ACE\\Server" : what === "settings" ? "C:\\ACE\\Server\\Config.js" : `D:\\backup\\ace_${{ accounts: "auth", characters: "shard", world: "world" }[what]}.sql`),
+    check_ace: ({ from }) => {
+      if (window.demoAceChecking) { aceChecking = { step: "reading-characters", what: null, done: 212e6, total: 590e6 }; return new Promise((done, stop) => { aceStop = () => { aceChecking = null; stop("Stopped."); }; }); }
+      if (/nothing/i.test(from.folder ?? "")) throw `There is no Config.js in ${from.folder}. Choose the folder your ACE server runs from.`;
+      const files = from.by === "files";
+      const config = !files || !!from.settings;
+      return {
+        counts: { accounts: 1204, characters: 3871, items: 412906, houses: 388, allegiances: 57, deleted_characters: 212 },
+        world: window.demoAceOffline ? { release: "ACE-World v0.9.281", changes: null, changes_unknown: "that release couldn't be downloaded" } : { release: "ACE-World v0.9.281", changes: 143, changes_unknown: null },
+        settings: config ? [["xp_modifier", 2.5, 1], ["luminance_modifier", 2, 1], ["quest_mindelta_rate", 0.5, 1], ["player_receive_immediate_save", true, false]].map(([name, value, d]) => ({ name, value, default: d })) : [],
+        new_defaults: config ? [{ name: "chess_enabled", value: false, default: true }] : [],
+        stays_behind: { mods: files ? null : ["Bank", "AutoLoot"], mods_sought: null, tables: [{ name: "custom_votes", rows: 812 }], other: [] },
+        needs: window.demoAceClean ? [] : [
+          { kind: "house", what: "1 house isn't in your world", then: "Tamsin loses it", who: "Tamsin" },
+          { kind: "character-name", what: "Two characters are named Strauß", then: "The later one is renamed", was: "Strauß", is: "Strauß II" },
+          { kind: "account-name", what: "Two accounts are named zoe", then: "The later one is renamed", was: "zoe", is: "zoe-2" }],
+        warnings: ["ACE is running, so the last minutes of play may be missing"], loose_ends: ["37 items belong to nobody and are left out"],
+        port: config ? 9000 : null, world_name: config ? "Frostfell" : null, folder: null, text: "ACE-World v0.9.281\n",
+      };
+    },
+    cancel_ace_check: () => aceStop?.(),
+    import_ace: ({ settings }) => {
+      aceFailed = null;
+      const id = handlers.create_host({ settings });
+      Object.assign(hostBy(id), { busy: "Importing from ACE...", making: { step: "reading-characters", what: null, done: 212e6, total: 590e6 } });
+      return id;
+    },
+    // The world being imported is ready, or couldn't be made.
+    demo_ace_made: ({ id }) => { const h = hostBy(id); Object.assign(h, { busy: null, making: null, prepared: true, message: "Imported from your ACE server.", world_release: { name: "End of Retail", layer: null, release: null, from_ace: "ACE-World v0.9.281", notes: "", offered: null, offered_notes: "", pending: null, undo: null, movable: null, movable_notes: "", moved_from: null, message: null, checked: null, releases_from: null } }); },
+    demo_ace_failed: ({ id, why }) => { hosts.splice(hosts.indexOf(hostBy(id)), 1); aceFailed = { id, why }; },
+    save_ace_report: () => {},
+    cancel_host_month: ({ id }) => { if (hostBy(id).busy.startsWith("Importing")) return handlers.demo_ace_failed({ id, why: null }); Object.assign(hostBy(id), { busy: null, making: null, message: "Stopped." }); },
     // The month being made is ready.
     demo_month_made: ({ id }) => { const h = hostBy(id); Object.assign(h, { busy: null, making: null, prepared: true, message: `This world plays ${h.world_release.named.title}.` }); },
     // A Yalain world, kept as an Empyrean one: its settings are the hosted world's own.
@@ -929,6 +965,7 @@
       newdereth: newDerethView(),
       new_dereth: true,
       dereth_here: derethHere,
+      ace: { checking: aceChecking, failed: aceFailed },
       downloads: { offers: OFFERS.map((o) => ({ ...o, held: [...state.dat_sets, ...(state.auberean?.dat_sets ?? [])].some((s) => s.path.endsWith(`library\\${o.id}`)) })), retail: RETAIL_OFFER, status: download && { ...download }, guide: "https://www.accpp.net/manual-installation" },
       retail_fixes: state.retail && platform === "windows"
         ? { hosted: state.retail.client_id === "acclient-6096", fixes: RETAIL_FIXES.map((f) => ({ ...f, on: retailFixes[f.name] ?? f.on })) }
@@ -1147,6 +1184,6 @@
     window.demoCalls.push([cmd, structuredClone(args)]);
     const h = handlers[cmd];
     if (!h) throw `demo: no ${cmd}`;
-    return structuredClone(h(args));
+    return structuredClone(await h(args));
   };
 })();

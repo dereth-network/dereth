@@ -46,7 +46,7 @@ Publish the whole `www/` folder, `pkg/` and `assets/` included:
 | `pkg/horizon/fonts.json`, `pkg/horizon/manifest.json` | about 2.4 MB and 39 kB | about 0.35 MB |
 | `assets/background/dereth/*.webp` (ten paintings), `assets/background/auberean/*.webp` (six), `assets/backgrounds.json` | about 7 MB | the same (WebP is compressed) |
 | `assets/fonts/Cinzel-var.ttf`, `EBGaramond-var.ttf`, `OFL-Cinzel.txt`, `OFL-EBGaramond.txt`; `assets/emblem/dereth.webp`, `network.webp`; `assets/portal/*.webp` | about 1.1 MB | about 0.6 MB |
-| `index.html`, `play.js`, `host.js`, `backend.js`, `front-worker.js`, `play-worker.js`, `auberean-worker.js`, `game-loop.js`, `datfiles.js`, `fetchdats.js`, `plugin-io.js`, `audio-worklet.js`, `app.js`, `sessions.js`, `style.css`, `launcher.html`, `web.css` | about 400 kB | about 115 kB |
+| `index.html`, `play.js`, `host.js`, `backend.js`, `front-worker.js`, `play-worker.js`, `auberean-worker.js`, `game-loop.js`, `datfiles.js`, `fetchdats.js`, `plugin-io.js`, `audio-worklet.js`, `app.js`, `sessions.js`, `ace.js`, `style.css`, `launcher.html`, `web.css` | about 400 kB | about 115 kB |
 
 No file is larger than 25 MiB, the most Cloudflare Pages serves as one file; the packaging refuses
 a bundle with a larger one. Each game's module is a file of its own for that reason too.

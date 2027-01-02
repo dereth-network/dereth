@@ -88,6 +88,7 @@ const LAUNCHER_PAGE: &str = "launcher/ui";
 /// own: `www/index.html` is the web page's.
 const LAUNCHER_PAGE_FILES: &[(&str, &str)] = &[
     ("sessions.js", "sessions.js"),
+    ("ace.js", "ace.js"),
     ("app.js", "app.js"),
     ("style.css", "style.css"),
     ("index.html", "launcher.html"),

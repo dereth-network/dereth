@@ -354,6 +354,11 @@ pub fn publish(
     }
     let config = std::fs::read_to_string(dir.join("empyrean.toml")).map_err(|e| e.to_string())?;
     let mut doc = config.parse::<DocumentMut>().map_err(|e| e.to_string())?;
+    if crate::host_world::plays_aces_own(dir) {
+        return Err(
+            "This world keeps the world your ACE server had. Publish to another world.".into(),
+        );
+    }
     if let Some(why) = content_overlay_refusal(&doc, "Publishing") {
         return Err(why);
     }
@@ -2007,6 +2012,30 @@ packs = [\"town\"]
             .unwrap();
         doc["server"]["world_overlay_path"] = value("");
         assert_eq!(content_overlay_refusal(&doc, "Publishing"), None);
+    }
+    /// A world imported from an ACE server keeps the world that came with it: a Lyceum world is
+    /// published to another, which is said before anything is built.
+    #[test]
+    fn a_world_imported_from_ace_takes_no_lyceum_world() {
+        let (_root, dir) = host();
+        let config = "[server]\nworld_pack_path = \"world.pack\"\nworld_overlay_path = \"./overlay.sqlite\"\n";
+        std::fs::write(dir.join("empyrean.toml"), config).unwrap();
+        let imported = crate::host_world::Record {
+            from_ace: Some("ACE-World v0.9.281".into()),
+            ..Default::default()
+        };
+        crate::host_world::save(&dir, &imported).unwrap();
+        let world = dir.join("source.toml");
+        std::fs::write(&world, "key = 'test'\npacks = []\n").unwrap();
+        let why = publish(&dir, &world, &dir.join("missing-builder"), None).unwrap_err();
+        assert_eq!(
+            why,
+            "This world keeps the world your ACE server had. Publish to another world."
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("empyrean.toml")).unwrap(),
+            config
+        );
     }
     #[test]
     fn an_infiltration_world_is_played_over_its_classic_files_and_patched_in_a_folder_of_its_own() {

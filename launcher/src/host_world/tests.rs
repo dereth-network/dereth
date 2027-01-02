@@ -918,6 +918,33 @@ fn a_world_on_aces_database_is_offered_a_move_and_moves_only_when_the_host_takes
     assert_eq!(ace_pack(dir), ACE);
 }
 
+/// A world imported from an ACE server keeps the world that came with it, its host's changes in it:
+/// no check offers it a release's. Playing another world database, it is offered them like any other.
+#[test]
+fn a_world_imported_from_ace_is_offered_no_release_while_it_plays_what_came() {
+    let stand = Stand::default();
+    let temp = ace_world(&stand);
+    let dir = temp.path();
+    let imported = Record {
+        from_ace: Some("ACE-World v0.9.281".into()),
+        ..Record::default()
+    };
+    save(dir, &imported).unwrap();
+    check(dir, &stand, &fetch(&stand), true, None, 1_800_000_000).unwrap();
+    let v = view(dir).unwrap();
+    assert_eq!((v.from_ace, v.movable.as_deref()), (None, Some("v0.1.0")));
+
+    let config = "[server]\nworld_pack_path = \"world.pack\"\n[era]\nprofile = \"eor\"\n";
+    std::fs::write(dir.join("empyrean.toml"), config).unwrap();
+    std::fs::write(dir.join("world.pack"), ACE).unwrap();
+    save(dir, &imported).unwrap();
+    check(dir, &stand, &fetch(&stand), true, None, 1_800_000_060).unwrap();
+    let v = view(dir).unwrap();
+    assert_eq!(v.from_ace.as_deref(), Some("ACE-World v0.9.281"));
+    assert_eq!((v.movable, v.offered, v.message), (None, None, None));
+    assert_eq!(std::fs::read(dir.join("world.pack")).unwrap(), ACE);
+}
+
 /// A move whose check of the world's saved houses fails is refused, saying why, and the world
 /// plays ACE's as before, nothing left behind; so is a move with none offered.
 #[test]

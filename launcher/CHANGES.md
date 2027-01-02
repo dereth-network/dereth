@@ -18,6 +18,7 @@ section, dated, and opens a new empty one in the same commit as the version.
 - Fixed changed land not reaching returning players when a New Dereth world was published again.
 - Fixed game file downloads starting over, or giving up on a slow connection.
 - See when a world you host was last backed up, and restore a backup.
+- Import an ACE server, with its players and its world, into a new Empyrean world.
 
 ## 0.5.24 (2026-12-30)
 

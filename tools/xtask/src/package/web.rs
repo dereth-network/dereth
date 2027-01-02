@@ -66,6 +66,7 @@ pub const WWW: &str = "dereth/web/www";
 /// Every file the bundle holds, relative to `www/`, and nothing else.
 pub const FILES: &[&str] = &[
     "_headers",
+    "ace.js",
     "app.js",
     "assets/background/auberean/arwic.webp",
     "assets/background/auberean/lugian.webp",

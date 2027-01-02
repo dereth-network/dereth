@@ -620,6 +620,21 @@ table.worlds tr.detail td { white-space: normal; padding-top: 0; }
 .making { margin: 6px 0; }
 .making .sub { font-size: 16px; color: var(--muted); }
 .making .bar { margin: 6px 0 2px; max-width: 460px; }
+/* Importing an ACE server: its steps, and what was found in it. */
+.ace-steps { display: flex; gap: 22px; margin: 2px 0 14px; font: 600 12px var(--display); letter-spacing: 0.14em; color: var(--muted); }
+.ace-steps .on { color: var(--gold-bright); }
+.form.ace-form { grid-template-columns: 170px minmax(0, 1fr); }
+.ace-end { margin-top: 14px; }
+.ace-stop { margin-top: 14px; }
+.ace-report { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 10px 14px; font-size: 17px; }
+.ace-report .lab { padding-top: 4px; font: 600 12px var(--display); letter-spacing: 0.14em; color: var(--gold-bright); }
+.ace-report .lab.warn { color: var(--high); }
+.ace-report ul { margin: 0 0 4px; padding-left: 18px; }
+.ace-report .check { margin-top: 8px; }
+.ace-nums { display: flex; flex-wrap: wrap; gap: 10px; }
+.ace-nums div { flex: 1; padding: 8px 10px; border: 1px solid var(--line); background: var(--well); text-align: center; }
+.ace-nums b { display: block; font-size: 21px; font-weight: 500; }
+.ace-nums span { font-size: 15px; color: var(--muted); }
 .facts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 16px; }
 .strip { display: flex; gap: 18px; flex-wrap: wrap; font-size: 16px; }
 .strip span { display: inline-flex; align-items: center; gap: 7px; }

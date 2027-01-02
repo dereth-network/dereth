@@ -1012,6 +1012,23 @@ fn a_worlds_settings_never_take_its_characters_back_to_an_earlier_era() {
 }
 
 #[test]
+fn a_world_imported_from_ace_keeps_its_era() {
+    let stage = Stage::new();
+    let dir = stage.dir();
+    world(&dir, "eor", &stage.here().library);
+    let text = config(&dir);
+    may_change_era(&dir, &text, "newdereth").unwrap();
+    let imported = host_world::Record {
+        from_ace: Some(String::new()),
+        ..host_world::record(&dir)
+    };
+    host_world::save(&dir, &imported).unwrap();
+    may_change_era(&dir, &text, "eor").unwrap();
+    let why = may_change_era(&dir, &text, "newdereth").unwrap_err();
+    assert!(why.contains("came from your ACE server"), "{why}");
+}
+
+#[test]
 fn a_world_on_a_month_keeps_its_era_and_its_base_files_in_its_settings() {
     let stage = Stage::new();
     stage.host(JUNE).unwrap();

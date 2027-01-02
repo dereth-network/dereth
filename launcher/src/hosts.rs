@@ -632,6 +632,9 @@ fn busy_elsewhere(dir: &Path) -> bool {
 /// that says nothing of itself yet, which no launcher is making, with nothing in it but what one
 /// puts there first. One without the lock's file is left: a launcher from before there was one may
 /// be making it.
+///
+/// So does a world whose import from ACE was cut short: the folder it is written into is gone once
+/// it is whole, and it has never been started.
 fn sweep_unmade(root: &Path) {
     let first = [
         BUSY,
@@ -648,19 +651,25 @@ fn sweep_unmade(root: &Path) {
     for e in std::fs::read_dir(root).into_iter().flatten().flatten() {
         let (dir, name) = (e.path(), e.file_name());
         let named = name.to_string_lossy().starts_with("host-");
-        if !named || dir.join("host.json").exists() || !dir.join(BUSY).exists() {
+        let cut_short = || {
+            dir.join(crate::ace_import::FOLDER).is_dir()
+                && !dir.join("status.json").exists()
+                && !dir.join(host_runtime::LOG_FILE).exists()
+        };
+        let whole = || dir.join("host.json").exists() && !cut_short();
+        if !named || whole() || !dir.join(BUSY).exists() {
             continue;
         }
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
         let is_ours = |e: std::fs::DirEntry| first.iter().any(|f| e.file_name() == *f);
-        if !entries.flatten().all(is_ours) {
+        if !cut_short() && !entries.flatten().all(is_ours) {
             continue;
         }
         let Ok(held) = hold(&dir) else { continue };
         // It may have been finished just before it was held.
-        if dir.join("host.json").exists() {
+        if whole() {
             continue;
         }
         // A file that is open can't go everywhere.
@@ -688,30 +697,56 @@ fn begin(shared: &Shared, id: &str, message: &str) -> Result<PathBuf, String> {
     store.messages.remove(id);
     Ok(dir)
 }
+/// What is said while another world is being made.
+const ANOTHER_MADE: &str = "Another world is being made. Try again when that is done.";
+
 /// Whether a world's month can be made now: one is made at a time.
 ///
 /// # Errors
 /// Another's is being made.
 pub(crate) fn may_make_month(shared: &Shared) -> Result<(), String> {
     match lock(shared).making {
-        Some(_) => {
-            Err("Another world is being put on its month. Try again when that is done.".into())
-        }
+        Some(_) => Err(ANOTHER_MADE.into()),
         None => Ok(()),
     }
 }
 /// The world `id` is busy while its month is made; its folder, and what stops that.
 pub(crate) fn begin_month(shared: &Shared, id: &str) -> Result<(PathBuf, Arc<Stop>), String> {
-    let dir = begin(shared, id, "Getting its month ready...")?;
+    begin_making(shared, id, "Getting its month ready...", "looking")
+}
+/// The world `id` is busy, with `message`, while it is made, `step` first; its folder, and what
+/// stops that.
+pub(crate) fn begin_making(
+    shared: &Shared,
+    id: &str,
+    message: &str,
+    step: &str,
+) -> Result<(PathBuf, Arc<Stop>), String> {
+    let dir = begin(shared, id, message)?;
     let mut store = lock(shared);
     if store.making.is_some() {
         store.busy.remove(id);
-        return Err("Another world is being put on its month. Try again when that is done.".into());
+        return Err(ANOTHER_MADE.into());
     }
     let stop = Arc::new(Stop::default());
-    let step = Step::named("looking");
-    store.making = Some((id.to_owned(), step, stop.clone()));
+    store.making = Some((id.to_owned(), Step::named(step), stop.clone()));
     Ok((dir, stop))
+}
+/// Deletes the world `id`, which was made just now and never finished.
+pub(crate) fn discard(shared: &Shared, id: &str) {
+    let mut store = lock(shared);
+    if let Ok(dir) = host_dir(&store.root, id) {
+        // A file that is open can't go everywhere.
+        drop(store.busy.get_mut(id).and_then(|b| b.1.take()));
+        if let Err(e) = std::fs::remove_dir_all(&dir) {
+            store.messages.insert(
+                id.into(),
+                format!("This world was never finished, and couldn't be deleted: {e}"),
+            );
+        }
+    }
+    store.busy.remove(id);
+    store.making.take_if(|(of, ..)| of == id);
 }
 /// How far making the world `id`'s month is.
 pub(crate) fn at_step(shared: &Shared, id: &str, step: Step) {
@@ -2253,6 +2288,39 @@ mod tests {
         drop(held);
         new(temp.path().into());
         assert!(!making.exists());
+    }
+
+    /// An import from ACE that was cut short by the launcher's end left a world that isn't whole: it
+    /// goes too. One that has been started is a person's, whatever is in its folder.
+    #[test]
+    fn an_import_from_ace_that_was_cut_short_goes_when_the_launcher_starts() {
+        let temp = tempfile::tempdir().unwrap();
+        let hosts = temp.path().join("hosts");
+        let importing = |id: &str| {
+            let dir = hosts.join(id);
+            world_in(&dir, Game::Dereth);
+            std::fs::create_dir(dir.join(crate::ace_import::FOLDER)).unwrap();
+            std::fs::write(dir.join("shard.db"), "the characters").unwrap();
+            drop(hold(&dir).unwrap());
+            dir
+        };
+        let (left, started, making) = (
+            importing("host-1"),
+            importing("host-2"),
+            importing("host-3"),
+        );
+        std::fs::write(started.join("status.json"), "{}").unwrap();
+        let held = hold(&making).unwrap();
+        let shared = new(temp.path().into());
+        assert!(!left.exists());
+        assert!(started.is_dir() && making.is_dir());
+        drop(held);
+
+        // One that fails or is canceled goes at once, and another can be made.
+        begin_making(&shared, "host-3", "Importing from ACE...", "starting").unwrap();
+        discard(&shared, "host-3");
+        assert!(!making.exists());
+        begin_making(&shared, "host-2", "Importing from ACE...", "starting").unwrap();
     }
 
     /// Get world database says when a world's own release came from a folder of releases in place
