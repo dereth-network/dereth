@@ -10,6 +10,8 @@ section, dated, and opens a new empty one in the same commit as the version.
 
 ## Unreleased
 
+## 0.5.25 (2027-01-02)
+
 - Retail is no longer offered for months the retail client can't join.
 - The retail client can now play worlds that add to the game's files, from its own copy of the client.
 - The Accounts page is now Sessions: see who is playing, watch or open their window, and send commands.
