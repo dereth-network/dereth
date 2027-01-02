@@ -87,6 +87,7 @@ const LAUNCHER_PAGE: &str = "launcher/ui";
 /// names the typefaces relative to itself, so it goes beside `assets/`. The shell keeps a name of its
 /// own: `www/index.html` is the web page's.
 const LAUNCHER_PAGE_FILES: &[(&str, &str)] = &[
+    ("sessions.js", "sessions.js"),
     ("app.js", "app.js"),
     ("style.css", "style.css"),
     ("index.html", "launcher.html"),
@@ -1285,7 +1286,11 @@ mod tests {
         let (from, to) = (root.join("ui"), root.join("www"));
         std::fs::create_dir_all(&from).unwrap();
         std::fs::create_dir_all(&to).unwrap();
-        for file in ["app.js", "style.css", "index.html", "demo.js"] {
+        for file in LAUNCHER_PAGE_FILES
+            .iter()
+            .map(|(source, _)| *source)
+            .chain(["demo.js"])
+        {
             std::fs::write(from.join(file), file).unwrap();
         }
         // The web page's own shell stays: the launcher's lands under a name of its own.
@@ -1300,10 +1305,11 @@ mod tests {
             !to.join("demo.js").exists(),
             "the demo stays the launcher's"
         );
-        assert_eq!(
-            read(".gitignore"),
-            "/.gitignore\n/app.js\n/style.css\n/launcher.html\n"
-        );
+        let ignored = read(".gitignore");
+        let ignored: Vec<&str> = ignored.lines().collect();
+        assert_eq!(ignored[0], "/.gitignore");
+        assert_eq!(ignored.len(), LAUNCHER_PAGE_FILES.len() + 1);
+        assert!(ignored.contains(&"/app.js") && ignored.contains(&"/launcher.html"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1312,6 +1318,30 @@ mod tests {
         for (source, _) in LAUNCHER_PAGE_FILES {
             assert!(workspace().join(LAUNCHER_PAGE).join(source).is_file());
         }
+    }
+
+    /// The launcher's page is several scripts that call each other, so the web page brings every one
+    /// its shell names, the demo's stand-in aside, and loads them as the shell does.
+    #[test]
+    fn every_script_of_the_launchers_page_is_brought_to_the_web_page() {
+        let shell = std::fs::read_to_string(workspace().join(LAUNCHER_PAGE).join("index.html"))
+            .expect("the launcher's shell");
+        let scripts: Vec<&str> = shell
+            .split("<script src=\"")
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+            .filter(|name| *name != "demo.js")
+            .collect();
+        assert!(scripts.len() > 1, "{scripts:?}");
+        for script in scripts {
+            assert!(
+                LAUNCHER_PAGE_FILES.contains(&(script, script)),
+                "{script} is not brought"
+            );
+        }
+        let host = std::fs::read_to_string(workspace().join("dereth/web/www/host.js"))
+            .expect("the web page's host");
+        assert!(host.contains("shell.querySelectorAll('script[src]')"));
     }
 
     #[test]

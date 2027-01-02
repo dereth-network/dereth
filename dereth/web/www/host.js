@@ -1,6 +1,6 @@
 // The front page: the desktop launcher's own page, running in the browser over the browser's
 // backend (`backend.js`). The build brings the launcher's script, stylesheet and shell here as
-// `app.js`, `style.css` and `launcher.html`; nothing of them is kept in this folder.
+// `app.js` and its other scripts, `style.css` and `launcher.html`; nothing of them is kept in this folder.
 //
 // This file is only what a browser does its own way, handed to the launcher's page as
 // `window.launcherHost`: the backend, the browser's words where the page's would be wrong, the sign-in
@@ -287,18 +287,20 @@ export function startHost({ call, start, params, log, scale }) {
 
   // ----- start ------------------------------------------------------------------------------------
 
-  // The launcher's shell (everything in its page's body but its scripts), under `#launch`.
+  // The launcher's shell (everything in its page's body but its scripts), under `#launch`. Its
+  // scripts' names, in the order they are read; the demo's stand-in backend is not for here.
   async function loadShell() {
     const shell = new DOMParser().parseFromString(await (await fetch('launcher.html')).text(), 'text/html');
     for (const el of [...shell.body.children]) {
       if (el.tagName !== 'SCRIPT') $('launch').append(document.importNode(el, true));
     }
+    return [...shell.querySelectorAll('script[src]')].map((s) => s.getAttribute('src')).filter((s) => s !== 'demo.js');
   }
 
-  function loadPage() {
+  function loadScript(src) {
     return new Promise((resolve, reject) => {
       const script = document.createElement('script');
-      script.src = 'app.js';
+      script.src = src;
       script.onload = resolve;
       script.onerror = () => reject(new Error('the launcher\'s page did not load'));
       document.body.append(script);
@@ -322,9 +324,9 @@ export function startHost({ call, start, params, log, scale }) {
   }
 
   async function begin() {
-    await loadShell();
+    const scripts = await loadShell();
     window.launcherHost = host;
-    await loadPage();
+    for (const script of scripts) await loadScript(script);
     // The dev runner's files need no first start.
     if (params.get('dats') === 'http') page.ui.firstRun.dismissed = { dereth: true, auberean: true };
     const linked = await backend.begin().catch((e) => {

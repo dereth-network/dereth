@@ -126,6 +126,7 @@ pub const FILES: &[&str] = &[
     "play-worker.js",
     "play.js",
     "plugin-io.js",
+    "sessions.js",
     "style.css",
     "web.css",
 ];

@@ -30,7 +30,7 @@ address parameters, and how each of the above works. `cargo xtask web` builds it
 | File | What |
 |---|---|
 | `www/index.html`, `www/host.js` | the front page: the desktop launcher's own page, run over the browser's backend, and what a browser does its own way |
-| `www/app.js`, `www/style.css`, `www/launcher.html` | the desktop launcher's script, stylesheet and shell, copied there by the build and not kept in git |
+| `www/app.js`, `www/sessions.js`, `www/style.css`, `www/launcher.html` | the desktop launcher's scripts, stylesheet and shell, copied there by the build and not kept in git |
 | `www/backend.js` | the front page's backend: the desktop launcher's commands, answered by the launcher logic in its module and by the browser's storage |
 | `www/web.css` | the page's own rules, beside the launcher's stylesheet |
 | `www/assets/` | the launcher's art the page wears (both realms' paintings and portals, the emblems, the two typefaces), copied there by the build and not kept in git |
