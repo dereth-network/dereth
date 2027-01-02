@@ -581,6 +581,23 @@ codegen-units = 1
 panic = "abort"
 strip = "debuginfo"
 
+# What runs only as something loads is built for size: a static host serves no file over 25 MiB, and
+# the client is near that. These read a plugin's module, a pattern, a settings file and a shader.
+[profile.web-release.package.wasmparser]
+opt-level = "z"
+
+[profile.web-release.package.wasm-encoder]
+opt-level = "z"
+
+[profile.web-release.package.regex-syntax]
+opt-level = "z"
+
+[profile.web-release.package.toml]
+opt-level = "z"
+
+[profile.web-release.package.naga]
+opt-level = "z"
+
 # The server's optimised build, for the soak and capture-replay tiers and for release builds:
 # `--profile server-release`. A profile of its own
 # rather than `[profile.release]` so the client's release build is unchanged by the merge; these are
