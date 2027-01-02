@@ -397,8 +397,7 @@ pub static DIVERGENCES: &[Divergence] = &[
     Divergence {
         id: "V22",
         kind: "retail",
-        headline: "Inbound packets go through the client's own stricter parser; at most 256 \
-                   sessions.",
+        headline: "Inbound packets go through the client's own stricter parser.",
         tests: "",
     },
     Divergence {

@@ -74,7 +74,7 @@ pub struct SoakConfig {
     pub tail: f64,
     /// The bots' RNG seed (the world's is `TestServer::SEED`).
     pub seed: u64,
-    /// `Network.MaximumAllowedSessions` (ACE's default 128; at most 256, see empyrean-net).
+    /// `Network.MaximumAllowedSessions` (ACE's default 128).
     pub max_sessions: u32,
     /// The chargen start areas the bots are spread over (0 is Holtburg).
     pub start_areas: Vec<u32>,

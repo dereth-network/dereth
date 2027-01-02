@@ -44,7 +44,7 @@ register, not this file, and rewrite it with
 | V19 | arch | Each session's random numbers are seeded and its network statistics are per session. | - |
 | V20 | arch | Sessions are worked serially, in slot order, instead of in parallel. | - |
 | V21 | arch | UDP binds one host without address reuse, and datagrams over 1024 bytes are dropped on every OS. | - |
-| V22 | retail | Inbound packets go through the client's own stricter parser; at most 256 sessions. | - |
+| V22 | retail | Inbound packets go through the client's own stricter parser. | - |
 | V23 | arch | Retired: loot tables are public so other crates can use them; no observable difference. | - |
 | V24 | arch | Retired: dictionary literals are static sorted maps with the same order; no observable difference. | - |
 | V25 | arch | Retired: a Rust keyword rename (`crate` to `crate_`) with no observable difference. | - |
