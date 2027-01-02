@@ -124,6 +124,18 @@ impl ClassicFace {
         self.history.iter()
     }
 
+    /// The chat history for an interface that fills its chat with all of it, oldest first. Lines
+    /// still in `waiting` were for the modern interface's chat: it takes them when it is shown.
+    pub fn whole_history(
+        &mut self,
+        waiting: &mut Vec<dereth_client_contract::chat::interface::ChatMessage>,
+    ) -> Vec<dereth_client_contract::chat::interface::ChatMessage> {
+        if !waiting.is_empty() {
+            self.missed = std::mem::take(waiting).into();
+        }
+        self.history.iter().cloned().collect()
+    }
+
     /// The choice, if it changed since it was last followed.
     pub fn changed_choice(&mut self) -> Option<Interface> {
         let want = Interface::chosen();
@@ -246,5 +258,27 @@ mod tests {
             face.history().next().map(|m| m.body.as_str()),
             Some("line 5")
         );
+    }
+
+    /// Behaviour: presentation.interface.a-switch-follows-the-choice-and-a-refused-one-goes-back
+    #[test]
+    fn an_interface_handed_the_history_is_not_handed_it_a_second_time() {
+        let mut face = ClassicFace::default();
+        let line = |n: usize| dereth_client_contract::chat::interface::ChatMessage {
+            body: format!("line {n}"),
+            ..Default::default()
+        };
+        let lines = [line(0), line(1)];
+        let said = |lines: &[dereth_client_contract::chat::interface::ChatMessage]| {
+            lines.iter().map(|m| m.body.clone()).collect::<Vec<_>>()
+        };
+        face.remember(&lines[..1], true);
+        face.remember(&lines[1..], false);
+        // The interface comes back as the modern one, whose chat was not shown yet.
+        let mut waiting: Vec<_> = face.history().cloned().collect();
+        assert_eq!(said(&face.whole_history(&mut waiting)), said(&lines));
+        assert!(waiting.is_empty());
+        let missed: Vec<_> = face.take_missed().into();
+        assert_eq!(said(&missed), said(&lines));
     }
 }

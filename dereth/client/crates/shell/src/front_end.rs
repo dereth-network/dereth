@@ -2104,7 +2104,7 @@ impl<H: Host> ClientShell<H> {
             dereth_client_runtime::ui_context::InterfaceOverrides::ClassicInput,
         );
         let size = cx.present().size();
-        let history: Vec<_> = self.classic.history().cloned().collect();
+        let history = self.classic.whole_history(&mut cx.hud_mut().replayed_chat);
         if let Some(ui) = self.classic.ui.as_mut() {
             ui.set_display((
                 i32::try_from(size.0).unwrap_or(i32::MAX),
@@ -2159,7 +2159,7 @@ impl<H: Host> ClientShell<H> {
         // Another interface may have rebound keys while this one was put away.
         self.horizon.keys.invalidate();
         cx.hud_mut().horizon_active = true;
-        let history: Vec<_> = self.classic.history().cloned().collect();
+        let history = self.classic.whole_history(&mut cx.hud_mut().replayed_chat);
         if let Some(ui) = self.horizon.ui.as_mut() {
             ui.chat_history(history);
             // Another interface may have changed any option while this one was put away.
