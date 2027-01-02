@@ -93,7 +93,11 @@ Script: one command per line, `#` starts a comment.
                                   research <class>..., forget-spell <spell>, shortcut-add <target>,
                                   shortcut-remove <target>, abuse <name> <complaint>,
                                   map-teleport <x> <y>, buy <item> [<count>] (from the open
-                                  shop); a <target> is an id, me, pack:<word> or near:<word>
+                                  shop), house-buy <target> <target>... and house-rent (the
+                                  crystal, then what pays: for pack:<word> every such
+                                  item), component <class> <count>, spell-bar <bar> <place> <spell>,
+                                  title <title>; a <target> is an id, me, pack:<word> or
+                                  near:<word>
   delete <character>              the character screen's Delete (for --connect)
   formula <spell>                 a spell's components for this account, as request research takes them
   dump events | dump steps        the last frame's event log, or only its steps

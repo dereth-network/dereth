@@ -1347,28 +1347,44 @@ impl<'a> Run<'a> {
                 })
                 .ok_or_else(|| RunError::Net(format!("request: nothing near named {word}")));
         }
-        let world = &self.app.objects().world;
         let found = match target {
             Target::Id(id) => Some(*id),
-            Target::Me => world.player,
+            Target::Me => self.app.objects().world.player,
             Target::Near(_) => None,
-            Target::Pack(word) => {
-                let word = word.to_ascii_lowercase();
-                world
-                    .player
-                    .and_then(|me| world.inventory(me))
-                    .and_then(|pack| {
-                        pack.items.iter().copied().find(|&item| {
-                            world.weenie(item).is_some_and(|w| {
-                                w.object_name(dereth_client_sdk::model::weenie::NameType::Singular)
-                                    .to_ascii_lowercase()
-                                    .contains(&word)
-                            })
-                        })
-                    })
-            }
+            Target::Pack(word) => self.packed(word).first().copied(),
         };
         found.ok_or_else(|| RunError::Net(format!("request: no such object: {target:?}")))
+    }
+
+    /// The things in the player's main pack whose name holds `word`, in the pack's order.
+    fn packed(&self, word: &str) -> Vec<ObjectId> {
+        let word = word.to_ascii_lowercase();
+        let world = &self.app.objects().world;
+        let Some(pack) = world.player.and_then(|me| world.inventory(me)) else {
+            return Vec::new();
+        };
+        let named = |item: &ObjectId| {
+            world.weenie(*item).is_some_and(|w| {
+                w.object_name(dereth_client_sdk::model::weenie::NameType::Singular)
+                    .to_ascii_lowercase()
+                    .contains(&word)
+            })
+        };
+        pack.items.iter().copied().filter(named).collect()
+    }
+
+    /// What pays for a house: each target, and for `pack:<word>` every item it names.
+    fn payment(&mut self, items: &[crate::script::Target]) -> Result<Vec<ObjectId>, RunError> {
+        let mut paid = Vec::new();
+        for item in items {
+            match item {
+                crate::script::Target::Pack(word) if !self.packed(word).is_empty() => {
+                    paid.extend(self.packed(word));
+                }
+                other => paid.push(self.target(other)?),
+            }
+        }
+        Ok(paid)
     }
 
     /// `request ...`: what a panel's button asks. The next `chat` shows what came of it.
@@ -1416,6 +1432,27 @@ impl<'a> Run<'a> {
             R::Buy { item, count } => UiRequest::VendorBuySingle {
                 item: self.shop_item(item)?,
                 split: *count,
+            },
+            R::HousePay {
+                slumlord,
+                rent,
+                items,
+            } => UiRequest::HousePayment {
+                slumlord: self.target(slumlord)?,
+                rent: *rent,
+                items: self.payment(items)?,
+            },
+            R::SpellBar { bar, place, spell } => UiRequest::AddSpellFavorite {
+                spell_id: *spell,
+                index: *place - 1,
+                tab: *bar - 1,
+            },
+            R::Component { wcid, level } => UiRequest::SetDesiredComponentLevel {
+                wcid: *wcid,
+                level: *level,
+            },
+            R::Title(title_id) => UiRequest::SetDisplayCharacterTitle {
+                title_id: *title_id,
             },
         };
         self.app.submit_requests(vec![ask]);

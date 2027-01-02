@@ -85,6 +85,19 @@ pub enum Request {
     /// `request buy <item> [<count>]`: the open shop's single-item buy, one by default; the
     /// item is its id or its name in the shop (`Dagger`, `Short_Sword` with `_` for spaces).
     Buy { item: String, count: i32 },
+    /// `request house-buy <crystal> <item>...` and `request house-rent ...`: the house's price or
+    /// its maintenance, paid with those items; here `pack:<word>` is every item so named.
+    HousePay {
+        slumlord: Target,
+        rent: bool,
+        items: Vec<Target>,
+    },
+    /// `request spell-bar <bar> <place> <spell>`: a spell put on a spell bar; both count from 1.
+    SpellBar { bar: usize, place: i32, spell: u32 },
+    /// `request title <title>`: the title shown, one the character has.
+    Title(u32),
+    /// `request component <class> <count>`: how many of a spell component to keep in stock.
+    Component { wcid: u32, level: i32 },
 }
 
 const REQUEST_FORMS: &str = "request takes select <target>, swear <target>, break <target>, \
@@ -92,8 +105,10 @@ const REQUEST_FORMS: &str = "request takes select <target>, swear <target>, brea
                              book-write <target> <page> <text>, book-delete <target> <page>, \
                              research <class>..., forget-spell <spell>, shortcut-add <target>, \
                              shortcut-remove <target>, abuse <name> <complaint>, \
-                             map-teleport <x> <y>, or buy <item> [<count>]; a <target> is an id, \
-                             me, pack:<word> or near:<word>";
+                             map-teleport <x> <y>, buy <item> [<count>], \
+                             house-buy <target> <target>..., house-rent <target> <target>..., \
+                             spell-bar <bar> <place> <spell>, title <title>, or \
+                             component <class> <count>; a <target> is an id, me, pack:<word> or near:<word>";
 
 fn parse_request(args: &[&str]) -> Option<Request> {
     let target = Target::parse;
@@ -139,6 +154,23 @@ fn parse_request(args: &[&str]) -> Option<Request> {
         ["buy", item, count] => Request::Buy {
             item: (*item).to_owned(),
             count: i32::try_from(parse_u32(count)?).ok()?,
+        },
+        [what @ ("house-buy" | "house-rent"), t, items @ ..] if !items.is_empty() => {
+            Request::HousePay {
+                slumlord: target(t)?,
+                rent: *what == "house-rent",
+                items: items.iter().map(|i| target(i)).collect::<Option<_>>()?,
+            }
+        }
+        ["spell-bar", bar, place, spell] => Request::SpellBar {
+            bar: parse_u32(bar).filter(|b| (1..=8).contains(b))? as usize,
+            place: i32::try_from(parse_u32(place)?).ok().filter(|p| *p > 0)?,
+            spell: parse_u32(spell)?,
+        },
+        ["title", title] => Request::Title(parse_u32(title)?),
+        ["component", wcid, level] => Request::Component {
+            wcid: parse_u32(wcid)?,
+            level: i32::try_from(parse_u32(level)?).ok()?,
         },
         _ => return None,
     })
@@ -884,6 +916,38 @@ mod tests {
                 }),
             ]
         );
+        assert_eq!(
+            parse("request house-buy near:Crystal pack:Writ 7\nrequest house-rent 1 2\n")
+                .expect("parses"),
+            vec![
+                Command::Request(Request::HousePay {
+                    slumlord: Target::Near("Crystal".into()),
+                    rent: false,
+                    items: vec![Target::Pack("Writ".into()), Target::Id(ObjectId(7))],
+                }),
+                Command::Request(Request::HousePay {
+                    slumlord: Target::Id(ObjectId(1)),
+                    rent: true,
+                    items: vec![Target::Id(ObjectId(2))],
+                }),
+            ]
+        );
+        assert_eq!(
+            parse("request spell-bar 2 1 0x1B\nrequest title 5\nrequest component 691 20\n")
+                .expect("parses"),
+            vec![
+                Command::Request(Request::SpellBar {
+                    bar: 2,
+                    place: 1,
+                    spell: 27,
+                }),
+                Command::Request(Request::Title(5)),
+                Command::Request(Request::Component {
+                    wcid: 691,
+                    level: 20,
+                }),
+            ]
+        );
         assert!(parse("shop now").is_err());
         assert!(parse("request buy").is_err());
         for wrong in [
@@ -894,6 +958,11 @@ mod tests {
             "request research",
             "request abuse Name",
             "request train-skill 1",
+            "request house-buy near:Crystal",
+            "request spell-bar 0 1 27",
+            "request spell-bar 9 1 27",
+            "request spell-bar 1 0 27",
+            "request title",
             "delete",
             "delete a b",
             "formula",
