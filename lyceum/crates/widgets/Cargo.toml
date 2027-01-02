@@ -1,7 +1,7 @@
 [package]
 name = "lyceum-widgets"
 description = "The world editor's widgets and its look: a table for hundreds of thousands of rows, lists, form fields, the strip of months, the command palette and the rest, on egui alone."
-version = "0.3.10" # Lyceum's own version, shared by its crates (not the workspace's)
+version = "0.3.11" # Lyceum's own version, shared by its crates (not the workspace's)
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

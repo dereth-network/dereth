@@ -4786,7 +4786,7 @@ dependencies = [
 
 [[package]]
 name = "lyceum-annals"
-version = "0.3.10"
+version = "0.3.11"
 dependencies = [
  "dereth-artwork",
  "dereth-pack",
@@ -4801,7 +4801,7 @@ dependencies = [
 
 [[package]]
 name = "lyceum-cli"
-version = "0.3.10"
+version = "0.3.11"
 dependencies = [
  "dereth-dat",
  "dereth-pack",
@@ -4813,7 +4813,7 @@ dependencies = [
 
 [[package]]
 name = "lyceum-dats"
-version = "0.3.10"
+version = "0.3.11"
 dependencies = [
  "dereth-artwork",
  "dereth-assets",
@@ -4834,7 +4834,7 @@ dependencies = [
 
 [[package]]
 name = "lyceum-desk"
-version = "0.3.10"
+version = "0.3.11"
 dependencies = [
  "dereth-artwork",
  "dereth-assets",
@@ -4869,7 +4869,7 @@ dependencies = [
 
 [[package]]
 name = "lyceum-editor"
-version = "0.3.10"
+version = "0.3.11"
 dependencies = [
  "dereth-animation",
  "dereth-assets",
@@ -4918,7 +4918,7 @@ dependencies = [
 
 [[package]]
 name = "lyceum-foundry"
-version = "0.3.10"
+version = "0.3.11"
 dependencies = [
  "base64 0.23.1",
  "dereth-ac2-convert",
@@ -4951,7 +4951,7 @@ dependencies = [
 
 [[package]]
 name = "lyceum-looks"
-version = "0.3.10"
+version = "0.3.11"
 dependencies = [
  "dereth-animation",
  "dereth-assets",
@@ -4970,7 +4970,7 @@ dependencies = [
 
 [[package]]
 name = "lyceum-play"
-version = "0.3.10"
+version = "0.3.11"
 dependencies = [
  "dereth-datfetch",
  "dereth-progression",
@@ -4982,7 +4982,7 @@ dependencies = [
 
 [[package]]
 name = "lyceum-stage"
-version = "0.3.10"
+version = "0.3.11"
 dependencies = [
  "bytemuck",
  "dereth-animation",
@@ -5005,7 +5005,7 @@ dependencies = [
 
 [[package]]
 name = "lyceum-widgets"
-version = "0.3.10"
+version = "0.3.11"
 dependencies = [
  "egui",
  "serde",
@@ -5014,7 +5014,7 @@ dependencies = [
 
 [[package]]
 name = "lyceum-window"
-version = "0.3.10"
+version = "0.3.11"
 dependencies = [
  "bytemuck",
  "dereth-clipboard",

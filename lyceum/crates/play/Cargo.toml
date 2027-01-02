@@ -1,7 +1,7 @@
 [package]
 name = "lyceum-play"
 description = "A month of a world played as it is being made: made ready by the server's import tool, served on this computer alone, and joined by the game with a character made for it."
-version = "0.3.10" # Lyceum's own version, shared by its crates (not the workspace's)
+version = "0.3.11" # Lyceum's own version, shared by its crates (not the workspace's)
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

@@ -1,7 +1,7 @@
 [package]
 name = "lyceum-annals"
 description = "The annals of a world: every row its base and dated patches hold, compiled once and kept in memory, so any item reads as it stood in any month, with its history, and a change is tried without writing a file."
-version = "0.3.10" # Lyceum's own version, shared by its crates (not the workspace's)
+version = "0.3.11" # Lyceum's own version, shared by its crates (not the workspace's)
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

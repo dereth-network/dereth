@@ -12,6 +12,8 @@ refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
 
+## 0.3.11 (2027-01-02)
+
 - Edit Content: change the creatures, items and quests of any month of Dereth, and play it.
 - Change the land and dungeons of a world made from a month of Dereth.
 - Edit Land & Dungeons now asks before it closes with unsaved changes.

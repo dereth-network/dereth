@@ -1,7 +1,7 @@
 [package]
 name = "lyceum-looks"
 description = "How a weenie looks and moves, for whatever shows one: what it is drawn as, what it can wear and do, and pictures of it drawn off screen by the client's own renderer."
-version = "0.3.10" # Lyceum's own version, shared by its crates (not the workspace's)
+version = "0.3.11" # Lyceum's own version, shared by its crates (not the workspace's)
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

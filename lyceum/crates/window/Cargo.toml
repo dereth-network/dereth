@@ -1,7 +1,7 @@
 [package]
 name = "lyceum-window"
 description = "The world editor's window: a loop that sleeps until there is something to do, a painter for egui on wgpu, and the same without a window, for tests and pictures."
-version = "0.3.10" # Lyceum's own version, shared by its crates (not the workspace's)
+version = "0.3.11" # Lyceum's own version, shared by its crates (not the workspace's)
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

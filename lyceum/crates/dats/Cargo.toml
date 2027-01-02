@@ -1,7 +1,7 @@
 [package]
 name = "lyceum-dats"
 description = "The data files of a world's months: made from the captures that witness each month, kept once for all months, compared with each other, and read as a month had them."
-version = "0.3.10" # Lyceum's own version, shared by its crates (not the workspace's)
+version = "0.3.11" # Lyceum's own version, shared by its crates (not the workspace's)
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

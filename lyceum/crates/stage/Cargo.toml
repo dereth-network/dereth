@@ -1,7 +1,7 @@
 [package]
 name = "lyceum-stage"
 description = "The world as an editor shows it: the whole land, what the data files stand on it and every thing its host names, kept on the graphics card, drawn from any side in flat colors, and drawn again only when something changed."
-version = "0.3.10" # Lyceum's own version, shared by its crates (not the workspace's)
+version = "0.3.11" # Lyceum's own version, shared by its crates (not the workspace's)
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
