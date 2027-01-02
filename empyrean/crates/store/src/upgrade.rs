@@ -292,14 +292,15 @@ fn clear_partial(file: &Path, policy: &UpgradePolicy) {
 }
 
 /// How many bytes `conn`'s main database takes, and so a copy of it.
-fn database_size(conn: &Connection) -> rusqlite::Result<u64> {
+pub(crate) fn database_size(conn: &Connection) -> rusqlite::Result<u64> {
     let pages: u64 = conn.pragma_query_value(None, "page_count", |r| r.get(0))?;
     let page: u64 = conn.pragma_query_value(None, "page_size", |r| r.get(0))?;
     Ok(pages * page)
 }
 
 /// `bytes` in whole MiB, or in KiB below one MiB, rounded up.
-fn size_text(bytes: u64) -> String {
+#[must_use]
+pub fn size_text(bytes: u64) -> String {
     const KIB: u64 = 1024;
     const MIB: u64 = KIB * 1024;
     if bytes < MIB {
@@ -322,22 +323,50 @@ fn copy_online_to(
     prepare: impl FnOnce(&Connection) -> rusqlite::Result<()>,
 ) -> Result<(), String> {
     let partial = backups::partial(target);
-    let copied = (|| {
-        let mut to = Connection::open(&partial)?;
-        prepare(&to)?;
-        let copy = backup::Backup::new(conn, &mut to)?;
-        match copy.step(-1)? {
-            backup::StepResult::Done => Ok(()),
-            _ => Err(rusqlite::Error::SqliteFailure(
-                ffi::Error::new(ffi::SQLITE_BUSY),
-                None,
-            )),
-        }
-    })()
-    .map_err(|e| copy_failure(&e, database_size(conn).ok()))
-    .and_then(|()| std::fs::rename(&partial, target).map_err(|e| e.to_string()));
-    if copied.is_err() {
+    copy_in_steps(conn, &partial, prepare, -1, &mut || Ok(()), |_| Ok(()))?;
+    std::fs::rename(&partial, target).map_err(|e| {
         backups::discard(&partial);
+        e.to_string()
+    })
+}
+
+/// Copies `conn`'s main database to the new file `copy` with SQLite's online backup, `pages` pages
+/// at a time (-1 for all of them), with `between` run between two steps: an error from it ends the
+/// copy. `prepare` is run on the new file's connection first, and `check` once it is whole. A copy
+/// that failed leaves no file behind.
+///
+/// While the source is written to, each step needs the same pages the first one saw: `conn` must
+/// then hold a read transaction, or SQLite begins again from the first page.
+pub(crate) fn copy_in_steps(
+    conn: &Connection,
+    copy: &Path,
+    prepare: impl FnOnce(&Connection) -> rusqlite::Result<()>,
+    pages: std::ffi::c_int,
+    between: &mut dyn FnMut() -> Result<(), String>,
+    check: impl FnOnce(&Connection) -> Result<(), String>,
+) -> Result<(), String> {
+    let failed = |e: rusqlite::Error| copy_failure(&e, database_size(conn).ok());
+    let copied = (|| {
+        let mut to = Connection::open(copy).map_err(failed)?;
+        prepare(&to).map_err(failed)?;
+        let steps = backup::Backup::new(conn, &mut to).map_err(failed)?;
+        loop {
+            match steps.step(pages).map_err(failed)? {
+                backup::StepResult::Done => break,
+                backup::StepResult::More => between()?,
+                _ => {
+                    return Err(failed(rusqlite::Error::SqliteFailure(
+                        ffi::Error::new(ffi::SQLITE_BUSY),
+                        None,
+                    )))
+                }
+            }
+        }
+        drop(steps);
+        check(&to)
+    })();
+    if copied.is_err() {
+        backups::discard(copy);
     }
     copied
 }

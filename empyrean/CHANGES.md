@@ -21,6 +21,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Host a world of your own that starts from any month of Dereth, with your own artwork in it.
 - The retail client can play a world that starts from May 2014, your own artwork included.
 - Fixed dyes, emblems and society heraldry being used up without changing the item.
+- Players and accounts are backed up once a day.
 
 ## 0.7.0 (2026-12-30)
 

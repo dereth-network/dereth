@@ -140,7 +140,22 @@ pub struct World {
     /// Not ACE (V-tried-conversations): the emote actions run since this was last emptied, while
     /// someone wants to know them; `None` in a world that is played.
     pub emotes_run: Option<Vec<crate::world_objects::managers::emote_manager::Run>>,
+    /// Not ACE (V-daily-backup): asks for a backup of the players and accounts now, made on a
+    /// thread of its own. The server sets it at start; `None` where nothing makes backups.
+    pub back_up: Option<BackUp>,
 }
+
+/// Asks for a backup; what it is given is told how it went, on the world's thread.
+pub struct BackUp(pub Box<dyn Fn(BackedUp)>);
+
+impl std::fmt::Debug for BackUp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BackUp")
+    }
+}
+
+/// Told how a backup went: what was made, or why none was, each as a sentence.
+pub type BackedUp = Box<dyn FnOnce(&mut World, Result<String, String>) + Send>;
 
 /// `DatabaseManager.Authentication` and `DatabaseManager.AutoPromoteNextAccountToAdmin`.
 ///
@@ -247,6 +262,7 @@ impl World {
             second_heritage_skills: std::sync::OnceLock::new(),
             world_lists: None,
             emotes_run: None,
+            back_up: None,
         }
     }
 }

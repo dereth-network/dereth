@@ -274,7 +274,7 @@ fn managed_request(mut args: impl Iterator<Item = String>) -> Result<serde_json:
 }
 
 /// Why the server looks to be running (its game port is taken), or `None`.
-fn server_running(config: &MasterConfiguration) -> Option<String> {
+pub fn server_running(config: &MasterConfiguration) -> Option<String> {
     let n = &config.server.network;
     let host: IpAddr = n.host.parse().ok()?;
     let port = u16::try_from(n.port).ok()?;

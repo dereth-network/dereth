@@ -44,7 +44,7 @@ use empyrean_net::{NetConfig, Outgoing, PortKind, ServerNet};
 use empyrean_server::config_file::{self, ConfigSource};
 use empyrean_server::websocket::{EndpointConfig, WebSocketEndpoint};
 use empyrean_server::{
-    dat_directory, dat_identity, database_manager, guid_manager_boot, world_pack,
+    dat_directory, dat_identity, database_manager, guid_manager_boot, world_backup, world_pack,
 };
 use empyrean_store::SqliteShard;
 use empyrean_world::entity::actions::i_action::Action;
@@ -58,6 +58,7 @@ use empyrean_world::managers::world_starts;
 use empyrean_world::managers::world_watch;
 use empyrean_world::managers::{player_manager, property_manager};
 use empyrean_world::network::managers::inbound_message_manager;
+use empyrean_world::world::BackUp;
 use empyrean_world::World;
 
 /// A piece of work for the world thread (a console command, or the shutdown request).
@@ -725,6 +726,12 @@ pub fn main(options: &Options) -> ExitCode {
         ),
     };
 
+    // Not ACE: the daily backup (`database.daily_backup`); never in the updater's health check.
+    let backups = match &options.update_trial {
+        Some(_) => None,
+        None => start_backups(&config, &paths, &commands, clock.clone()),
+    };
+
     // The world runs on its own thread by now, so the property is read there.
     send(
         &commands,
@@ -750,6 +757,10 @@ pub fn main(options: &Options) -> ExitCode {
         });
     }
     let cause = wait_for_stop(run_for, stop, &stop_rx);
+    // The last saves have the disk to themselves.
+    if let Some(backups) = &backups {
+        backups.stop();
+    }
 
     // After a console `exit` the world thread has already run the whole shutdown.
     if !world_loop_ended.load(Ordering::SeqCst) {
@@ -763,6 +774,11 @@ pub fn main(options: &Options) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+
+    // No backup may have the databases open when an update is installed over them.
+    if let Some(backups) = backups {
+        backups.end();
+    }
 
     on_process_exit(shutdown_initiated);
     // The status address is free for whichever server runs next.
@@ -779,6 +795,49 @@ pub fn main(options: &Options) -> ExitCode {
         return code;
     }
     ExitCode::SUCCESS
+}
+
+/// Not ACE: starts the thread that backs up the players and accounts, and lets the world's
+/// `backup-world` ask it.
+fn start_backups(
+    config: &MasterConfiguration,
+    paths: &PathBase,
+    commands: &Sender<WorldCommand>,
+    clock: Arc<dyn Clock>,
+) -> Option<world_backup::Running> {
+    let backups = world_backup::Backups {
+        files: vec![
+            database_manager::configured_shard_db_path(config, paths),
+            database_manager::configured_auth_db_path(config, paths),
+        ],
+        schedule: world_backup::Schedule::of(&config.database),
+        clock,
+        offset: Box::new(world_backup::local_offset),
+        free_space: world_backup::free_space,
+        tried: None,
+    };
+    let running = match world_backup::start(backups) {
+        Ok(running) => running,
+        Err(e) => {
+            log::warn!("The players and accounts are not backed up: {e}");
+            return None;
+        }
+    };
+    let asker = running.asker();
+    let world = commands.clone();
+    send(
+        commands,
+        Box::new(move |w: &mut World| {
+            w.back_up = Some(BackUp(Box::new(move |told| {
+                let world = world.clone();
+                // Neither end is there any more once the server stops.
+                let _ = asker.send(Box::new(move |said| {
+                    let _ = world.send(Box::new(move |w: &mut World| told(w, said)));
+                }));
+            })));
+        }),
+    );
+    Some(running)
 }
 
 /// Why the main thread stopped waiting.

@@ -82,6 +82,8 @@ pub struct View {
     pub unpublished_changes: Option<bool>,
     /// The Lyceum world it plays was published from a world file that is gone.
     pub source_gone: bool,
+    /// The backups of its players and accounts, newest first; `None` when its server makes none.
+    pub backups: Option<Vec<crate::host_backups::Backup>>,
 }
 
 /// Whether a world whose configuration names `slug` is on the Dereth Network's list, whose
@@ -343,7 +345,11 @@ pub fn views(shared: &Shared) -> Vec<View> {
         });
         let register_link = (definition.game == Game::Auberean)
             .then(|| crate::host_yalain::register_link(&settings));
+        let backups = (definition.game == Game::Dereth
+            && crate::host_backups::made_by(&definition.version, definition.checkout))
+        .then(|| crate::host_backups::list(&dir));
         views.push(View {
+            backups,
             busy: store.busy.get(&definition.id).map(|b| b.0.clone()),
             making: store
                 .making
@@ -1817,6 +1823,34 @@ pub async fn undo_world_update(
     .map_err(|e| e.to_string())
     .and_then(|r| r);
     finish(&shared, &id, result, "");
+    Ok(())
+}
+
+/// Restore the backup `backup` of the stopped world `id`, which the page has asked about.
+#[tauri::command]
+pub async fn restore_host_backup(
+    shared: State<'_, Shared>,
+    id: String,
+    backup: String,
+) -> Result<(), String> {
+    let shared = shared.inner().clone();
+    let dir = begin(&shared, &id, "Restoring the backup...")?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let guard = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(dir.join("run.lock"))
+            .map_err(|e| e.to_string())?;
+        guard
+            .try_lock()
+            .map_err(|_| "Stop the world before restoring a backup.")?;
+        crate::host_backups::restore(&dir, &backup)
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
+    finish(&shared, &id, result, "Restored the backup.");
     Ok(())
 }
 

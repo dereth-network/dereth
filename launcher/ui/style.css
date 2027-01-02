@@ -430,6 +430,7 @@ select.field:disabled { color: var(--faint); cursor: default; }
 
 /* A small drop-down, for a table cell. */
 select.field.mini { height: 28px; width: auto; min-width: 120px; max-width: 220px; padding: 0 28px 0 8px; font-size: 15px; background-position: right 9px center; }
+select.field.mini[data-backup-pick] { max-width: 340px; }
 
 /* The pixel-grid icons inside buttons: chevrons and the bin. */
 .btn svg { width: 10px; height: 14px; shape-rendering: crispEdges; }

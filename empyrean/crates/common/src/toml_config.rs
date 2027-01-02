@@ -424,6 +424,23 @@ pub const SECTIONS: &[Section] = &[
                 "The authentication (accounts) database, a SQLite file created on first\n\
                  start; it may be the same file as shard_db_path.",
             ),
+            e(
+                "daily_backup",
+                "DailyBackup",
+                "Back both files up once a day while the server runs, beside them, as\n\
+                 shard.db.backup-daily-<UTC timestamp>. A day is made up for when the server was\n\
+                 not running at backup_time. Skipped when the disk has too little room.",
+            ),
+            e(
+                "backup_time",
+                "BackupTime",
+                "The time of day of that backup, by this computer's clock, from \"0:00\" to \"23:59\".",
+            ),
+            e(
+                "backups_kept",
+                "BackupsKept",
+                "How many of those backups are kept, the newest.",
+            ),
         ],
     },
     Section {

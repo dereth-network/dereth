@@ -1946,18 +1946,30 @@ pub fn move_now(dir: &Path) -> Result<String, String> {
 /// `shard.db` beside it.
 #[must_use]
 pub fn shard_path(dir: &Path) -> PathBuf {
+    database_path(dir, "shard_db_path", "shard.db")
+}
+
+/// The accounts' database of the world in `dir`: its configuration's `[database] auth_db_path`,
+/// else `auth.db` beside it.
+#[must_use]
+pub fn accounts_path(dir: &Path) -> PathBuf {
+    database_path(dir, "auth_db_path", "auth.db")
+}
+
+/// The database that `[database] key` of the configuration in `dir` names, else `default`.
+fn database_path(dir: &Path, key: &str, default: &str) -> PathBuf {
     let named = std::fs::read_to_string(dir.join("empyrean.toml"))
         .ok()
         .and_then(|t| t.parse::<toml_edit::DocumentMut>().ok())
         .and_then(|d| {
             d.get("database")?
-                .get("shard_db_path")?
+                .get(key)?
                 .as_str()
                 .map(str::trim)
                 .filter(|p| !p.is_empty())
                 .map(str::to_owned)
         })
-        .unwrap_or_else(|| "shard.db".into());
+        .unwrap_or_else(|| default.into());
     let path = Path::new(&named);
     if path.is_absolute() {
         path.to_path_buf()

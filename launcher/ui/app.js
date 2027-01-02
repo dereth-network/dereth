@@ -69,6 +69,9 @@ const ui = {
   lyMonths: null,          // the months of the Dereth here ({ world, months, eras }), or why they can't be read ({ world, why })
   lyMaking: false,         // a new Lyceum world is being made
   lyFetching: null,        // the server world being fetched, until it is
+  backupPick: {},          // per hosted world: the backup chosen to restore
+  backupAsked: {},         // per hosted world: when a backup was asked for, the last one then, and how often its log said there was none
+  confirmRestore: null,    // the hosted world whose backup is about to be restored
   publishPick: {},         // per hosted world: the Lyceum (or Athenaeum) world chosen to publish to it ("" for another)
   athOpen: null,           // the Athenaeum world whose row is open
   athPublish: {},          // per Athenaeum world: the Yalain world chosen to publish it to
@@ -1307,6 +1310,48 @@ function listRow(h) {
   return `<div class="share-row"><button class="btn mini-btn" data-url="${esc(h.register_link ?? NETWORK_REGISTER)}" title="The Dereth Network's page for operators">List on the Dereth Network</button>${state}</div>`;
 }
 
+// A moment from seconds since 1970, as a person writes it: its day and its time.
+const momentOf = (seconds) => `${dateOf(seconds)}, ${new Date(seconds * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+
+// A world's last backup that wasn't made for restoring another.
+const lastBackup = (h) => (h.backups ?? []).find((b) => !b.before_restore);
+
+// Whether the backup asked for is still being made: until there is a newer one, the world's log
+// says why there is none, the world stops, or half an hour has gone by.
+const noBackups = (h) => h.logs.filter((l) => l.includes("No backup was made:")).length;
+function backingUp(h) {
+  const asked = ui.backupAsked[h.id];
+  if (!asked) return false;
+  if (isRunning(h) && Date.now() - asked.at < 30 * 60000 && lastBackup(h)?.id === asked.last && noBackups(h) <= asked.failed) return true;
+  delete ui.backupAsked[h.id];
+  return false;
+}
+
+// A world's backups: when the last was made, one made now, and one restored, which asks first.
+// `h.backups`: newest first, each { id, at, bytes, before_restore }.
+function backupsBlock(h, running) {
+  const all = h.backups;
+  const last = lastBackup(h);
+  const busy = backingUp(h);
+  const row = (label, body) => `<div class="share-row"><span class="lab">${label}</span>${body}</div>`;
+  const now = `<button class="btn mini-btn" data-srv-backup="${h.id}" ${running && !h.busy && !busy ? "" : "disabled"} title="${running ? "The world keeps running." : "Start the world first."}">${busy ? "Backing Up..." : "Back Up Now"}</button>`;
+  const made = row("LAST BACKUP", `<span>${last ? `${esc(momentOf(last.at))} <span class="muted small">(${bytesText(last.bytes)})</span>` : "None yet"}</span>${now}`);
+  if (!all.length) return `<div class="aligned">${made}</div>`;
+  const pick = all.find((b) => b.id === ui.backupPick[h.id]) ?? all[0];
+  if (ui.confirmRestore === h.id) {
+    return `<div class="aligned">${made}
+      <div class="confirm"><p class="warn">Restore ${esc(h.settings.name)} to ${esc(momentOf(pick.at))}?</p>
+      <p class="small">Characters and accounts go back to how they were then. A backup of the current ones is made first.</p>
+      <div class="btns"><button class="btn mini-btn" data-srv-restore="${h.id}" data-backup="${esc(pick.id)}">Restore</button><button class="btn mini-btn" data-act="restore-cancel">Cancel</button></div></div></div>`;
+  }
+  const options = all.map((b) => `<option value="${esc(b.id)}" ${b === pick ? "selected" : ""}>${esc(momentOf(b.at))}${b.before_restore ? " (before restoring)" : ""}</option>`).join("");
+  const why = running ? "Stop the world first." : "";
+  return `<div class="aligned">${made}
+    ${row("RESTORE", `<select class="field mini" data-backup-pick="${h.id}" aria-label="The backup to restore">${options}</select>
+      <button class="btn mini-btn" data-confirm-restore="${h.id}" data-backup="${esc(pick.id)}" ${running || h.busy ? "disabled" : ""} title="${esc(why)}">Restore...</button>`)}
+    ${running ? `<p class="small muted">Stop the world to restore a backup.</p>` : ""}</div>`;
+}
+
 // Delete World, confirmed in place.
 function deleteRow(h, running) {
   if (ui.confirmDelete === h.id) {
@@ -1412,6 +1457,7 @@ function serverPage() {
           ${fold(`fold-connect-${h.id}`, "CONNECT", connectBlock({ kind: "host", id: h.id, name: h.settings.name, port: h.settings.port, bind: h.settings.bind, game: h.game }), true)}
           ${fold(`fold-console-${h.id}`, "CONSOLE", consoleBlock({ kind: "host", id: h.id, game: h.game, logs: h.logs, commands: h.status.phase === "running", exportable: true, empty: `Nothing yet. ${server}'s output shows here while the world runs.` }), true)}
           ${fold(`fold-lyceum-${h.id}`, empyrean ? "LYCEUM" : "ATHENAEUM", lyceumBlock(h, running), !!h.publication || !!h.world_release?.made_of)}
+          ${h.backups ? fold(`fold-backups-${h.id}`, "BACKUPS", backupsBlock(h, running), false) : ""}
           ${fold(`fold-advanced-${h.id}`, "ADVANCED", advanced, !!offered)}
         </div>
       </section>
@@ -3602,7 +3648,7 @@ async function saveInterface() {
 // ----- events -------------------------------------------------------------------------------------
 
 document.addEventListener("click", async (ev) => {
-  const t = ev.target.closest("[data-ath-open],[data-ath-export],[data-ath-publish],[data-ath-row],[data-ath-confirm-delete],[data-ath-delete],[data-srv-start],[data-srv-stop],[data-srv-prepare],[data-srv-prepare-ace],[data-month-era],[data-month-step],[data-month-cancel],[data-world-take],[data-world-cancel],[data-world-undo],[data-world-move],[data-srv-play],[data-srv-open],[data-srv-publish],[data-srv-republish],[data-srv-unpublish],[data-srv-service],[data-srv-config],[data-srv-folder],[data-srv-delete],[data-confirm-delete],[data-srv-export],[data-local-open],[data-local-start],[data-local-stop],[data-local-play],[data-local-forget],[data-reveal-local],[data-reveal-host],[data-copy],[data-copy-link],[data-check-outside],[data-allow-service],[data-send],[data-shutdown-cancel],[data-ly-row],[data-ly-export],[data-ly-publish],[data-ly-confirm-delete],[data-ly-delete],[data-srv-check],[data-srv-approve],[data-srv-cancel-update],[data-srv-rollback],[data-lyceum-world],[data-ly-start],[data-lyceum-upgrade],[data-ly-fetch],[data-ly-update],[data-get],[data-remove],[data-dismiss-update],[data-go],[data-act],[data-url],[data-home],[data-world],[data-filter],[data-unfav],[data-fav],[data-client],[data-default-set],[data-reset-set],[data-delete-set],[data-get-ask],[data-get-never],[data-get-start],[data-get-cancel],[data-get-clear],[data-remember],[data-forget-account],[data-play-account],[data-open-account],[data-show-password],[data-section],[data-open-world],[data-trash],[data-iface],[data-stop],[data-lib-fold],[data-art-row],[data-art-move],[data-art-update],[data-art-remove],[data-art-install],[data-art-source-remove],[data-plugin-install],[data-plugin-import],[data-plugin-update],[data-plugin-remove],[data-plugin-source-remove],[data-plugin-open],[data-plugin-folder-remove],[data-plugin-row],[data-plugin-fold],[data-realm-pick],[data-world-fav]");
+  const t = ev.target.closest("[data-ath-open],[data-ath-export],[data-ath-publish],[data-ath-row],[data-ath-confirm-delete],[data-ath-delete],[data-srv-start],[data-srv-stop],[data-srv-backup],[data-confirm-restore],[data-srv-restore],[data-srv-prepare],[data-srv-prepare-ace],[data-month-era],[data-month-step],[data-month-cancel],[data-world-take],[data-world-cancel],[data-world-undo],[data-world-move],[data-srv-play],[data-srv-open],[data-srv-publish],[data-srv-republish],[data-srv-unpublish],[data-srv-service],[data-srv-config],[data-srv-folder],[data-srv-delete],[data-confirm-delete],[data-srv-export],[data-local-open],[data-local-start],[data-local-stop],[data-local-play],[data-local-forget],[data-reveal-local],[data-reveal-host],[data-copy],[data-copy-link],[data-check-outside],[data-allow-service],[data-send],[data-shutdown-cancel],[data-ly-row],[data-ly-export],[data-ly-publish],[data-ly-confirm-delete],[data-ly-delete],[data-srv-check],[data-srv-approve],[data-srv-cancel-update],[data-srv-rollback],[data-lyceum-world],[data-ly-start],[data-lyceum-upgrade],[data-ly-fetch],[data-ly-update],[data-get],[data-remove],[data-dismiss-update],[data-go],[data-act],[data-url],[data-home],[data-world],[data-filter],[data-unfav],[data-fav],[data-client],[data-default-set],[data-reset-set],[data-delete-set],[data-get-ask],[data-get-never],[data-get-start],[data-get-cancel],[data-get-clear],[data-remember],[data-forget-account],[data-play-account],[data-open-account],[data-show-password],[data-section],[data-open-world],[data-trash],[data-iface],[data-stop],[data-lib-fold],[data-art-row],[data-art-move],[data-art-update],[data-art-remove],[data-art-install],[data-art-source-remove],[data-plugin-install],[data-plugin-import],[data-plugin-update],[data-plugin-remove],[data-plugin-source-remove],[data-plugin-open],[data-plugin-folder-remove],[data-plugin-row],[data-plugin-fold],[data-realm-pick],[data-world-fav]");
   if (!t) return;
   if (t.dataset.stop !== undefined && !ev.target.closest("[data-act]")) return;
   // A form's own submit button submits it (below).
@@ -3654,7 +3700,7 @@ document.addEventListener("click", async (ev) => {
     return;
   }
   // Host a world: a world's row opens its page; its buttons act on it.
-  if (d.srvOpen) { ui.serverId = d.srvOpen; ui.serverEdit = null; ui.keyDraft = null; ui.confirmDelete = null; ui.screen = "server-page"; lastLook = 0; render(); return; }
+  if (d.srvOpen) { ui.serverId = d.srvOpen; ui.serverEdit = null; ui.keyDraft = null; ui.confirmDelete = null; ui.confirmRestore = null; ui.screen = "server-page"; lastLook = 0; render(); return; }
   // The other worlds on this computer.
   if (d.localOpen) { ui.localKey = d.localOpen; ui.screen = "local-page"; lastLook = 0; render(); return; }
   if (d.localStart) { await act("start_local_world", { key: d.localStart }); return; }
@@ -3722,6 +3768,20 @@ document.addEventListener("click", async (ev) => {
   if (d.worldUndo) { await act("undo_world_update", { id: d.worldUndo }); return; }
   if (d.worldMove) { await act("move_world", { id: d.worldMove }); return; }
   if (d.confirmDelete) { ui.confirmDelete = d.confirmDelete; render(); return; }
+  if (d.srvBackup) {
+    const h = serverBy(d.srvBackup);
+    ui.backupAsked[h.id] = { at: Date.now(), last: lastBackup(h)?.id, failed: noBackups(h) };
+    render();
+    await sendCommand(`host:${h.id}`, "backup-world");
+    return;
+  }
+  if (d.confirmRestore) { ui.backupPick[d.confirmRestore] = d.backup; ui.confirmRestore = d.confirmRestore; render(); return; }
+  if (d.srvRestore) {
+    ui.confirmRestore = null;
+    delete ui.backupPick[d.srvRestore];
+    await act("restore_host_backup", { id: d.srvRestore, backup: d.backup });
+    return;
+  }
   if (d.srvDelete) {
     ui.confirmDelete = null;
     await act("remove_host", { id: d.srvDelete });
@@ -3871,6 +3931,7 @@ document.addEventListener("click", async (ev) => {
     case "key-cancel": ui.keyDraft = null; render(); break;
     case "key-save": await saveKey(); break;
     case "delete-cancel": ui.confirmDelete = null; render(); break;
+    case "restore-cancel": ui.confirmRestore = null; render(); break;
     case "ly-delete-cancel": ui.lyDelete = null; render(); break;
     case "ly-land-cancel": ui.lyNoLand = null; render(); break;
     case "ly-land-choose": await openLyceum(d.path, "land", true); break;
@@ -4178,6 +4239,7 @@ document.addEventListener("change", async (ev) => {
   if (t.dataset.lookCreature) { await act("set_ac2_look_creature", { creature: t.dataset.lookCreature, on: t.checked }); return; }
   if (t.id === "plugin-updates") { await act("set_plugin_updates", { setting: t.value }); return; }
   if (t.tagName === "SELECT" && t.dataset.lyField && ui.lyceumDraft) { ui.lyceumDraft[t.dataset.lyField] = t.value; render(); return; }
+  if (t.dataset.backupPick) { ui.backupPick[t.dataset.backupPick] = t.value; render(); return; }
   if (t.dataset.publishPick) { ui.publishPick[t.dataset.publishPick] = t.value; render(); return; }
   if (t.dataset.lyExportPick) { ui.lyExport[t.dataset.lyExportPick] = t.value; return; }
   if (t.dataset.lyPublishPick) { ui.lyPublish[t.dataset.lyPublishPick] = t.value; render(); return; }
@@ -4232,7 +4294,7 @@ document.addEventListener("keydown", async (ev) => {
   if (ev.key === "Escape") {
     if (ui.screen === "world") { ui.screen = "worlds"; render(); }
     if (ui.screen === "server-settings") { ui.screen = "server-page"; ui.serverEdit = null; ui.keyDraft = null; render(); return; }
-    if (ui.screen === "server-page") { ui.screen = "server"; ui.serverEdit = null; ui.confirmDelete = null; render(); }
+    if (ui.screen === "server-page") { ui.screen = "server"; ui.serverEdit = null; ui.confirmDelete = null; ui.confirmRestore = null; render(); }
     if (ui.screen === "local-page") { ui.screen = "server"; render(); }
     if (ui.screen === "interface" && ui.iface.fromLibrary) { ui.iface = { ...ui.iface, pick: null, fromLibrary: false }; ui.screen = "library"; render(); }
   }
@@ -4775,6 +4837,7 @@ async function demoJump() {
     // `#make=empty` and `#make=copy` its other starts, `#make=every` a list with every kind of world,
     // `#make=host` the form that hosts one that starts from a month, and `#make=open` a Lyceum
     // world's row open;
+    // `#server=backups` a stopped world's backups;
     // `#server=making` a world whose month is being made, `#server=move` one being moved to another
     // from its settings, and `#server=offline` the new world's form with no months to be read.
     await api("check_components", { force: false });
@@ -4785,7 +4848,7 @@ async function demoJump() {
     // one being changed to Infiltration, `#server=settings-open` one with every section open and
     // some of each filled in, and `#server=settings-plain` every section open and nothing filled.
     const settingsShot = arg?.startsWith("settings-");
-    if (["running", "update", "published", "lyceum", "settings", "console", "others", "advanced", "delete"].includes(arg) || settingsShot || (what === "make" && arg === "open")) {
+    if (["running", "update", "published", "lyceum", "settings", "console", "others", "advanced", "delete", "backups"].includes(arg) || settingsShot || (what === "make" && arg === "open")) {
       const id = await api("create_host", { settings: newServerDraft().settings });
       await api("prepare_host", { id });
       if (arg === "published" || arg === "settings-published") await api("publish_host_world", { id, world: "C:\\Users\\you\\Documents\\Lyceum\\holtburg-hills\\world.toml" });
@@ -4807,7 +4870,14 @@ async function demoJump() {
     if (arg === "running") await api("check_from_outside", { port: 9000 });
     await pull();
     ui.screen = what;
-    if (["running", "update", "published", "lyceum", "console", "advanced", "delete"].includes(arg)) ui.screen = "server-page";
+    if (["running", "update", "published", "lyceum", "console", "advanced", "delete", "backups"].includes(arg)) ui.screen = "server-page";
+    if (arg === "backups") {
+      for (const part of ["connect", "console"]) ui.folds[`fold-${part}-${ui.serverId}`] = false;
+      ui.folds[`fold-backups-${ui.serverId}`] = true;
+      await window.demoBackend("demo_backups", { id: ui.serverId });
+      await api("stop_host", { id: ui.serverId });
+      await pull();
+    }
     if (["published", "lyceum"].includes(arg)) { ui.folds[`fold-connect-${ui.serverId}`] = false; ui.folds[`fold-console-${ui.serverId}`] = false; ui.folds[`fold-lyceum-${ui.serverId}`] = true; }
     // Saved in Lyceum since it was published: there is a newer version to publish.
     if (arg === "published") { await window.demoBackend("demo_saved", { id: ui.serverId }); await pull(); }

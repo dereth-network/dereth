@@ -21,6 +21,8 @@
 //!   stored value deleted (V-only-changed-settings-are-stored).
 //! - [`save_world`]: `save-world`, a new name: every player and what the world keeps saved now, as
 //!   a clean shutdown saves them, with the world left running.
+//! - [`backup_world`]: `backup-world`, a new name: the players and accounts backed up now, with
+//!   the world left running.
 //! - [`playtest_character`]: `playtest-character`, a new name: a world builder's playtest
 //!   characters, made from recipes, backed up, restored and exported.
 //! - [`character_file`]: `import-character`, a new name: a character exported from another world
@@ -38,6 +40,7 @@
 //! A future Empyrean-only command goes in a file here and in [`command_handlers`]; where its
 //! behaviour is ACE's, it forwards to the ported handler rather than copying it.
 
+pub mod backup_world;
 pub mod character_file;
 pub mod command_table;
 pub mod conversation;
@@ -63,6 +66,7 @@ pub fn command_handlers() -> Vec<CommandHandlerInfo> {
     all.extend(reload_dat_overlay::command_handlers());
     all.extend(playtest_character::command_handlers());
     all.extend(save_world::command_handlers());
+    all.extend(backup_world::command_handlers());
     all.extend(reset_property::command_handlers());
     all.extend(character_file::command_handlers());
     all.extend(treasure::command_handlers());

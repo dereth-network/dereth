@@ -5,7 +5,9 @@
 //! `empyrean-server --write-config [<path>] [--from <Config.js>] [--out <path>]`, or
 //! `empyrean-server --version` (the version, commit, build time, target and source), or
 //! `empyrean-server update --check|--apply [--config <empyrean.toml>] [--policy <off|patch|minor>]`
-//! (the updater, [`server_update`]), or `empyrean-server --release-facts` (the database schema
+//! (the updater, [`server_update`]), or
+//! `empyrean-server backup --list|--restore <backup> [--config <empyrean.toml>]` (the backups of
+//! players and accounts, [`backup_command`]), or `empyrean-server --release-facts` (the database schema
 //! and world-pack versions this build uses, as JSON, for the updater). The configuration is
 //! `empyrean.toml`, else the defaults (`empyrean_server::config_file`); ACE's `Config.js` is read only
 //! by `--write-config --from`, which converts it once. Ctrl-C, or `exit` on the console, shuts down
@@ -39,6 +41,9 @@ fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("update") {
         return server_update::command(std::env::args().skip(2));
     }
+    if std::env::args().nth(1).as_deref() == Some("backup") {
+        return backup_command::command(std::env::args().skip(2));
+    }
     // The interactive prompt's terminal is given back however `main` ends.
     let _console = ConsoleGuard;
     match program::Options::parse(std::env::args().skip(1)) {
@@ -68,4 +73,5 @@ pub mod program_web_client;
 pub mod server_build_info_dynamic;
 pub mod server_build_info_static;
 // @scaffold-mods end
+mod backup_command;
 mod server_update;

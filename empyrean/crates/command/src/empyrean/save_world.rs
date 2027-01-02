@@ -57,6 +57,18 @@ pub fn saving_message(players: usize, landblocks: usize) -> String {
 /// `save-world`: saves each player online, each loaded landblock's objects and the offline players
 /// with changes, then says `Saved.` once the database has written them.
 pub fn handle_save_world(w: &mut World, session: Option<SessionId>, _parameters: &[String]) {
+    save_all(w, session, |w, session| {
+        write_output_info(w, session, "Saved.", ChatMessageType::Broadcast);
+    });
+}
+
+/// Saves what `save-world` saves, saying so to `session`, and runs `then` once the database has
+/// written it all; says so instead when it could not.
+pub(super) fn save_all(
+    w: &mut World,
+    session: Option<SessionId>,
+    then: impl FnOnce(&mut World, Option<SessionId>) + Send + 'static,
+) {
     let players = player_manager::get_all_online(w);
     for player in &players {
         player_database::save_player_to_database(w, *player);
@@ -84,7 +96,7 @@ pub fn handle_save_world(w: &mut World, session: Option<SessionId>, _parameters:
                     ChatMessageType::Broadcast,
                 );
             } else {
-                write_output_info(w, session, "Saved.", ChatMessageType::Broadcast);
+                then(w, session);
             }
         })));
 }

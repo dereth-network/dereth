@@ -19,7 +19,7 @@ empyrean-common.workspace = true
 empyrean-entity.workspace = true
 thiserror.workspace = true
 log.workspace = true
-rusqlite = { workspace = true, features = ["collation", "backup"] }
+rusqlite = { workspace = true, features = ["collation", "backup", "hooks"] }
 sha2.workspace = true
 getrandom.workspace = true
 

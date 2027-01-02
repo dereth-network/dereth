@@ -13,3 +13,4 @@ pub(crate) mod shard_migrations;
 pub(crate) mod shard_queries;
 pub(crate) mod upgrade_fixtures;
 pub(crate) mod upgrades;
+pub(crate) mod world_backups;

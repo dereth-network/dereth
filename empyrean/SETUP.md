@@ -312,6 +312,7 @@ When the server runs in a terminal, it reads commands at the `empyrean>> ` promp
 - `save-world` saves every player and what the world keeps (houses, what is stored in them,
   everything a clean shutdown saves) now, and keeps the world running. It says `Saved.` once the
   database has written it all.
+- `backup-world` does what `save-world` does, then backs up the players and accounts (6.3).
 - `config-write [<path>] [-f]` writes the configuration in use as a commented `empyrean.toml`.
 - `import-character <file> <account> [<new name>]` brings a character exported from another
   Empyrean world (a `.empyrean-character` file, as Lyceum's Characters tab writes one) into an
@@ -721,7 +722,7 @@ There is no separate upgrade step.
   how much before it starts. If it fails (a full disk, no write permission), nothing is migrated
   and the server stops with the reason. Until it is whole its name ends in `.partial`, and one a
   crash cut short is removed before the next copy starts. Only the newest three backups of each file are
-  kept. Nothing is copied when there is nothing to migrate.
+  kept, and the daily ones (6.3) are not counted among them. Nothing is copied when there is nothing to migrate.
 - **Going back.** An older server refuses a database a newer release has upgraded, naming both
   schema versions and the newest backup it can read. To go back, run the newer release again, or stop the
   server and copy the backup over `shard.db` (or `auth.db`), deleting its `-wal` and `-shm` files.
@@ -751,13 +752,51 @@ can install releases by itself.
 Everything that changes as people play is in `shard.db` and `auth.db`. `world.pack` can be rebuilt
 from its inputs; keep the dump and your content files so you can.
 
-- **Server stopped:** copy `shard.db` and `auth.db`, with any `-wal` and `-shm` files beside them.
-- **Server running:** use SQLite's online backup, which is consistent while the server writes:
-  ```
-  sqlite3 shard.db ".backup 'shard-backup.db'"
-  sqlite3 auth.db  ".backup 'auth-backup.db'"
-  ```
-  Copying the files alone while the server runs can give an inconsistent copy.
+**The server backs both up once a day** while it runs, without holding up the world. The copies are
+beside the files, as `shard.db.backup-daily-<UTC timestamp>` and `auth.db.backup-daily-<UTC timestamp>`:
+
+```toml
+[database]
+daily_backup = true    # false turns it off
+backup_time = "4:00"   # by this computer's clock
+backups_kept = 7       # the oldest is removed once a new one is made
+```
+
+- A server that wasn't running at that time makes the day's backup a minute after it starts.
+- Each copy is checked before it gets its name. The log says how large it is and how much room all
+  of them take.
+- When the disk has too little room, the log says so and that day has no backup. 256 MiB more than
+  the copy needs must be free.
+- `backup-world` on the console makes one now. It counts as one of the seven.
+- They are on the same disk as the world. Copy them to another computer now and then.
+
+**To restore one,** stop the server, then:
+
+```
+empyrean-server backup --list
+empyrean-server backup --restore daily-20270101T120000Z
+```
+
+Characters and accounts go back to how they were then. The ones it replaces are kept as a backup too,
+named `before-restore-<UTC timestamp>`, which can be restored the same way. The newest three of those
+are kept. Use `--config` when `empyrean.toml` is in another folder. In the Dereth launcher, both are
+on the world's page, under Backups.
+
+**Your own copies.** With the server stopped, copy `shard.db` and `auth.db`, with any `-wal` and `-shm`
+files beside them. While it runs, copy a daily backup, or use SQLite's online backup:
+
+```
+sqlite3 shard.db ".backup 'shard-backup.db'"
+sqlite3 auth.db  ".backup 'auth-backup.db'"
+```
+
+**Reading `shard.db` with another program:**
+
+- While the server runs, what it saved last is in `shard.db-wal`. A copy of `shard.db` without that
+  file misses it. A backup has everything in one file.
+- Names are stored with a sort order of the server's own, which other programs don't know: they
+  stop with `no such collation sequence`. Add `COLLATE NOCASE` where you compare or sort names:
+  `SELECT id, name FROM character WHERE name = 'asheron' COLLATE NOCASE;`
 
 Take a backup before every upgrade of the server or the world pack.
 

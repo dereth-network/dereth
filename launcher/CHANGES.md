@@ -17,6 +17,7 @@ section, dated, and opens a new empty one in the same commit as the version.
 - Fixed New Dereth worlds not opening in Lyceum, and not publishing from it.
 - Fixed changed land not reaching returning players when a New Dereth world was published again.
 - Fixed game file downloads starting over, or giving up on a slow connection.
+- See when a world you host was last backed up, and restore a backup.
 
 ## 0.5.24 (2026-12-30)
 

@@ -22,6 +22,7 @@ mod components;
 mod discord;
 mod downloads;
 mod github;
+mod host_backups;
 mod host_config;
 mod host_months;
 mod host_publication;
@@ -1505,6 +1506,7 @@ fn main() {
             hosts::cancel_world_update,
             hosts::undo_world_update,
             hosts::move_world,
+            hosts::restore_host_backup,
             host_months::world_months,
             host_months::month_needs,
             host_months::create_month_host,

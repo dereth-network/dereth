@@ -341,6 +341,20 @@ shard_db_path = "./shard.db"
 # start; it may be the same file as shard_db_path.
 auth_db_path = "./auth.db"
 
+# default: true (Empyrean only)
+# Back both files up once a day while the server runs, beside them, as
+# shard.db.backup-daily-<UTC timestamp>. A day is made up for when the server was
+# not running at backup_time. Skipped when the disk has too little room.
+daily_backup = true
+
+# default: "4:00" (Empyrean only)
+# The time of day of that backup, by this computer's clock, from "0:00" to "23:59".
+backup_time = "4:00"
+
+# default: 7 (Empyrean only)
+# How many of those backups are kept, the newest.
+backups_kept = 7
+
 # ----------------------------------------------------------------------------------------------
 [offline]
 # Maintenance run before the world starts. The shard should not be in use by a running world.

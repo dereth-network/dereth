@@ -13,7 +13,7 @@ use empyrean_entity::enums::AccessLevel;
 pub const REPLACED: [&str; 1] = ["reportbug"];
 
 /// Commands only Empyrean has.
-pub const EMPYREAN_NAMES: [&str; 15] = [
+pub const EMPYREAN_NAMES: [&str; 16] = [
     "emphelp",
     "empcommands",
     "empversion",
@@ -24,6 +24,7 @@ pub const EMPYREAN_NAMES: [&str; 15] = [
     "reload-dat-overlay",
     "playtest-character",
     "save-world",
+    "backup-world",
     "import-character",
     "import-treasure",
     "roll-treasure",
@@ -372,6 +373,57 @@ fn save_world_saves_now_and_says_saved_once_the_database_has_answered() {
         save_world::saving_message(1, 1),
         "Saving 1 player and 1 landblock..."
     );
+}
+
+/// Divergence: V-daily-backup
+/// `backup-world` is an admin's, from the console too: it saves what `save-world` saves, asks for
+/// the backup only once that is written, and says how it went. Where nothing makes backups it says
+/// so.
+#[test]
+fn backup_world_saves_first_then_asks_for_the_backup_and_says_how_it_went() {
+    use empyrean_command::empyrean::backup_world::handle_backup_world;
+    use empyrean_world::world::{BackUp, BackedUp};
+    use std::sync::{Arc, Mutex};
+    let _table = super::command_manager::initialized_table();
+    let rows = command_manager::get_command_by_name("backup-world");
+    assert_eq!(rows.len(), 1, "registered once");
+    assert_eq!(rows[0].attribute.access, AccessLevel::Admin);
+    let mut ts = empyrean_testkit::TestServer::new();
+    command_manager::start_console_capture();
+    handle_backup_world(&mut ts.world, None, &[]);
+    assert_eq!(
+        command_manager::take_console_output(),
+        ["This server makes no backups."]
+    );
+
+    let asked: Arc<Mutex<Vec<BackedUp>>> = Arc::default();
+    let asks = Arc::clone(&asked);
+    ts.world.back_up = Some(BackUp(Box::new(move |told| {
+        asks.lock().unwrap().push(told)
+    })));
+    for said in [Ok("Backed up."), Err("No backup was made: no room.")] {
+        command_manager::start_console_capture();
+        handle_backup_world(&mut ts.world, None, &[]);
+        assert_eq!(
+            command_manager::take_console_output(),
+            ["Saving 0 players and 0 landblocks..."]
+        );
+        assert!(
+            asked.lock().unwrap().is_empty(),
+            "not before the save is written"
+        );
+        command_manager::start_console_capture();
+        ts.step();
+        assert_eq!(command_manager::take_console_output(), ["Backing up..."]);
+        let told = asked.lock().unwrap().pop().expect("asked for");
+        command_manager::start_console_capture();
+        told(
+            &mut ts.world,
+            said.map(str::to_owned).map_err(str::to_owned),
+        );
+        let (Ok(line) | Err(line)) = said;
+        assert_eq!(command_manager::take_console_output(), [line]);
+    }
 }
 
 /// Divergence: V-only-changed-settings-are-stored

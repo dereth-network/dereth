@@ -639,7 +639,7 @@
         websocket: { enabled: false, listen: "0.0.0.0:9443", tls_certificate: "", tls_private_key: "", behind_tls_proxy: false, allowed_origins: [], public_url: "" },
         federation: { enabled: false, slug: "" }, patching: { enabled: true, records_per_minute: 60000, bytes_per_second: 1048576 }, ...settings },
         version: c.installed?.version ?? "0.3.3", checkout: !!c.checkout, status: { phase: "stopped", players: null, started: null }, logs: [], prepared: false, service: false, update: {}, publication: null, folder: `C:\\Users\\you\\AppData\\Local\\Dereth\\launcher\\hosts\\${id}`, busy: null, message: null, federation_slug: null, listed: false,
-        plays: { database: "era", pack: "world.pack", dat_overlay: null, content_overlay: null, published: null, network_key: false, base: null, era_bases: [] }, unpublished_changes: null, game: "dereth" });
+        plays: { database: "era", pack: "world.pack", dat_overlay: null, content_overlay: null, published: null, network_key: false, base: null, era_bases: [] }, unpublished_changes: null, backups: [], game: "dereth" });
       return id;
     },
     // As the backend: the months of the newest release, some of them here, by the eras players name.
@@ -687,7 +687,7 @@
       const id = handlers.create_host({ settings });
       const h = hostBy(id);
       const c = components.find((x) => x.product === "yalain");
-      Object.assign(h, { game: "auberean", version: c.installed?.version ?? "0.1.0", checkout: !!c.checkout, plays: { database: "era", pack: "", published: null, base: { era: "eor", version: "v0.21.0" } },
+      Object.assign(h, { game: "auberean", backups: null, version: c.installed?.version ?? "0.1.0", checkout: !!c.checkout, plays: { database: "era", pack: "", published: null, base: { era: "eor", version: "v0.21.0" } },
         // It follows the world database's releases, and a newer one is out.
         world_release: { name: "World database", layer: null, release: "v0.21.0", notes: "", offered: "v0.22.0", offered_notes: "- The Deru Tree opens.", pending: null, undo: null,
           movable: null, movable_notes: "", moved_from: null, message: "World database v0.22.0 is out.", checked: null, releases_from: null } });
@@ -745,8 +745,23 @@
     },
     stop_host: ({ id }) => { const h = hostBy(id); h.status = { phase: "stopped", players: null, started: null }; h.logs.push("Saving characters...", "World saved and stopped."); },
     open_host_config: () => {},
+    // A week of them, and the demo's stand-ins for making one and restoring one.
+    demo_backups: ({ id }) => {
+      const at = new Date(); at.setHours(4, 0, 0, 0);
+      hostBy(id).backups = [0, 1, 2, 3, 4, 5, 6].map((d) => ({ id: `daily-${d}`, at: Math.floor(at / 1000) - d * 86400, bytes: 212e6 - d * 2e6, before_restore: false }));
+    },
+    restore_host_backup: ({ id }) => {
+      const h = hostBy(id);
+      const at = Math.floor(Date.now() / 1000);
+      h.backups.unshift({ id: `before-restore-${at}`, at, bytes: 212e6, before_restore: true });
+      h.message = "Restored the backup.";
+    },
     host_command: ({ id, line }) => {
       const h = hostBy(id);
+      if (line === "backup-world") {
+        const at = Math.floor(Date.now() / 1000);
+        setTimeout(() => h.backups.unshift({ id: `daily-${at}`, at, bytes: 212e6, before_restore: false }), 1500);
+      }
       if (h.status.phase !== "running") throw "Start the world first.";
       const said = line.startsWith("pop") ? ["Current world population: 2"] : line === "save-world" ? ["Saving 2 players and 41 landblocks...", "Saved."] : ["Done."];
       h.logs.push(`> ${line.replace(/^(accountcreate \S+) \S+/, "$1 ***")}`, ...said);

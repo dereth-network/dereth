@@ -5507,6 +5507,16 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::all::physics::dat_statics::real_content::a_creature_made_in_play_where_it_does_not_fit_is_not_created`",
     },
     Divergence {
+        id: "V-daily-backup",
+        kind: "dereth",
+        headline: "The server backs up its players and accounts once a day while it runs, and when \
+                   the console's new `backup-world` asks. `empyrean-server backup` lists the \
+                   backups and restores one. `daily_backup = false` turns the daily one off.",
+        tests: "`empyrean-server::all::boot::world_backup::*`, \
+                `empyrean-store::all::persistence::world_backups::*`, \
+                `empyrean-command::all::commands::empyrean_commands::backup_world_saves_first_then_asks_for_the_backup_and_says_how_it_went`",
+    },
+    Divergence {
         id: "V-drain-resistance-after-cap",
         kind: "retail",
         headline: "At the end of retail and on New Dereth a target's drain resistance counts after \

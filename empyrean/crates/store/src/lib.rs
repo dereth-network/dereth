@@ -28,6 +28,8 @@
 //!   (not ACE).
 //! * the rows of a shard that name a world's placements, read before a cutover →
 //!   [`saved_placements`] (not ACE).
+//! * the backups of players and accounts made while the server runs, and restoring one →
+//!   [`world_backups`] (not ACE).
 //!
 //! Schemas: `src/schema/shard_v001.sql` and `src/schema/auth_v001.sql` (ACE's `ShardBase.sql` and
 //! `AuthenticationBase.sql` for SQLite), each version 1 of its schema, as Empyrean 0.1.0 shipped
@@ -59,6 +61,7 @@ pub mod shard_database_with_caching;
 pub mod sqlite_auth;
 pub mod sqlite_shard;
 pub mod upgrade;
+pub mod world_backups;
 
 pub use authentication_database::AuthDatabase;
 pub use error::StoreError;

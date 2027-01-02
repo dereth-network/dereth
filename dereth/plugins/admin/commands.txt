@@ -144,6 +144,7 @@ cancel-shutdown	World	-	-	Stop the shutdown
 set-shutdown-interval	World	-	0-99999	The shutdown's delay, in seconds
 stop-now	World	confirm	-	Shut down at once
 save-world	World	-	-	Save everything and keep running
+backup-world	World	-	-	Back up the players and accounts
 event	World	-	[start, stop, disable, enable, clear, status] (name)	An event's state
 save-now	World	-	-	Save your session
 loadalllandblocks	World	confirm	-	Load every landblock; not for a live world

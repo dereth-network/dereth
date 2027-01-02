@@ -1,4 +1,5 @@
-//! Not ACE: the backups the server keeps of a data file before it upgrades or replaces it.
+//! Not ACE: the backups the server keeps of a data file before it upgrades or replaces it, and
+//! those of its players and accounts it makes once a day.
 //!
 //! A backup is a sibling of the file it copies, named
 //! `<file name>.backup-<label>-<UTC timestamp>` (`shard.db.backup-shard-v1-v2-20260928T141503Z`),
@@ -13,6 +14,11 @@
 //!
 //! Only the newest [`KEEP_BACKUPS`] backups of a file are kept: [`prune`] removes the older ones
 //! once a new backup has done its job, and with them what copies cut short left.
+//!
+//! The daily backups ([`DAILY`]), and those made before one is restored ([`BEFORE_RESTORE`]), are
+//! kept and counted on their own: [`list_of`], [`clear_partial_of`] and [`prune_of`] see the ones
+//! with the label they are given and nothing else, and [`list`], [`clear_partial`] and [`prune`]
+//! see none of them. Neither kind can push out the other.
 
 use std::path::{Path, PathBuf};
 
@@ -20,6 +26,12 @@ use crate::dotnet::datetime::DotNetDateTime;
 
 /// How many backups of one file are kept (the newest ones).
 pub const KEEP_BACKUPS: usize = 3;
+
+/// The label of a backup made once a day, or when asked for.
+pub const DAILY: &str = "daily";
+
+/// The label of a backup made before an earlier one is restored.
+pub const BEFORE_RESTORE: &str = "before-restore";
 
 /// What follows a file's name in its backups' names.
 const MARKER: &str = ".backup-";
@@ -29,6 +41,17 @@ const PARTIAL: &str = ".partial";
 
 /// What SQLite appends to a database's name for the journal of a transaction it hasn't finished.
 const JOURNAL: &str = "-journal";
+
+/// What SQLite appends to a database's name for the files it keeps beside it.
+const COMPANIONS: [&str; 3] = [JOURNAL, "-wal", "-shm"];
+
+/// `name` without what SQLite appended to it.
+fn without_companion(name: &str) -> &str {
+    COMPANIONS
+        .iter()
+        .find_map(|end| name.strip_suffix(end))
+        .unwrap_or(name)
+}
 
 /// `t` (UTC) as a compact timestamp: `YYYYMMDDTHHMMSSZ`.
 #[must_use]
@@ -90,11 +113,87 @@ pub fn partial(backup: &Path) -> PathBuf {
     with_suffix(backup, PARTIAL)
 }
 
-/// Removes the unfinished copy at `copy` and its journal.
+/// Removes the unfinished copy at `copy` and what SQLite keeps beside it.
 pub fn discard(copy: &Path) {
-    for file in [copy.to_path_buf(), with_suffix(copy, JOURNAL)] {
+    let _ = std::fs::remove_file(copy);
+    for file in companions(copy) {
         let _ = std::fs::remove_file(file);
     }
+}
+
+/// Which backups of a file are meant.
+#[derive(Clone, Copy)]
+enum Which<'a> {
+    /// Those made before the file was upgraded or replaced.
+    Before,
+    /// Those with this label.
+    Of(&'a str),
+}
+
+impl Which<'_> {
+    /// Whether `backup`, the name of a backup of `name`, is one of them.
+    fn takes(self, name: &str, backup: &str) -> bool {
+        let label = backup
+            .strip_prefix(name)
+            .and_then(|rest| rest.strip_prefix(MARKER))
+            .and_then(|rest| rest.rsplit_once('-'))
+            .map_or("", |(label, _)| label);
+        match self {
+            Self::Before => label != DAILY && label != BEFORE_RESTORE,
+            Self::Of(wanted) => label == wanted,
+        }
+    }
+}
+
+/// When the backup at `backup` of `file` was made (UTC, to the second), as its name says.
+#[must_use]
+pub fn made_at(file: &Path, backup: &Path) -> Option<DotNetDateTime> {
+    let (t, _) = age_key(&file_name(file), &file_name(backup))?;
+    crate::calendar::parse_utc(&format!(
+        "{}-{}-{}T{}:{}:{}Z",
+        &t[..4],
+        &t[4..6],
+        &t[6..8],
+        &t[9..11],
+        &t[11..13],
+        &t[13..15]
+    ))
+    .ok()
+}
+
+/// The backup of `file`, beside it, that `id` (a label and a timestamp) names.
+#[must_use]
+pub fn named(file: &Path, id: &str) -> PathBuf {
+    with_suffix(file, &format!("{MARKER}{id}"))
+}
+
+/// What the backup at `backup` of `file` is called without the file's name: its label and its
+/// timestamp, which the backups of several files made together share.
+#[must_use]
+pub fn id_of(file: &Path, backup: &Path) -> Option<String> {
+    let name = file_name(backup);
+    let id = name.strip_prefix(&file_name(file))?.strip_prefix(MARKER)?;
+    Some(id.to_owned())
+}
+
+/// The id ([`id_of`]) of a backup of all of `files` made together at `now` (UTC), which none of
+/// them has yet.
+#[must_use]
+pub fn new_id(files: &[PathBuf], label: &str, now: DotNetDateTime) -> String {
+    let base = format!("{label}-{}", utc_timestamp(now));
+    let taken = |id: &str| {
+        files.iter().any(|f| {
+            let backup = named(f, id);
+            backup.exists() || partial(&backup).exists()
+        })
+    };
+    let mut id = base.clone();
+    let mut n = 2;
+    while taken(&id) {
+        id = format!("{base}.{n}");
+        n += 1;
+    }
+    id
 }
 
 /// The sort key of a backup's name: its timestamp (and same-second counter), or `None` when the
@@ -139,13 +238,25 @@ fn files_beside(file: &Path, dir: Option<&Path>) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
-/// The backups of `file` in `dir` (the file's own folder when `None`), oldest first. A copy cut
-/// short is not one.
+/// The backups of `file` in `dir` (the file's own folder when `None`) made before it was upgraded
+/// or replaced, oldest first. A copy cut short is not one.
 #[must_use]
 pub fn list(file: &Path, dir: Option<&Path>) -> Vec<PathBuf> {
+    listed(file, dir, Which::Before)
+}
+
+/// The backups of `file` labelled `label` in `dir` (the file's own folder when `None`), oldest
+/// first. A copy cut short is not one.
+#[must_use]
+pub fn list_of(file: &Path, dir: Option<&Path>, label: &str) -> Vec<PathBuf> {
+    listed(file, dir, Which::Of(label))
+}
+
+fn listed(file: &Path, dir: Option<&Path>, which: Which) -> Vec<PathBuf> {
     let name = file_name(file);
     let mut found: Vec<((String, u32), PathBuf)> = files_beside(file, dir)
         .into_iter()
+        .filter(|(n, _)| which.takes(&name, n))
         .filter_map(|(n, path)| age_key(&name, &n).map(|k| (k, path)))
         .filter(|(_, path)| !with_suffix(path, JOURNAL).exists())
         .collect();
@@ -153,16 +264,21 @@ pub fn list(file: &Path, dir: Option<&Path>) -> Vec<PathBuf> {
     found.into_iter().map(|(_, p)| p).collect()
 }
 
-/// What copies cut short left of `file`'s backups in `dir`: the copies and their journals.
-fn cut_short(file: &Path, dir: Option<&Path>) -> Vec<PathBuf> {
+/// What copies cut short left of `file`'s backups in `dir`: the copies and what SQLite kept beside
+/// them.
+fn cut_short(file: &Path, dir: Option<&Path>, which: Which) -> Vec<PathBuf> {
     let name = file_name(file);
     let mut found: Vec<PathBuf> = files_beside(file, dir)
         .into_iter()
         .filter(|(n, path)| {
-            let copy = n.strip_suffix(JOURNAL).unwrap_or(n);
-            match copy.strip_suffix(PARTIAL) {
-                Some(backup) => age_key(&name, backup).is_some(),
-                None => {
+            let copy = without_companion(n);
+            if let Some(backup) = copy.strip_suffix(PARTIAL) {
+                return which.takes(&name, backup) && age_key(&name, backup).is_some();
+            }
+            // Only a journal marks a copy that has a backup's name as one never finished.
+            match n.strip_suffix(JOURNAL).unwrap_or(n) {
+                copy if !which.takes(&name, copy) => false,
+                copy => {
                     age_key(&name, copy).is_some()
                         && (copy != n || with_suffix(path, JOURNAL).exists())
                 }
@@ -170,7 +286,7 @@ fn cut_short(file: &Path, dir: Option<&Path>) -> Vec<PathBuf> {
         })
         .map(|(_, path)| path)
         .collect();
-    // Each copy comes before its journal.
+    // Each copy comes before what is beside it.
     found.sort();
     found
 }
@@ -182,29 +298,46 @@ pub fn newest(file: &Path, dir: Option<&Path>) -> Option<PathBuf> {
 }
 
 /// Removes the unfinished copies of `file` in `dir` (the file's own folder when `None`) that are
-/// named as such, with their journals. Returns the files removed; one that cannot be removed is
-/// logged and left.
+/// named as such, with what SQLite kept beside them: those begun before it was upgraded or
+/// replaced. Returns the files removed; one that cannot be removed is logged and left.
 pub fn clear_partial(file: &Path, dir: Option<&Path>) -> Vec<PathBuf> {
-    let named = |path: &PathBuf| {
-        let name = path.to_string_lossy();
-        name.strip_suffix(JOURNAL)
-            .unwrap_or(&name)
-            .ends_with(PARTIAL)
-    };
-    remove(cut_short(file, dir).into_iter().filter(named))
+    clear(file, dir, Which::Before)
 }
 
-/// Removes `files`; the ones that went.
+/// [`clear_partial`] for the copies labelled `label`.
+pub fn clear_partial_of(file: &Path, dir: Option<&Path>, label: &str) -> Vec<PathBuf> {
+    clear(file, dir, Which::Of(label))
+}
+
+fn clear(file: &Path, dir: Option<&Path>, which: Which) -> Vec<PathBuf> {
+    let named = |path: &PathBuf| without_companion(&path.to_string_lossy()).ends_with(PARTIAL);
+    remove(cut_short(file, dir, which).into_iter().filter(named))
+}
+
+/// The files SQLite keeps beside the database at `file`, whether or not they are there.
+#[must_use]
+pub fn companions(file: &Path) -> [PathBuf; 3] {
+    COMPANIONS.map(|end| with_suffix(file, end))
+}
+
+/// Removes `files`, each with what SQLite kept beside it; the ones that went.
 fn remove(files: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
     let mut removed = Vec::new();
     for old in files {
         // Without its journal, a copy that could not be removed would pass for a whole one.
-        let copy = old.to_str().and_then(|p| p.strip_suffix(JOURNAL));
-        if copy.is_some_and(|copy| Path::new(copy).exists()) {
+        let copy = old.to_str().map(|p| (p, without_companion(p)));
+        if copy.is_some_and(|(p, copy)| copy != p && Path::new(copy).exists()) {
             continue;
         }
         match std::fs::remove_file(&old) {
-            Ok(()) => removed.push(old),
+            Ok(()) => {
+                for file in companions(&old) {
+                    let _ = std::fs::remove_file(file);
+                }
+                removed.push(old);
+            }
+            // It went with the copy it was beside.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => log::warn!("Could not remove the old backup {}: {e}", old.display()),
         }
     }
@@ -212,15 +345,25 @@ fn remove(files: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
 }
 
 /// Removes all but the newest `keep` backups of `file` in `dir` (the file's own folder when
-/// `None`), and what copies cut short left, once there is a whole backup. Returns the files
-/// removed; one that cannot be removed is logged and left.
+/// `None`) of those made before it was upgraded or replaced, and what copies cut short left, once
+/// there is a whole backup. Returns the files removed; one that cannot be removed is logged and
+/// left.
 pub fn prune(file: &Path, dir: Option<&Path>, keep: usize) -> Vec<PathBuf> {
-    let all = list(file, dir);
+    prune_which(file, dir, Which::Before, keep)
+}
+
+/// [`prune`] for the backups labelled `label`.
+pub fn prune_of(file: &Path, dir: Option<&Path>, label: &str, keep: usize) -> Vec<PathBuf> {
+    prune_which(file, dir, Which::Of(label), keep)
+}
+
+fn prune_which(file: &Path, dir: Option<&Path>, which: Which, keep: usize) -> Vec<PathBuf> {
+    let all = listed(file, dir, which);
     let excess = all.len().saturating_sub(keep);
     let unfinished = if all.is_empty() {
         Vec::new()
     } else {
-        cut_short(file, dir)
+        cut_short(file, dir, which)
     };
     remove(all.into_iter().take(excess).chain(unfinished))
 }
