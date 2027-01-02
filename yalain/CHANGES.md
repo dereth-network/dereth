@@ -7,6 +7,8 @@ what they see, not how it was done.
 
 ## Unreleased
 
+- No changes of its own; built with the latest shared code.
+
 ## 0.10.8 (2026-12-30)
 
 - An update stopped by a full disk now says so, and how much room its backup needs.

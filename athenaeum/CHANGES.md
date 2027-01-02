@@ -8,6 +8,8 @@ see, not how it was done.
 
 ## Unreleased
 
+- Saving no longer overwrites a file that another program left unreadable.
+
 ## 0.1.15 (2026-12-07)
 - macOS: the editor window no longer starts gray on multi-display Macs, and wide-color displays show true colors.
 
