@@ -11,6 +11,7 @@
 //! the whole of it wrong: a file that isn't a plain dump, one cut short, one from an ACE too old, or
 //! the same table twice.
 
+pub mod moved;
 mod tables;
 mod value;
 

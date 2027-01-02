@@ -118,6 +118,13 @@ impl Build for Processes {
                 .arg(if *json { "--json" } else { "--patches" })
                 .arg(path);
         }
+        // The pack there is was built from the same inputs, by someone who saw what they leave out: a
+        // world moved from ACE can have a mod's tables.
+        command.args([
+            "--allow-skipped",
+            "--allow-unknown-tables",
+            "--allow-unknown-columns",
+        ]);
         command.arg("--out").arg(out);
         let status = program::status(command.current_dir(&self.current_dir).stdin(Stdio::null()))
             .map_err(|e| format!("{} could not be run: {e}", importer.display()))?;

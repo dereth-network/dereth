@@ -1101,14 +1101,14 @@ mod borrow;
 pub mod cutover;
 pub mod diff;
 pub mod digest;
-mod host;
+pub(crate) mod host;
 pub mod known;
 mod names;
 mod own;
 pub mod release;
 pub mod restores;
 mod series;
-mod stage;
+pub(crate) mod stage;
 pub mod standing;
 
 #[cfg(test)]

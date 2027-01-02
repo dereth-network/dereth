@@ -7,10 +7,12 @@
 //! {"step":"backing-up"}
 //! {"step":"building"}
 //! {"step":"checking"}
+//! {"step":"reading-characters","done":1048576,"total":94371840}
 //! ```
 //!
 //! `downloading` comes again as its bytes come in; `total` is `null` while it isn't known.
-//! `backing-up` and `checking` are only a world's with characters.
+//! `backing-up` and `checking` are only a world's with characters. The `reading-` steps are those of
+//! a move from ACE, and come again as their files are read.
 
 use std::sync::{Mutex, PoisonError};
 
@@ -71,16 +73,28 @@ impl Steps {
     pub(crate) fn download<'a>(&'a self, what: &'a str) -> Download<'a> {
         Download {
             steps: self,
-            what,
+            step: "downloading",
+            what: Some(what),
+            told: Mutex::default(),
+        }
+    }
+
+    /// The step `name` begins, and says how far it has got as a download does.
+    pub(crate) fn reading<'a>(&'a self, name: &'a str) -> Download<'a> {
+        Download {
+            steps: self,
+            step: name,
+            what: None,
             told: Mutex::default(),
         }
     }
 }
 
-/// One download, telling how far it has got.
+/// One download, or the reading of one file, telling how far it has got.
 pub(crate) struct Download<'a> {
     steps: &'a Steps,
-    what: &'a str,
+    step: &'a str,
+    what: Option<&'a str>,
     told: Mutex<Option<Told>>,
 }
 
@@ -108,9 +122,11 @@ impl Download<'_> {
             total,
             next: done + piece,
         });
-        self.steps.say(
-            &json!({ "step": "downloading", "what": self.what, "done": done, "total": total }),
-        );
+        let mut line = json!({ "step": self.step, "done": done, "total": total });
+        if let Some(what) = self.what {
+            line["what"] = json!(what);
+        }
+        self.steps.say(&line);
     }
 
     /// Every byte is in, and what they hold is checked and unpacked.

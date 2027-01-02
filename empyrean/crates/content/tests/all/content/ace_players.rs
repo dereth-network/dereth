@@ -14,6 +14,7 @@ use std::sync::Arc;
 use empyrean_common::account_defaults::AccountDefaults;
 use empyrean_common::clock::VirtualClock;
 use empyrean_common::dotnet::datetime::DotNetDateTime;
+use empyrean_content::import::players::moved::{Moved, RenamedCharacter, Setting, Totals};
 use empyrean_content::import::players::{
     self, tables, Count, Database, Kind, LeftOut, Mended, Players, PlayersError, Reader, Table, Why,
 };
@@ -686,4 +687,100 @@ fn rows_left_out_are_counted_past_the_hundred_that_are_named() {
     let (_f, found) = read("many", "", &format!("{rows};\n"));
     let out = found.left_out.values().next().unwrap();
     assert_eq!((out.rows, out.named.len()), (250, 100));
+}
+
+/// A house in the world, its hook with a sword on it, and a sword in a chest that is gone.
+fn housed(owner: u32) -> String {
+    format!(
+        "INSERT INTO `biota` VALUES ({owner},1,10,0),(2057000000,1909,53,0),(2057000001,10000,56,0),\
+         (2147483649,200,6,0),(2147483650,200,6,0),(2147483651,21,14,0);\n\
+         INSERT INTO `biota_properties_i_i_d` VALUES (2057000000,32,{owner}),({owner},26,10),\
+         (2147483649,2,2057000001),(2147483650,2,2147480000);\n\
+         INSERT INTO `biota_properties_d_i_d` VALUES (2057000000,42,7001),(2057000001,42,7001);\n\
+         INSERT INTO `biota_properties_string` VALUES ({owner},1,'Straße'),(2057000000,36,'Straße'),\
+         (2147483649,1,'Straße');\n"
+    )
+}
+
+#[test]
+fn what_moved_is_counted_and_the_younger_of_one_name_gets_another() {
+    let mut pending = character(14, "Strasse II", false);
+    pending = pending.replace(",0,0,0,0,0,NULL", ",1700000000,0,0,0,0,NULL");
+    let shard = [
+        character(10, "Strasse", false),
+        character(11, "Straße", false),
+        character(12, "Strasse", true),
+        pending,
+        housed(11),
+    ];
+    let (f, found) = read("moved", &account(1, "a", 0), &shard.concat());
+    let open = || Moved::open(&f.0.join("auth.db"), &f.0.join("shard.db")).unwrap();
+    let mut moved = open();
+    let totals = Totals {
+        accounts: 1,
+        characters: 3,
+        deleted_characters: 1,
+        items: 2,
+        houses: 1,
+        allegiances: 1,
+    };
+    assert_eq!(moved.totals().unwrap(), totals);
+    assert_eq!(moved.adrift().unwrap(), 1);
+    assert_eq!(moved.made_from().unwrap(), [(21, 1), (200, 2)].into());
+    assert!(moved.without_account().unwrap().is_empty());
+
+    // II is the name of one that can still come back.
+    let renamed = RenamedCharacter {
+        id: 11,
+        was: "Straße".to_owned(),
+        is: "Straße III".to_owned(),
+    };
+    assert_eq!(moved.rename(&found.same_names).unwrap(), [renamed]);
+    assert_eq!(f.shard().get_character(11).unwrap().name, "Straße III");
+    assert_eq!(f.shard().get_character(10).unwrap().name, "Strasse");
+    let names = f.sql(
+        "shard.db",
+        "SELECT object_Id, value FROM biota_properties_string",
+    );
+    let named = |id: i64, name: &str| vec![Stored::Integer(id), text(name)];
+    assert_eq!(
+        names,
+        [
+            named(11, "Straße III"),
+            named(2_057_000_000, "Straße III"),
+            named(2_147_483_649, "Straße"),
+        ]
+    );
+}
+
+#[test]
+fn characters_of_an_account_that_is_not_there_are_named() {
+    let (f, _) = read(
+        "no-account",
+        &account(2, "b", 0),
+        &character(10, "A", false),
+    );
+    let moved = Moved::open(&f.0.join("auth.db"), &f.0.join("shard.db")).unwrap();
+    assert_eq!(moved.without_account().unwrap(), [(10, "A".to_owned())]);
+}
+
+#[test]
+fn a_setting_taken_out_leaves_the_others() {
+    let rows = "INSERT INTO `config_properties_boolean` VALUES ('pk_server','\u{1}',NULL);\n\
+                INSERT INTO `config_properties_long` VALUES ('max_chars',5,NULL);\n\
+                INSERT INTO `config_properties_double` VALUES ('xp',2.5,NULL);\n\
+                INSERT INTO `config_properties_string` VALUES ('motd','Hi',NULL);\n";
+    let (f, _) = read("settings", "", rows);
+    let mut moved = Moved::open(&f.0.join("auth.db"), &f.0.join("shard.db")).unwrap();
+    let mut all = moved.settings().unwrap();
+    let expected = [
+        ("max_chars", Setting::Long(5)),
+        ("motd", Setting::Text("Hi".to_owned())),
+        ("pk_server", Setting::Bool(true)),
+        ("xp", Setting::Double(2.5)),
+    ];
+    assert_eq!(all, expected.map(|(k, v)| (k.to_owned(), v)).into());
+    let gone = all.split_off("pk_server");
+    moved.forget(&gone).unwrap();
+    assert_eq!(moved.settings().unwrap(), all);
 }

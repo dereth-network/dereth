@@ -55,6 +55,8 @@ pub struct SavedStatic {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InUse {
     pub saved: SavedStatic,
+    /// The house it is of, by the number its slumlord, hooks and storage share.
+    pub house: u32,
     /// The house's owner by name, or by guid when the shard has no such character any more.
     pub owner: String,
     /// How many things it holds.
@@ -297,7 +299,7 @@ pub fn of(conn: &Connection) -> Result<SavedPlacements, StoreError> {
     // 42 is the number a house shares with its slumlord, hooks and storage. An abandoned house stays
     // saved with no owner, and what was left in it, whose own owner may be out of date, is nobody's.
     let mut q = conn.prepare(
-        "SELECT b.id, b.weenie_Class_Id, b.weenie_Type, o.value, c.name, IFNULL(i.held, 0)
+        "SELECT b.id, b.weenie_Class_Id, b.weenie_Type, o.value, c.name, IFNULL(i.held, 0), n.value
          FROM biota b
          JOIN biota_properties_d_i_d n ON n.object_Id = b.id AND n.type = 42
          JOIN (SELECT n.value AS house, MAX(o.value) AS value
@@ -328,6 +330,7 @@ pub fn of(conn: &Connection) -> Result<SavedPlacements, StoreError> {
                         weenie_class_id: r.get(1)?,
                         weenie_type: r.get(2)?,
                     },
+                    house: r.get(6)?,
                     owner: name.unwrap_or_else(|| format!("0x{owner:08X}")),
                     holds: r.get(5)?,
                 })

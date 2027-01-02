@@ -76,7 +76,7 @@ use folder::{Hosted, Joining, Record, Setting, BACKUPS, CONFIG, MONTHS, README, 
 use months::{Month, Pair};
 
 mod files;
-mod folder;
+pub(crate) mod folder;
 mod months;
 #[cfg(test)]
 mod tests;

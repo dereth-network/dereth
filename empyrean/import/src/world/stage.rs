@@ -71,6 +71,17 @@ impl Destination {
     }
 }
 
+/// The folder `ready` takes the place of `out`, which isn't there or is empty, once it is on the disk.
+pub(crate) fn publish(ready: &Path, out: &Path) -> Result<(), String> {
+    sync(ready)?;
+    let why = |e: std::io::Error| format!("{}: {e}", out.display());
+    if out.try_exists().map_err(why)? {
+        // Only an empty one goes.
+        fs::remove_dir(out).map_err(why)?;
+    }
+    fs::rename(ready, out).map_err(why)
+}
+
 /// Sees to it that every file in `folder` is on the disk.
 fn sync(folder: &Path) -> Result<(), String> {
     let said = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());

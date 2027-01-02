@@ -22,6 +22,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - The retail client can play a world that starts from May 2014, your own artwork included.
 - Fixed dyes, emblems and society heraldry being used up without changing the item.
 - Players and accounts are backed up once a day.
+- Move an ACE server to Empyrean with its accounts, characters and world.
 
 ## 0.7.0 (2026-12-30)
 

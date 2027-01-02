@@ -887,98 +887,98 @@ hand as in 6.2.
 
 ## 7. Migrating from ACE
 
-### 7.1 Configuration: convert `Config.js` once
+`empyrean-import ace` moves an ACE server to Empyrean: its accounts with their passwords, its
+characters, items, houses and allegiances, its world with your changes, and its settings. It reads
+dumps of ACE's three databases and makes a new folder to start the server from. ACE and its databases
+stay as they are, so you can go back to ACE, or try the move as often as you like.
 
-Empyrean does not read `Config.js`. Convert it once:
+### 7.1 Dump ACE's databases
+
+Stop ACE first (`shutdown` in its console), so that everything its players did is saved. Then, with
+the `mysqldump` of your MySQL or the `mariadb-dump` of your MariaDB:
+
+```
+mysqldump -u root -p --single-transaction --result-file=ace_auth.sql ace_auth
+mysqldump -u root -p --single-transaction --result-file=ace_shard.sql ace_shard
+mysqldump -u root -p --single-transaction --result-file=ace_world.sql ace_world
+```
+
+Use `--result-file`, not `>`: PowerShell's `>` damages the file. The dumps hold your players'
+password hashes and addresses, so keep them to yourself.
+
+If the databases are from an old ACE, start the newest ACE on them once, with
+`AutoApplyDatabaseUpdates` on, before you dump them.
+
+### 7.2 Look first
+
+```
+empyrean-import ace --auth ace_auth.sql --shard ace_shard.sql --world ace_world.sql --config Config.js --check --report report.txt
+```
+
+This makes nothing. It says:
+
+- how many accounts, characters, items, houses and allegiances would move;
+- which ACE-World release the world is, and how many changes you made to it (the report file lists
+  each). It compares with the release as it was published, and downloads that when it isn't here;
+  `--offline` leaves the count out;
+- the settings you changed. The others follow Empyrean's defaults, and the report names those whose
+  default is another here;
+- what stays behind: mods, and tables and columns that aren't ACE's;
+- **what needs your yes**: whatever somebody would lose, and each name that has to change. Empyrean
+  takes some names for the same that MySQL holds apart, such as `Strasse` and `Straße`. The older
+  character keeps the name and the younger one gets `II` after it; the younger account logs in with
+  `-2` after its name.
+
+Without `--config` the settings in `Config.js`, such as the world's name and port, don't move, and
+mods aren't looked for.
+
+### 7.3 Move
+
+The same command with `--out` and a new folder in place of `--check`:
+
+```
+empyrean-import ace --auth ace_auth.sql --shard ace_shard.sql --world ace_world.sql --config Config.js --out my-server
+```
+
+When something needs your yes, it stops and makes nothing. Add `--yes` to go on. The folder then has:
+
+| File | What |
+|---|---|
+| `empyrean.toml` | the settings of `Config.js` |
+| `world.pack` | your world |
+| `auth.db`, `shard.db` | the accounts and the characters |
+| `world.sql` | the world's dump, which in-game content editing and later releases build on |
+| `moved-from-ace.txt` | the report, with every name that changed |
+
+Check `dat_files_directory` in `empyrean.toml`, then start the server:
+
+```
+empyrean-server --config my-server/empyrean.toml
+```
+
+`--name`, `--listen <address>[:<port>]` and `--dats <folder>` set the world's name, where it listens
+and the data files' folder in place of what `Config.js` says. `--json` and `--progress` are for a
+program that runs the command.
+
+Tell the players whose names changed. And leave ACE off: what is done there after the dumps doesn't
+come along, and a second move makes another folder.
+
+Empyrean has no settings for mods, threading, the MySQL connections or ACE's own updates. The top of
+the new `empyrean.toml` lists those your `Config.js` had. To convert only a `Config.js`, without
+moving a server:
 
 ```
 empyrean-server --write-config --from Config.js --out empyrean.toml
 ```
 
-The converter writes a fully commented `empyrean.toml` with every setting your `Config.js` held.
-
-**What carries over:** the world name, `DatFilesDirectory`, the network settings, account settings,
-preloaded landblocks, the offline maintenance switches, DAT patching, shutdown interval and cache
-times.
-
-**What is dropped** (each is logged, and listed at the top of the new file): the MySQL
-connections (`MySql.Authentication`, `MySql.Shard`, `MySql.World`), `Server.Threading`,
-`Server.ModsDirectory` (mods are not ported), `Server.WorldDatabasePrecaching`, and the offline
-update switches (`AutoUpdateWorldDatabase`, `AutoServerUpdateCheck`,
-`AutoApplyWorldCustomizations`, `WorldCustomizationAddedPaths`,
-`RecurseWorldCustomizationPaths`, `AutoApplyDatabaseUpdates`).
-
-Then check the result:
-
-- **Paths:** they are copied as written, but a relative path is now relative to `empyrean.toml`'s
-  folder, not to ACE's working directory.
-- **World name:** if your ACE server never set `WorldName`, it was `ACEmulator`; the retail client
-  names its saved window layouts after the world, so set `world_name = "ACEmulator"` to keep
-  players' layouts.
-- **New keys:** add `world_pack_path` (section 2) and, if you want them elsewhere,
-  `[database] shard_db_path` and `auth_db_path`.
-
-### 7.2 World data and customisations
-
-ACE's world database (`ace_world` in MySQL) is replaced by `world.pack`, built from the same
-ACE-World release as in section 2. ACE's customisation SQL (the `Customizations` folders
-`AutoApplyWorldCustomizations` applied, or content you exported with `export-sql` /
-`export-json`) goes in with `--patches` and `--json`:
+Content you kept as SQL or JSON files outside ACE's database, and want in a world built from a
+release instead, goes in with `--patches` and `--json` (section 2). In-game content editing
+(`@import-sql`, `@createinst`, `@nudge` and the rest) works in a moved server as it did in ACE: the
+edits go to `overlay.sqlite` beside the pack. To bake them into a new pack:
 
 ```
-empyrean-import --sql ACE-World-Database-v0.9.<n>.sql --patches Customizations --json my-json --out world.pack
+empyrean-import --sql my-server/world.sql --overlay my-server/overlay.sqlite --out new-world.pack
 ```
-
-A folder means every `.sql` (or `.json`) file beneath it, in sorted path order, applied as ACE's
-MySQL would run it. If you relied on a particular order across several folders, give them as
-separate `--patches` in that order.
-
-In-game content editing (`@import-sql`, `@createinst`, `@nudge` and the rest) works against a
-content overlay: an SQLite file beside the pack that the world database reads first, while
-`world.pack` itself never changes. Turn it on by naming the overlay and the inputs the pack was
-built from:
-
-```toml
-[server]
-world_overlay_path = "./overlay.sqlite"
-world_base_sql = "./ACE-World-Database-v0.9.<n>.sql"
-world_base_patches = ["./Customizations", "json:./my-json"]   # the pack's --patches, then --json as "json:<path>"
-```
-
-To bake the overlay into a new pack (never over the one the server is running on), then start the
-server on it with a new, empty overlay:
-
-```
-empyrean-import --sql ACE-World-Database-v0.9.<n>.sql --patches Customizations --json my-json --overlay overlay.sqlite --out new-world.pack
-```
-
-### 7.3 Existing characters and accounts (an ACE MySQL shard)
-
-**Not supported yet.** There is no tool that imports an ACE shard: neither `empyrean-server` nor
-`empyrean-import` reads ACE's `ace_shard` or `ace_auth` databases or their SQL dumps (the importer
-reads world-database tables only). An Empyrean server starts with an empty shard.
-
-What exists that such a migration would build on:
-
-- The SQLite shard and account schemas use ACE's own table and column names, deliberately, so
-  that an ACE shard can be brought across.
-- Account passwords are stored as ACE stores them (bcrypt, and ACE's older salted SHA-512, which
-  is upgraded on the next login), so moved accounts would keep their passwords.
-- Any shard brought in gets the same automatic migrations on first open as any other.
-
-What an operator would need, and what a future tool has to provide: an export of each MySQL table
-of `ace_shard` and `ace_auth`, loaded into the SQLite files with the value conversions MySQL and
-SQLite differ on (dates and times, unsigned 64-bit columns, IP addresses). Until there is a
-supported tool, do not hand-load a production shard; start fresh, or keep the ACE server for the
-existing characters.
-
-**Server properties** (the values set with `/modifybool`, `/modifylong`, `/modifydouble` and
-`/modifystring`) are stored in the shard, so they would only come across with the shard. On a fresh
-Empyrean shard, set them again; `/showprops` lists them. Unlike ACE, the shard stores only the
-properties you changed: every other one follows the server's own default, and `/resetproperty
-<name>` puts a changed one back to its default. The first start of a shard that stored every
-default (as ACE does, and Empyrean did before) deletes the stored defaults and lists, in the log,
-the stored values that differ, each with its `resetproperty` line.
 
 ### 7.4 What behaves differently from ACE
 
@@ -994,6 +994,9 @@ What an ACE shard notices when it moves over:
   read and `content_folder` is no longer forced to `/ace/Content`: set it and the paths as on any
   install.
 - **Paths** resolve against the folder `empyrean.toml` is in, not the working directory (3.3).
+- **Server properties.** The shard stores only the properties you changed (`/modifybool` and the
+  rest); every other one follows the server's own default, and `/resetproperty <name>` puts a changed
+  one back to it. `/showprops` lists them all.
 - **Stored text.** The first time the server opens a shard it points the DAT-warning messages
   (`dat_older_warning_msg`, `dat_newer_warning_msg`) at https://dereth.network and rewords two
   property descriptions, but only where the shard still holds ACE's own text.
@@ -1018,7 +1021,7 @@ where every path resolved.
 | --- | --- |
 | `DatManager initialization failed: <folder>: ...` | The dat files could not be opened in `<folder>`. Set `dat_files_directory` to the folder that holds all four (`client_portal.dat`, `client_cell_1.dat`, `client_highres.dat`, `client_local_English.dat`). An empty value means beside `empyrean.toml`, then beside the server. |
 | `No usable world database at <path>` | There is no `world.pack` there, or it is damaged or from an incompatible build. Build it with `empyrean-import fetch --pack` (section 2), put it beside `empyrean.toml` or the server, or set `world_pack_path`. |
-| `<path> is ACE's Config.js, which Empyrean does not read` | A `Config.js` was found and no `empyrean.toml`. Convert it (section 7.1). |
+| `<path> is ACE's Config.js, which Empyrean does not read` | A `Config.js` was found and no `empyrean.toml`. Convert it (section 7.3). |
 | `Configuration file <path> does not exist.` | `--config` names a missing file. |
 | `empyrean-import fetch: ... could not reach ...` | No connection to GitHub (or a proxy in `HTTPS_PROXY` that does not answer). Try again, or download the release by hand (section 2.1). |
 | `empyrean-import fetch: ... does not match ...` | The download's SHA-256 is not the expected one; nothing was cached. Try again; if it persists, the release asset changed, so report it. |

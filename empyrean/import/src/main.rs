@@ -34,6 +34,7 @@
 //! empyrean-import spawns [--world <world>] [--sql <dump.sql>] [--out <spawns.tsv>]
 //! empyrean-import schema [--out <schema.json>]
 //! empyrean-import looks
+//! empyrean-import ace --auth <dump.sql> --shard <dump.sql> --world <dump.sql> [--config <Config.js>] --check | --out <new folder>
 //! empyrean-import ac1999 --revision <sha> [--source <repository|bundle>] [--target launch|classic-1999-10-09|source]
 //!             --allow-incomplete --out <new-directory>
 //! empyrean-import ac1999 package --bundle <bundle> --out <new-directory>
@@ -116,6 +117,8 @@
 //! as Lifestoned and GDLE JSON, and the quests it adds or changes as GDLE's `quests.json`, merged
 //! into a server's own when one is named, less the quests it takes away: see [`gdle`].
 //!
+//! `ace` moves an ACE server to Empyrean: its accounts, characters, world and settings. See [`ace`].
+//!
 //! `ac1999` prepares a revision-pinned, incomplete Launch-era world base and pack. It preserves
 //! unsupported content in a change ledger and the committed source snapshot: see [`ac1999`].
 //!
@@ -125,6 +128,7 @@
 //! 1 that some entry is stale or absent, 2 an error.
 
 mod ac1999;
+mod ace;
 mod dat_overlay;
 mod fetch;
 mod fetch_repo;
@@ -167,6 +171,8 @@ fn usage() -> ExitCode {
          \x20                  [--report <diff.json>]\n\
          \x20      empyrean-import --corrections <world.pack> [--report <corrections.json>]\n\
          \x20      empyrean-import --version\n\
+         \x20      empyrean-import ace --auth <dump.sql> --shard <dump.sql> --world <dump.sql> [--config <Config.js>] --check | --out <new folder>\n\
+         \x20                  (an ACE server moved to Empyrean: SETUP.md, section 7)\n\
          \x20      empyrean-import ac1999 --revision <sha> [--source <repository|bundle>] [--target launch|classic-1999-10-09|source]\n\
          \x20                  --allow-incomplete --out <new-directory>\n\
          \x20      empyrean-import ac1999 package --bundle <bundle> --out <new-directory>\n\
@@ -246,6 +252,9 @@ fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if argv.first().is_some_and(|a| a == "ac1999") {
         return ac1999::run(&argv[1..]);
+    }
+    if argv.first().is_some_and(|a| a == "ace") {
+        return ace::run(&argv[1..]);
     }
     if argv.first().is_some_and(|a| a == "--version") {
         print!(

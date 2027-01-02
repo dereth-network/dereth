@@ -1,3 +1,4 @@
+mod ace_move;
 pub(crate) mod content_clock;
 mod dump_reader;
 mod gdle_export;

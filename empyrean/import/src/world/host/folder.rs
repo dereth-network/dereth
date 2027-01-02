@@ -331,7 +331,7 @@ fn two_ports(port: u16) -> bool {
 ///
 /// # Errors
 /// Anything else.
-pub(super) fn listen(text: &str) -> Result<SocketAddr, String> {
+pub(crate) fn listen(text: &str) -> Result<SocketAddr, String> {
     let (_, port) = LISTEN;
     text.parse()
         .or_else(|_| text.parse().map(|ip: IpAddr| SocketAddr::new(ip, port)))
@@ -340,6 +340,12 @@ pub(super) fn listen(text: &str) -> Result<SocketAddr, String> {
         .ok_or_else(|| {
             format!("--listen wants an address such as 0.0.0.0 or 0.0.0.0:{port}, not {text:?}")
         })
+}
+
+/// Where a server on `port` has its status page, for this computer alone: beside the game's own two
+/// ports, so that two worlds on one computer differ in both.
+pub(crate) fn status_address(port: u16) -> String {
+    format!("127.0.0.1:{}", port.checked_add(100).unwrap_or(port - 100))
 }
 
 /// What a month sets in the server's configuration.
@@ -444,8 +450,6 @@ pub(super) fn configure(was: Option<&Hosted>, to: &Setting<'_>) -> Result<String
         .or_else(|| was.is_none().then(|| SocketAddr::from(LISTEN)));
     if let Some(at) = listen {
         let port = at.port();
-        // Beside the game's own two ports, so that two worlds on one computer differ in both.
-        let status = port.checked_add(100).unwrap_or(port - 100);
         set(
             &mut doc,
             &["server", "network", "host"],
@@ -456,7 +460,7 @@ pub(super) fn configure(was: Option<&Hosted>, to: &Setting<'_>) -> Result<String
             &["server", "network", "port"],
             value(i64::from(port)),
         );
-        let status = value(format!("127.0.0.1:{status}"));
+        let status = value(status_address(port));
         set(&mut doc, &["server", "status_address"], status);
     }
     let folder = format!("{MONTHS}/{}", to.folder);
