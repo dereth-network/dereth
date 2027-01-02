@@ -190,7 +190,7 @@ impl Play {
             .id_salt("play")
             .auto_shrink(false)
             .show(&mut ui, |ui| {
-                ui.set_max_width(620.0);
+                ui.set_max_width(ui.available_width().min(620.0));
                 ui.spacing_mut().item_spacing.y = 5.0;
                 ui.add_space(8.0);
                 head(ui, now, glance);

@@ -420,6 +420,16 @@ fn it_is_stopped_at_any_time_and_the_game_opened_again_when_it_was_closed() {
 }
 
 #[test]
+fn a_small_window_has_all_of_the_page() {
+    let s = Scratch::new();
+    let (mut w, _stage) = start(&s);
+    w.resize([1100, 900], 1.0);
+    play(&mut w);
+    let (stop, beside) = (w.all("Stop")[0], w.all("Find Content")[0]);
+    assert!(stop.max.x < beside.min.x, "{stop:?} {beside:?}");
+}
+
+#[test]
 fn a_game_that_broke_off_is_waited_for_before_it_is_opened_again() {
     let s = Scratch::new();
     let (mut w, stage) = start(&s);

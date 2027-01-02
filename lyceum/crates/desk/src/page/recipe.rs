@@ -672,7 +672,7 @@ impl Adds {
         if let Some(with) = with.filter(|_| self.with.is_empty()) {
             number_of(now.view().item_name(with)).clone_into(&mut self.with);
         }
-        ui.set_max_width(560.0);
+        ui.set_max_width(ui.available_width().min(560.0));
         let both = self.both(ui, now, crafts);
         let to = (crafts.recipe, crafts.works.makes.as_str(), "Makes");
         let makes = self.named(ui, now, to, |a| &mut a.makes);

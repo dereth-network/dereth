@@ -32,6 +32,8 @@ impl Product for Playtest {
     const ICON_PNG: &'static [u8] = Lyceum::ICON_PNG;
     const APP_ID: &'static str = "network.dereth.lyceum-game";
     const RESIZABLE: bool = true;
+    /// As the player's own client is on a Mac.
+    const SIZE_IN_POINTS: bool = cfg!(target_os = "macos");
 }
 
 type Game = dereth_client_shell::app::App<Desktop<Playtest>>;

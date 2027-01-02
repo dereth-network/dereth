@@ -82,7 +82,7 @@ impl Maker {
             .id_salt("make")
             .auto_shrink(false)
             .show(&mut ui, |ui| {
-                ui.set_max_width(560.0);
+                ui.set_max_width(ui.available_width().min(560.0));
                 ui.spacing_mut().item_spacing.y = 5.0;
                 ui.add_space(8.0);
                 self.form(ui, now);
