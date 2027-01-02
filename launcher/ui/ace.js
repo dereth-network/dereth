@@ -80,11 +80,15 @@ const aceCount = (n, one, many) => `${Number(n).toLocaleString()} ${n === 1 ? on
 // The command's sentences have no full stop.
 const aceSentence = (s) => { const said = String(s ?? "").trim(); return said && !/[.!?]$/.test(said) ? `${said}.` : said; };
 
+// The command's sentences name its guide; here that name opens it.
+const ACE_GUIDE = "https://github.com/dereth-network/dereth/blob/main/empyrean/SETUP.md#71-dump-aces-databases";
+const aceLine = (line) => esc(line).replace("SETUP.md", `<a href="#" data-url="${ACE_GUIDE}" title="${ACE_GUIDE}">SETUP.md</a>`);
+
 // Lines under each other, the first few of a long list and a button for the others.
 function aceList(a, key, lines) {
   const all = a.shown[key] || lines.length <= ACE_LINES;
   const shown = all ? lines : lines.slice(0, ACE_LINES);
-  return `<ul>${shown.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>${all ? "" : aceShow(key, `Show All ${lines.length.toLocaleString()}`)}`;
+  return `<ul>${shown.map((l) => `<li>${aceLine(l)}</li>`).join("")}</ul>${all ? "" : aceShow(key, `Show All ${lines.length.toLocaleString()}`)}`;
 }
 const aceShow = (key, label) => `<button class="btn mini-btn" data-ace="show" data-key="${key}">${label}</button>`;
 

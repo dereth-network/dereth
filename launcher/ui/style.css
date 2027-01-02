@@ -630,6 +630,7 @@ table.worlds tr.detail td { white-space: normal; padding-top: 0; }
 .ace-report .lab { padding-top: 4px; font: 600 12px var(--display); letter-spacing: 0.14em; color: var(--gold-bright); }
 .ace-report .lab.warn { color: var(--high); }
 .ace-report ul { margin: 0 0 4px; padding-left: 18px; }
+.ace-report ul a { color: var(--gold-bright); }
 .ace-report .check { margin-top: 8px; }
 .ace-nums { display: flex; flex-wrap: wrap; gap: 10px; }
 .ace-nums div { flex: 1; padding: 8px 10px; border: 1px solid var(--line); background: var(--well); text-align: center; }

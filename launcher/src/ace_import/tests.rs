@@ -309,3 +309,33 @@ fn one_check_runs_at_a_time() {
     assert_eq!(view(&shared).checking, None);
     Checking::begin(&shared).unwrap();
 }
+
+/// Behaviour: none (the page's own link).
+#[test]
+fn the_guide_the_page_opens_has_the_section_it_names() {
+    let page = include_str!("../../ui/ace.js");
+    let guide = include_str!("../../../empyrean/SETUP.md");
+    let section = page
+        .split_once("/blob/main/empyrean/SETUP.md#")
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .map(|(section, _)| section)
+        .expect("the page links the guide");
+    let anchor = |title: &str| -> String {
+        title
+            .to_lowercase()
+            .chars()
+            .filter_map(|c| match c {
+                ' ' => Some('-'),
+                c if c.is_alphanumeric() || c == '-' => Some(c),
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(
+        guide
+            .lines()
+            .filter(|l| l.starts_with('#'))
+            .any(|l| anchor(l.trim_start_matches('#').trim_start()) == section),
+        "SETUP.md has no section {section}"
+    );
+}
