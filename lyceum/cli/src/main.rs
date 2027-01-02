@@ -3,9 +3,10 @@
 //! files apart into an overlay, and packs pictures into Dereth's client layer.
 //!
 //! **Depends on** the Foundry (`lyceum-foundry`), whose every command this is but those of a
-//! world's months, the annals (`lyceum-annals`) those are of, `lyceum-play` (a month played), and
-//! `dereth-dat` (the data files a world is built over). **Used by** creators and the build, from a
-//! terminal, as `lyceum`.
+//! world's months, the annals (`lyceum-annals`) those are of, `lyceum-play` (a month played),
+//! `dereth-dat` (the data files a world is built over), and `dereth-pack` (a world release's
+//! packs, told apart from a world of months). **Used by** creators and the build, from a terminal,
+//! as `lyceum`.
 //!
 //! **Must never** write a player's data files: a build writes an overlay folder and SQL files, a
 //! bake writes copies, and the originals are only read.
@@ -584,6 +585,9 @@ fn build(args: &Args) -> ExitCode {
     let ([world], Some(dats)) = (args.words.as_slice(), args.path("dats")) else {
         return usage("build takes a world file and --dats");
     };
+    if let Err(why) = of_packs("build", Path::new(world)) {
+        return refused(&why);
+    }
     let ac2 = match args
         .path("ac2-dats")
         .map(|d| lyceum_foundry::ac2_kit::open(&d))
@@ -689,6 +693,30 @@ fn revise_after(
     Ok(())
 }
 
+/// An overlay folder that isn't there, which would otherwise read as one that changes nothing.
+fn no_folder(dir: &Path) -> ExitCode {
+    refused(&format!("{} isn't a folder", dir.display()))
+}
+
+fn refused(why: &str) -> ExitCode {
+    eprintln!("lyceum: {why}");
+    ExitCode::from(2)
+}
+
+/// # Errors
+/// The world starts from a month, which `command` doesn't read.
+fn of_packs(command: &str, world: &Path) -> Result<(), String> {
+    let text = std::fs::read_to_string(world).unwrap_or_default();
+    if dereth_pack::begun::from_of(&text).is_none() {
+        return Ok(());
+    }
+    Err(format!(
+        "{}: `lyceum {command}` is for a world made of packs, and this one starts from a month. \
+         `lyceum month` and `lyceum change` are for it",
+        world.display()
+    ))
+}
+
 fn run_validate(args: &Args) -> ExitCode {
     if let Err(why) = args.known(&["dats", "overlay", "sql", "world", "schema"]) {
         return usage(&why);
@@ -696,6 +724,9 @@ fn run_validate(args: &Args) -> ExitCode {
     let Some(dir) = args.path("dats") else {
         return usage("validate takes --dats");
     };
+    if let Some(o) = args.path("overlay").filter(|o| !o.is_dir()) {
+        return no_folder(&o);
+    }
     let read = |p: &Path| std::fs::read_to_string(p).map_err(|e| lyceum_foundry::Error::io(p, e));
     let set = match dats::DatSet::open(&dir) {
         Ok(s) => s,
@@ -1137,6 +1168,9 @@ fn run_bake(args: &Args) -> ExitCode {
     else {
         return usage("bake takes --overlay, --dats and --to");
     };
+    if !overlay.is_dir() {
+        return no_folder(&overlay);
+    }
     match bake::bake(&overlay, &dats, &to, args.switch("touched-only")) {
         Ok(b) => {
             println!("world {}", b.world_key);
@@ -1903,6 +1937,9 @@ fn main() -> ExitCode {
             {
                 return usage("upgrade takes a world file and optional --check");
             }
+            if let Err(why) = of_packs("upgrade", Path::new(&args.words[0])) {
+                return refused(&why);
+            }
             let check = args.switch("check");
             match lyceum_foundry::format::upgrade(Path::new(&args.words[0]), check) {
                 Ok(paths) => {
@@ -1923,6 +1960,9 @@ fn main() -> ExitCode {
             };
             if args.known(&[]).is_err() || args.words.len() != 1 || !args.switches.is_empty() {
                 return usage("facts takes a world file");
+            }
+            if let Err(why) = of_packs("facts", Path::new(&args.words[0])) {
+                return refused(&why);
             }
             match facts::facts(Path::new(&args.words[0])) {
                 Ok(f) => {

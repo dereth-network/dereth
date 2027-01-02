@@ -607,3 +607,61 @@ fn new_with_the_sample_says_in_one_line_why_it_cant_be_copied() {
     assert_eq!(said.lines().count(), 1);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// Without this the commands answer with a list of the fields a world of packs has.
+#[test]
+fn a_command_for_a_world_of_packs_says_so_of_one_that_starts_from_a_month() {
+    let dir = std::env::temp_dir().join(format!("lyceum-cli-packs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("world.toml");
+    std::fs::write(
+        &file,
+        "key = \"mine\"\ntitle = \"Mine\"\n[from]\nkey = \"dereth\"\nmonth = \"2014-05\"\n",
+    )
+    .unwrap();
+    let world = file.to_str().unwrap();
+    for args in [
+        &["build", world, "--dats", "missing"][..],
+        &["facts", world],
+        &["upgrade", world, "--check"],
+    ] {
+        let out = lyceum(args);
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{said}");
+        assert!(said.contains("starts from a month"), "{args:?}: {said}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A mistyped folder would otherwise be checked as an overlay that changes nothing.
+#[test]
+fn an_overlay_folder_that_isnt_there_is_refused() {
+    let said = |args: &[&str]| {
+        let out = lyceum(args);
+        assert_eq!(out.status.code(), Some(2));
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let bake = [
+        "bake",
+        "--overlay",
+        "missing-overlay",
+        "--dats",
+        "missing",
+        "--to",
+        "missing-out",
+    ];
+    for args in [
+        &[
+            "validate",
+            "--overlay",
+            "missing-overlay",
+            "--dats",
+            "missing",
+        ][..],
+        &bake,
+    ] {
+        let said = said(args);
+        assert!(said.contains("missing-overlay isn't a folder"), "{said}");
+    }
+    assert!(!Path::new("missing-out").exists());
+}

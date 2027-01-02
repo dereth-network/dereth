@@ -22,6 +22,8 @@ lyceum-play.workspace = true
 serde_json.workspace = true
 # The data files a world is built over.
 dereth-dat.workspace = true
+# Whether a world starts from a month.
+dereth-pack.workspace = true
 
 [lints]
 workspace = true

@@ -4804,6 +4804,7 @@ name = "lyceum-cli"
 version = "0.3.10"
 dependencies = [
  "dereth-dat",
+ "dereth-pack",
  "lyceum-annals",
  "lyceum-foundry",
  "lyceum-play",
