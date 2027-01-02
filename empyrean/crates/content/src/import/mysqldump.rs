@@ -277,6 +277,8 @@ pub struct Scanned {
     /// `ALTER`, `CREATE VIEW`, …). Statements that carry no data (`SET`, `USE`, `DROP`,
     /// `LOCK TABLES`, `CREATE DATABASE`, `ALTER TABLE … DISABLE KEYS`, …) are not counted here.
     pub skipped: BTreeMap<String, Skipped>,
+    /// The tables of emotes' actions that are as ACE made them before October 2021.
+    pub old_emotes: Vec<String>,
 }
 
 impl Scanned {
@@ -737,8 +739,9 @@ pub fn scan<R: BufRead, S: DumpSink>(reader: R, sink: &mut S) -> Result<Scanned,
                     columns,
                     sql: String::from_utf8_lossy(s.trim_ascii()).into_owned(),
                 };
-                if EMOTE_ACTIONS.contains(&def.name.as_str()) {
-                    make_motion_unsigned(&mut def.sql);
+                if EMOTE_ACTIONS.contains(&def.name.as_str()) && make_motion_unsigned(&mut def.sql)
+                {
+                    scanned.old_emotes.push(def.name.clone());
                 }
                 sink.create_table(&def)?;
                 if let Some(i) = tables.iter().position(|t| t.name == def.name) {
@@ -911,20 +914,23 @@ const EMOTE_ACTIONS: [&str; 2] = [
     "biota_properties_emote_action",
 ];
 
-/// Gives `motion` the unsigned type it has had since, when a `CREATE TABLE` is from before.
-fn make_motion_unsigned(sql: &mut String) {
+/// Gives `motion` the unsigned type it has had since, when a `CREATE TABLE` is from before;
+/// whether it was.
+fn make_motion_unsigned(sql: &mut String) -> bool {
     const COLUMN: &str = "`motion` int";
     let Some(at) = sql.to_ascii_lowercase().find(COLUMN) else {
-        return;
+        return false;
     };
     let mut at = at + COLUMN.len();
     if sql[at..].starts_with('(') {
         at += sql[at..].find(')').map_or(0, |i| i + 1);
     }
     let rest = sql[at..].trim_start().to_ascii_lowercase();
-    if !rest.starts_with("unsigned") {
+    let before = !rest.starts_with("unsigned");
+    if before {
         sql.insert_str(at, " unsigned");
     }
+    before
 }
 
 /// A negative motion as the unsigned number of the same bits.

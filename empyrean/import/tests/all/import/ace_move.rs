@@ -291,6 +291,56 @@ fn a_dump_that_may_be_cut_short_needs_a_yes() {
     assert_eq!(kinds, ["cut-short", "no-account"]);
 }
 
+/// ACE repairs what its older versions saved wrong as it starts, and Empyrean doesn't.
+#[test]
+fn an_older_aces_databases_need_a_yes() {
+    let asked = |ace: &Ace| {
+        let (code, r, e) = ace.run(&["--check", "--config", "Config.js"]);
+        assert_eq!(code, 0, "{e}");
+        let kinds: Vec<Value> = (r["needs"].as_array().unwrap().iter())
+            .map(|n| n["kind"].clone())
+            .collect();
+        json!(kinds)
+    };
+    let ace = Ace::new("old", &account(1, "a"), &character(10, 1, "Someone"));
+    assert_eq!(asked(&ace), json!([]), "nothing says how old it is");
+
+    let list = "DatabaseSetupScripts/Updates/Shard/applied_updates.txt";
+    std::fs::create_dir_all(ace.path(list).parent().unwrap()).unwrap();
+    ace.write(
+        list,
+        "2021-06-17-00-Fix-Rynthid-Tentacle-Bow-WeenieType.sql\r\n",
+    );
+    assert_eq!(asked(&ace), json!(["old-ace"]), "an update is missing");
+    ace.write(list, "2025-12-23-00-Fix-Night-Club-Shirt.sql\r\n");
+    assert_eq!(asked(&ace), json!([]), "every update ran");
+
+    let shard = std::fs::read_to_string(ace.path("shard.sql")).unwrap();
+    let before = shard.replace("`motion` int unsigned", "`motion` int");
+    assert_ne!(before, shard);
+    ace.write("shard.sql", &before);
+    assert_eq!(asked(&ace), json!(["old-ace"]), "the shard itself is older");
+}
+
+#[test]
+fn dumps_alone_that_dont_say_how_old_the_ace_was_are_warned_of() {
+    let ace = Ace::new("how-old", &account(1, "a"), &character(10, 1, "Someone"));
+    let warned = |args: &[&str]| {
+        let (code, r, e) = ace.run(args);
+        assert_eq!(code, 0, "{e}");
+        (r["warnings"].as_array().unwrap().iter())
+            .filter(|w| w.as_str().unwrap().contains("how old the ACE was"))
+            .count()
+    };
+    assert_eq!(warned(&["--check"]), 1);
+    assert_eq!(warned(&["--check", "--config", "Config.js"]), 0);
+
+    let shard = std::fs::read_to_string(ace.path("shard.sql")).unwrap();
+    let before = shard.replace("`motion` int unsigned", "`motion` int");
+    ace.write("shard.sql", &before);
+    assert_eq!(warned(&["--check"]), 0, "it is older, and that needs a yes");
+}
+
 /// ACE goes down when such a house is emptied; nobody can be turned out of it here.
 #[test]
 fn a_house_of_the_operators_without_a_boot_spot_is_warned_of() {
@@ -322,7 +372,7 @@ fn a_house_of_the_operators_without_a_boot_spot_is_warned_of() {
         house(702, 2_056_994_920, false),
     ];
     add("world.sql", &format!("{published}{}", own.concat()));
-    let (code, r, e) = ace.run(&["--check"]);
+    let (code, r, e) = ace.run(&["--check", "--config", "Config.js"]);
     assert_eq!(code, 0, "{e}");
     let warned = r["warnings"].as_array().unwrap();
     assert_eq!(warned.len(), 1, "{warned:?}");

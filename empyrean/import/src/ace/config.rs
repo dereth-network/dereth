@@ -19,6 +19,23 @@ pub struct AceConfig {
     pub mods: PathBuf,
 }
 
+/// The newest of ACE's updates of a shard, which ACE runs as it starts.
+const LAST_UPDATE: &str = "2025-12-23-00-Fix-Night-Club-Shirt.sql";
+
+impl AceConfig {
+    /// Whether this ACE has run all its updates on its shard; none when it doesn't say.
+    pub fn is_up_to_date(&self) -> Option<bool> {
+        // In a container ACE keeps the list beside its `Config.js`.
+        [
+            "DatabaseSetupScripts/Updates/Shard/applied_updates.txt",
+            "Shard_applied_updates.txt",
+        ]
+        .iter()
+        .find_map(|list| std::fs::read_to_string(self.folder.join(list)).ok())
+        .map(|ran| ran.lines().any(|l| l.trim() == LAST_UPDATE))
+    }
+}
+
 /// The three databases ACE keeps, each with how it is reached.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Databases {

@@ -371,6 +371,15 @@ fn look(
         r.stays_behind.other.push(line);
     }
 
+    if players.before_october_2021 || ace.and_then(AceConfig::is_up_to_date) == Some(false) {
+        r.needs.push(old_ace());
+    } else if ace.is_none() {
+        r.warnings.push(
+            "Without ACE's Config.js there is no telling how old the ACE was. If it wasn't the \
+             newest, see section 7.1 of SETUP.md first"
+                .to_owned(),
+        );
+    }
     for dump in &players.without_end {
         r.needs.push(cut_short(dump));
     }
@@ -475,6 +484,21 @@ fn mods(folder: &Path) -> Option<Vec<String>> {
         .collect();
     found.sort_by_key(|n| n.to_lowercase());
     Some(found)
+}
+
+/// ACE repairs what its older versions saved wrong, by updates of the shard that it runs as it
+/// starts. Empyrean doesn't.
+fn old_ace() -> Need {
+    Need::new(
+        "old-ace",
+        "These databases are from an older ACE. Some of the players' items may need repairs that the \
+         newest ACE makes when it starts"
+            .to_owned(),
+        "Such items stay unrepaired. To repair them first, start the newest ACE once with \
+         AutoUpdateWorldDatabase off, or it replaces your world. Section 7.1 of SETUP.md has the \
+         steps"
+            .to_owned(),
+    )
 }
 
 fn cut_short(dump: &str) -> Need {

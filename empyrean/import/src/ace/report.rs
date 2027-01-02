@@ -80,7 +80,8 @@ pub struct Table {
 /// One thing that needs a yes.
 #[derive(Debug, Clone, Serialize)]
 pub struct Need {
-    /// `account-name`, `character-name`, `house`, `no-account`, `left-out` or `cut-short`.
+    /// `account-name`, `character-name`, `house`, `no-account`, `left-out`, `cut-short` or
+    /// `old-ace`.
     pub kind: &'static str,
     /// What is the matter.
     pub what: String,

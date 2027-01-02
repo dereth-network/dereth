@@ -910,8 +910,18 @@ Where MySQL's or MariaDB's own programs are on this computer, the command can ma
 give it only `--config`, and it reads the databases your `Config.js` names. In the commands below,
 leave out `--auth`, `--shard` and `--world` then.
 
-If the databases are from an old ACE, start the newest ACE on them once, with
-`AutoApplyDatabaseUpdates` on, before you dump them.
+If you haven't updated ACE for a while, do that first. The newest ACE repairs some of the players'
+items when it starts, and Empyrean doesn't:
+
+1. Back up the three databases.
+2. Unpack the newest ACE into a new folder, and copy your `Config.js` there.
+3. In that `Config.js`, under `Offline`, set `AutoApplyDatabaseUpdates` to `true` and
+   `AutoUpdateWorldDatabase` to `false`. With `true`, ACE puts its newest world in place of yours, and
+   your own changes to it are gone.
+4. Start that ACE, wait until it says `World is now open`, and stop it with `shutdown`.
+5. Dump the databases, and use this folder's `Config.js` in the commands below.
+
+`empyrean-import ace` says so when it finds databases that an older ACE left.
 
 ### 7.2 Look first
 

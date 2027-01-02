@@ -53,7 +53,7 @@ pub enum PlayersError {
     #[error("{dump}: `{table}` is in the dumps twice. Dump one shard and its accounts only")]
     Twice { dump: String, table: String },
     /// The dumps don't have all that ACE keeps of players.
-    #[error("the dumps lack {}. If the database is from an old ACE, start the newest ACE on it once, with AutoApplyDatabaseUpdates on, and dump it again", .0.join(", "))]
+    #[error("the dumps lack {}. If the database is from an old ACE, start the newest ACE on it once, with AutoApplyDatabaseUpdates on and AutoUpdateWorldDatabase off, and dump it again", .0.join(", "))]
     Lacks(Vec<String>),
     #[error("{0} is already there")]
     Exists(String),
@@ -131,6 +131,8 @@ pub struct Players {
     pub skipped_statements: BTreeMap<String, u64>,
     /// Dumps without the line a dump program ends a whole one with. Some are told not to write it.
     pub without_end: Vec<String>,
+    /// The shard is as ACE made it before October 2021, so none of ACE's updates since ran on it.
+    pub before_october_2021: bool,
 }
 
 /// A read under way, into two new files.
@@ -254,6 +256,8 @@ impl Reader {
             dump: name.to_owned(),
             source,
         })?;
+        self.found.before_october_2021 |=
+            (scanned.old_emotes.iter()).any(|t| t == "biota_properties_emote_action");
         for (kind, skipped) in scanned.skipped {
             *self.found.skipped_statements.entry(kind).or_default() += skipped.count;
         }
