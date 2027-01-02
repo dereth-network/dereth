@@ -14,6 +14,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+## 0.5.12 (2027-01-02)
+
 - Fixed everyone and everything around you disappearing if a data patch finished while you played.
 - New Interface Scale option for Classic, Fixed and Modern: 100, 200 or 300%.
 - Fixed a setting changed in one client being undone when another closed later.
