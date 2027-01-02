@@ -363,6 +363,9 @@ fn beside(ui: &mut Ui, now: &Now<'_>, own: &Own, left: f32) -> Ui {
         .with_min_y(rect.min.y + 7.0);
     let layout = Layout::top_down(Align::Min);
     let mut words = ui.new_child(UiBuilder::new().max_rect(words).layout(layout));
+    // Nothing of them gets under the buttons.
+    let seen = words.clip_rect();
+    words.set_clip_rect(seen.with_max_x(seen.max.x.min(rect.max.x)));
     words.spacing_mut().item_spacing.y = 2.0;
     words
 }
@@ -462,8 +465,9 @@ fn named(now: &Now<'_>, users: &Users) -> String {
     }
 }
 
-/// What uses `own`, each to go to.
+/// What uses `own`, each to go to, as far as the line has room.
 fn used_by(ui: &mut Ui, now: &Now<'_>, own: &Own, users: &Users) {
+    let link = |ui: &mut Ui, words: &str| draw::link_within(ui, words, ui.available_width());
     draw::weak(ui, "Used by");
     let mut first = true;
     let mut next = |ui: &mut Ui| {
@@ -475,7 +479,7 @@ fn used_by(ui: &mut Ui, now: &Now<'_>, own: &Own, users: &Users) {
         next(ui);
         if o.sort != Sort::Look {
             draw::weak(ui, &o.title);
-        } else if draw::link(ui, &o.title).clicked() {
+        } else if link(ui, &o.title).clicked() {
             now.wish(Wish::Open(look_of(o)));
         }
     }
@@ -496,7 +500,7 @@ fn used_by(ui: &mut Ui, now: &Now<'_>, own: &Own, users: &Users) {
         Some(item) => now.picture.words.title(&now.view(), *item, now.at),
         None => count(users.things.len(), "entry"),
     };
-    if draw::link(ui, &words).clicked() {
+    if link(ui, &words).clicked() {
         now.wish(Wish::Open(Page::of(Among {
             title: own.title.clone(),
             items: users.things.iter().copied().collect(),

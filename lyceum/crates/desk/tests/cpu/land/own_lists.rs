@@ -167,6 +167,25 @@ fn a_look_is_renamed_where_it_is_listed_and_says_which_thing_has_it() {
 }
 
 #[test]
+fn a_long_name_of_what_uses_one_ends_before_the_buttons_of_its_line() {
+    let (_s, mut w) = painted();
+    press(&mut w, "Looks");
+    press(&mut w, "Rename Short Axe");
+    w.key_with(Modifiers::COMMAND, Key::A);
+    let long = "Axe of Moss ".repeat(20);
+    let long = long.trim_end();
+    w.type_text(long).key(Key::Enter);
+    rest(&mut w);
+    press(&mut w, "Textures");
+    let buttons = w.find("Rename War paint").expect("its button");
+    let link = w.find(long).expect("the look that uses it");
+    assert!(link.max.x <= buttons.min.x, "{link:?} {buttons:?}");
+    // What there is of it still leads there.
+    press(&mut w, long);
+    assert!(w.has("Choose Texture…"), "{:?}", w.names());
+}
+
+#[test]
 fn a_model_says_what_has_it_and_goes_with_its_file() {
     let s = Scratch::new();
     let places = world(&s);

@@ -1,5 +1,6 @@
 //! Small things every panel draws alike.
 
+use egui::text::{LayoutJob, TextWrapping};
 use egui::{
     pos2, vec2, Align, Color32, CornerRadius, CursorIcon, FontId, Layout, Rect, Response, RichText,
     Sense, Ui, UiBuilder, WidgetInfo, WidgetType,
@@ -74,11 +75,17 @@ pub fn keys_at(ui: &Ui, r: &Response) {
 
 /// A few words that lead somewhere when they are pressed.
 pub fn link(ui: &mut Ui, text: &str) -> Response {
+    link_within(ui, text, f32::INFINITY)
+}
+
+/// A link cut off where `room` ends; all of it is shown while the pointer is on it then.
+pub fn link_within(ui: &mut Ui, text: &str, room: f32) -> Response {
     let look = Look::of(ui);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_owned(), theme::text(), look.accent);
-    let (rect, r) = ui.allocate_exact_size(galley.size(), Sense::click());
+    let mut job = LayoutJob::simple_singleline(text.to_owned(), theme::text(), look.accent);
+    job.wrap = TextWrapping::truncate_at_width(room);
+    let galley = ui.painter().layout_job(job);
+    let is_cut = galley.elided;
+    let (rect, mut r) = ui.allocate_exact_size(galley.size(), Sense::click());
     r.widget_info(|| WidgetInfo::labeled(WidgetType::Link, true, text));
     ui.painter().galley(rect.min, galley, look.accent);
     if r.hovered() {
@@ -87,6 +94,9 @@ pub fn link(ui: &mut Ui, text: &str) -> Response {
         ui.painter().hline(rect.x_range(), y, line);
     }
     keys_at(ui, &r);
+    if is_cut {
+        r = r.on_hover_text(text);
+    }
     r.on_hover_cursor(CursorIcon::PointingHand)
 }
 
