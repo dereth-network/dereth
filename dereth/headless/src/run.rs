@@ -2194,8 +2194,8 @@ type CreationTables = (
 
 /// The character `enter` creates as `name` on a world of `era` drawn from `store`: on a Launch
 /// world the character-creation table's template ([`new_character`]); on any other, the soldier
-/// (for a mage, the caster) with the skills the world's skill table offers, and those its
-/// heritage gets for nothing trained, as the world's creation requires.
+/// (for a mage, the caster) with the skills the world's skill table offers, each as its heritage
+/// starts it, as the world's creation requires.
 #[must_use]
 pub fn character_for(
     store: &dereth_client_sdk::dat::RetailDatStore,
@@ -2208,7 +2208,7 @@ pub fn character_for(
     let mut character = new_character(era, || creation_tables(store), &offers, name, role);
     if era != Some(dereth_client_sdk::primitives::EraId::Launch) {
         if let Some((cg, skills)) = &tables {
-            with_free_skills(&mut character, cg, skills);
+            with_starting_skills(&mut character, cg, skills);
         }
     }
     character
@@ -2305,20 +2305,18 @@ fn skill_tables(
     Some((cg, skills))
 }
 
-/// Each skill `c`'s heritage gives free, raised to the class it starts at, as the client's own
-/// character creation starts it: a world refuses a character that leaves one of them below.
-fn with_free_skills(
+/// Each skill of `c` raised to the class it starts at for its heritage, as the client's own
+/// character creation starts it: a skill given free is trained, and every other on offer
+/// untrained. A world may refuse a character that leaves one of them below.
+fn with_starting_skills(
     c: &mut dereth_client_sdk::contract::pregame::CharGenResultData,
     cg: &dereth_client_sdk::assets::tables::CharGen,
     skills: &dereth_client_sdk::assets::tables::SkillTable,
 ) {
-    use dereth_client_sdk::rules::chargen::{default_skill_class, SkillAdvancementClass};
+    use dereth_client_sdk::rules::chargen::default_skill_class;
     for (id, class) in c.skill_advancement_classes.iter_mut().enumerate() {
         let Ok(id) = u32::try_from(id) else { continue };
-        let free = default_skill_class(cg, skills, c.heritage_group, id);
-        if free as i32 >= SkillAdvancementClass::Trained as i32 && *class < free as i32 {
-            *class = free as i32;
-        }
+        *class = (*class).max(default_skill_class(cg, skills, c.heritage_group, id) as i32);
     }
 }
 
@@ -2460,7 +2458,7 @@ fn soldier(
 mod tests {
     use super::{
         caster, ended_why, frame_wait, frames_in, hold_is_paced, may_enter, new_character, offered,
-        pace, platform, settings_preferences, soldier, with_free_skills, Action, Options, Run,
+        pace, platform, settings_preferences, soldier, with_starting_skills, Action, Options, Run,
         RunError, Settler, HEADLESS_STEP,
     };
     use crate::script::{Direction, Role};
@@ -2587,10 +2585,10 @@ mod tests {
         assert!(may_enter(false, false), "a replay has no patch to wait for");
     }
 
-    /// A skill the heritage gives free goes out trained, as the client's own creation starts it, or
-    /// a world refuses the character; one it trains already, or doesn't give, is left as it is.
+    /// A skill the heritage gives free goes out trained and every other one on offer untrained, as
+    /// the client's own creation starts them, or a world refuses the character.
     #[test]
-    fn a_new_character_carries_the_skills_its_heritage_gives_free() {
+    fn a_new_character_carries_each_skill_as_its_heritage_starts_it() {
         use dereth_client_sdk::assets::tables::{SkillBase, SkillFormula, SkillTable};
         let row = |trained: i32| SkillBase {
             description: String::new(),
@@ -2621,14 +2619,18 @@ mod tests {
         };
         let mut c = caster("Pell", &|_| true);
         assert_eq!(c.skill_advancement_classes[14], 0);
-        with_free_skills(&mut c, &creation_table(), &skills);
+        with_starting_skills(&mut c, &creation_table(), &skills);
         assert_eq!(
             c.skill_advancement_classes[14], 2,
             "the free skill, trained"
         );
         assert_eq!(
-            c.skill_advancement_classes[22], 0,
-            "a skill that costs credits stays"
+            c.skill_advancement_classes[22], 1,
+            "a skill that costs credits, untrained"
+        );
+        assert_eq!(
+            c.skill_advancement_classes[23], 0,
+            "a skill the world has not"
         );
         assert_eq!(
             c.skill_advancement_classes[34], 2,
