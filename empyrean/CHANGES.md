@@ -14,6 +14,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+## 0.7.1 (2027-01-02)
+
 - Fixed a way for a modified client to freeze the server.
 - Fixed the server slowing down as players visit more of the world.
 - Hosting another month is now refused when a player's house is missing from it.
