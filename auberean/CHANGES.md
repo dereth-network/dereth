@@ -7,6 +7,9 @@ not how it was done.
 
 ## Unreleased
 
+- Linux: fixed sound cutting out for good after a stutter.
+- Fixed sound staying off after your sound device disconnects and comes back.
+
 ## 0.1.27 (2026-12-30)
 - No changes of its own; built with the latest shared code.
 
